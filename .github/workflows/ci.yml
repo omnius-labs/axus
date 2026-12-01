@@ -111,9 +111,16 @@ jobs:
           directory: ${{ runner.temp }}/llvm
 
       - name: Setup rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+        working-directory: ./daemon
+        shell: bash
+        env:
+          RUSTUP_HOME: ${{ runner.temp }}/rustup
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          # The no-argument install form ignores --default; set the only installed toolchain.
+          rustup default "$(rustup toolchain list --quiet)"
+          # Persist the isolated home for rust-cache and the build steps.
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
 
       - name: Setup cargo make
         uses: davidB/rust-cargo-make@v1
@@ -170,9 +177,16 @@ jobs:
           directory: ${{ runner.temp }}/llvm
 
       - name: Setup rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+        working-directory: ./daemon
+        shell: bash
+        env:
+          RUSTUP_HOME: ${{ runner.temp }}/rustup
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          # The no-argument install form ignores --default; set the only installed toolchain.
+          rustup default "$(rustup toolchain list --quiet)"
+          # Persist the isolated home for rust-cache and the build steps.
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
 
       - name: Install cargo nextest
         uses: taiki-e/install-action@nextest
@@ -273,7 +287,16 @@ jobs:
           directory: ${{ runner.temp }}/llvm
 
       - name: Setup rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        working-directory: ./daemon
+        shell: bash
+        env:
+          RUSTUP_HOME: ${{ runner.temp }}/rustup
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          # The no-argument install form ignores --default; set the only installed toolchain.
+          rustup default "$(rustup toolchain list --quiet)"
+          # Persist the isolated home for rust-cache and the build steps.
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
 
       - name: Setup rust cache
         uses: Swatinem/rust-cache@v2.9.3
@@ -348,9 +371,16 @@ jobs:
         uses: jdx/mise-action@v5
 
       - name: Setup rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
+        working-directory: ./daemon
+        shell: bash
+        env:
+          RUSTUP_HOME: ${{ runner.temp }}/rustup
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          # The no-argument install form ignores --default; set the only installed toolchain.
+          rustup default "$(rustup toolchain list --quiet)"
+          # Persist the isolated home for rust-cache and the build steps.
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
 
       - name: Regenerate
         run: bash daemon/entrypoints/gen-interface.sh

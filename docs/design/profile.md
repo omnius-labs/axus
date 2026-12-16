@@ -153,7 +153,10 @@ If no Profile exists after that, the daemon creates `Anonymous`, generates its k
 The owner can create other Profiles later and select the active one.
 
 A publication selects the active Profile.
-At the publish commit the daemon appends a FileRef to the active Profile's list and signs a new snapshot; removing a committed file removes the FileRef and signs again.
+The engine adds a FileRef to the selected Profile when publication commits and removes it when the committed file is removed.
+Each change produces a new signed snapshot. Removing an alias must not trigger additional updates for the same removal.
+If signing or saving fails, the engine must be able to reconcile the change after restart against the original author, even if the active Profile changes.
+A retry must preserve unrelated edits and must not sign an extra version for a change already reflected in the list.
 The FileExchanger advertises the committed files it stores and the root hashes of the subscriptions that provide blocks ([file-transfer.md §5.1](./file-transfer.md#51-participating-nodes-and-advertisement)).
 Advertisement is availability, not authorship: a relay can be found without claiming the FileRef, and the FileRef list decides who claims the file.
 
@@ -268,6 +271,17 @@ The trust display attributes a file through FileRefs, so a relay's advertisement
 
 **Rejected**
 Advertising only the root hashes named by local Profiles was considered and rejected because a node that already holds the blocks of a subscription would become invisible until it re-shared the file.
+
+#### Tie authorship to committed changes
+
+**Decision**
+The publication service reports a committed addition or removal to the Profile service inside the engine. An upload request, a canceled import and a relay advertisement cannot establish authorship.
+
+**Rationale**
+Encoding can finish after a client disconnects. Only the engine knows which changes survived and which Profile must sign.
+
+**Rejected**
+A general observer notification alone cannot recover a missed update after a crash or identify the original author on retry.
 
 ### 8.2 Deferred
 

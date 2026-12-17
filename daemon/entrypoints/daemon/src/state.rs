@@ -1,16 +1,22 @@
+use tempfile::TempDir;
+
 use std::str::FromStr as _;
 
 use omnius_axus_engine::{
-    engine::{Engine, EngineOption},
     model::NodeProfile,
+    service::{AxusService, AxusServiceOption},
 };
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
-use crate::{config::DaemonConfig, prelude::*};
+use crate::{config::DaemonConfig, library::LibraryRoots, owner::OwnerStore, prelude::*};
 
 pub struct DaemonState {
     pub conf: DaemonConfig,
-    engine: Engine,
+    axus_service: AxusService,
+    owner: OwnerStore,
+    library: LibraryRoots,
+    #[allow(unused)]
+    temp_dir: TempDir,
 }
 
 impl DaemonState {
@@ -27,7 +33,7 @@ impl DaemonState {
             .iter()
             .map(|uri| NodeProfile::from_str(uri))
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let option = EngineOption {
+        let option = AxusServiceOption {
             bootstrap_node_profiles,
             advertise_addrs,
             use_upnp: conf.p2p.use_upnp,
@@ -37,29 +43,48 @@ impl DaemonState {
     }
 
     #[cfg(test)]
-    pub async fn for_test(conf: DaemonConfig, option: EngineOption) -> Result<Self> {
+    pub async fn for_test(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
         Self::build(conf, option).await
     }
 
-    async fn build(conf: DaemonConfig, mut option: EngineOption) -> Result<Self> {
-        // The daemon's configuration decides the directories and the size the engine accepts from a caller.
-        option.library_roots = conf.storage.library_roots.clone();
-        option.download_dir = Some(conf.storage.download_dir.clone());
-        option.max_upload_size = u64::try_from(conf.api.max_upload_size).ok().filter(|limit| *limit > 0);
+    async fn build(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
         let state_dir = conf.core.state_dir.clone();
         tokio::fs::create_dir_all(&state_dir).await?;
+        tokio::fs::create_dir_all(state_dir.join("uploads")).await?;
+        tokio::fs::create_dir_all(&conf.storage.download_dir).await?;
 
-        let engine = Engine::start(&state_dir, &conf.p2p.listen_addr, option).await?;
+        let temp_dir = TempDir::new()?;
+        let owner = OwnerStore::open(&state_dir.join("owner")).await?;
+        let library = LibraryRoots::open(&conf.storage.library_roots).await?;
+        let axus_service = AxusService::new(&state_dir, &conf.p2p.listen_addr, temp_dir.path(), option).await?;
 
-        Ok(Self { conf, engine })
+        Ok(Self {
+            conf,
+            axus_service,
+            owner,
+            library,
+            temp_dir,
+        })
     }
 
     pub async fn shutdown(&self) {
-        self.engine.shutdown().await;
+        self.axus_service.shutdown().await;
     }
 
-    pub fn engine(&self) -> &Engine {
-        &self.engine
+    pub fn service(&self) -> &AxusService {
+        &self.axus_service
+    }
+
+    pub fn owner(&self) -> &OwnerStore {
+        &self.owner
+    }
+
+    pub fn library(&self) -> &LibraryRoots {
+        &self.library
+    }
+
+    pub fn uploads_dir(&self) -> std::path::PathBuf {
+        self.conf.core.state_dir.join("uploads")
     }
 }
 

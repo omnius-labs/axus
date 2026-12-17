@@ -15,9 +15,7 @@ This document assumes the vocabulary of [terms.md](../terms.md#2-terminology) an
 | [session.md](./session.md#2-responsibilities-and-boundaries) | Session establishment, per-use frame limits |
 | [node-finder.md](./node-finder.md#2-responsibilities-and-boundaries) | Looking up nodes for an AssetKey |
 | [storage.md](./storage.md#2-responsibilities-and-boundaries) | Persistence of metadata, blocks, and output files, finalization and reclamation procedures, recovery after failure |
-| [core/file_exchanger](../../daemon/modules/engine/src/core/file_exchanger) | Block exchange between peers |
-| [service/publication](../../daemon/modules/engine/src/service/publication) | File publication: import, staging, encoding and the private repository |
-| [service/subscription](../../daemon/modules/engine/src/service/subscription) | File subscription: decoding, output placement and deletion, and the private repository |
+| [core/negotiator/file](../../daemon/modules/engine/src/core/negotiator/file) | File publish, subscription, and transfer implementation |
 
 ### 1.2 Tenses used in this document
 
@@ -27,7 +25,7 @@ To check what works currently, read §7 first.
 
 ## 2. Responsibilities and boundaries
 
-[FilePublisher](../../daemon/modules/engine/src/service/publication/publisher.rs) and [FileSubscriber](../../daemon/modules/engine/src/service/subscription/subscriber.rs) own the local side of a transfer, and [FileExchanger](../../daemon/modules/engine/src/core/file_exchanger/file_exchanger.rs) owns the network side.
+[FilePublisher](../../daemon/modules/engine/src/core/negotiator/file/file_publisher.rs) and [FileSubscriber](../../daemon/modules/engine/src/core/negotiator/file/file_subscriber.rs) own the local side of a transfer, and [FileExchanger](../../daemon/modules/engine/src/core/negotiator/file/file_exchanger.rs) owns the network side.
 Only the exchanger knows a Session; only the publisher and subscriber touch the stores.
 
 Separating encoding, transfer, and decoding makes the processing of local storage independent of the network Session lifetime.
@@ -812,7 +810,7 @@ Sending status only when the value changes and letting the requester close a Ses
 
 **Decision**
 The cycles and deadlines of §5.8 are held in `FileExchangerIntervals`, whose default is the table values, and tests replace them with short values.
-`EngineOption` does not expose it and always uses the default.
+`AxusServiceOption` does not expose it and always uses the default.
 The element counts and lengths that must agree with the peer are constants of `file.rpf` and cannot be replaced.
 
 **Rationale**
@@ -867,7 +865,7 @@ The subscriber side also reclaims unreferenced-root blocks and the temporary out
 TaskDecoder retries Finalizing placement and sweep failures with increasing intervals.
 The remaining persistence work is consolidated in [storage.md §6](./storage.md#6-current-status-and-remaining-work).
 
-The §5 block exchange is implemented apart from the fetch-side mechanisms named at the end of this section, and Engine starts and stops FileExchanger.
+The §5 block exchange is implemented apart from the fetch-side mechanisms named at the end of this section, and AxusService starts and stops FileExchanger.
 `FileSubscriber::write_block` hashes the received content with the algorithm of the expected hash before saving and returns stored, unneeded, or hash mismatch; a hash without an algorithm never matches.
 Tests confirm that a mismatched block leaves neither a block row nor a body.
 import rejects a block size over 1 MiB, and FileExchanger's frame limit is 1 MiB plus 256 bytes.

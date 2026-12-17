@@ -12,8 +12,8 @@ Term definitions are the source of [terms.md](../terms.md).
 | [design.md](../design.md#11-division-of-responsibilities-among-documents) | Overall structure, boundaries with other concerns, cross-cutting dependencies |
 | This document | NodeFinder lookup, information propagation, distance calculation, persistence |
 | [file-transfer.md](./file-transfer.md#2-responsibilities-and-boundaries) | Publishing and subscribing to files using lookup results |
-| [node_finder.rs](../../daemon/modules/engine/src/core/node_finder/node_finder.rs) | NodeFinder implementation |
-| [node_finder_repo.rs](../../daemon/modules/engine/src/core/node_finder/node_finder_repo.rs) | Persistence of known nodes |
+| [node_finder.rs](../../daemon/modules/engine/src/core/negotiator/node/node_finder.rs) | NodeFinder implementation |
+| [node_finder_repo.rs](../../daemon/modules/engine/src/core/negotiator/node/node_finder_repo.rs) | Persistence of known nodes |
 
 ### 1.2 Tenses used in this document
 
@@ -29,7 +29,7 @@ Because FileExchanger also advertises files being fetched, the location info of 
 NodeFinder does not interpret the content of an asset and returns only the AssetKey-to-NodeProfile mapping.
 FileExchanger uses this boundary, so lookup messages and file transfer messages are not mixed.
 
-[NodeProfileFetcher](../../daemon/modules/engine/src/core/node_finder/node_profile_fetcher.rs) fetches a set of NodeProfiles for bootstrap from outside.
+[NodeProfileFetcher](../../daemon/modules/engine/src/core/negotiator/node/node_profile_fetcher.rs) fetches a set of NodeProfiles for bootstrap from outside.
 The URI conversion details and checksum are the source of [protocol/uri.rs](../../daemon/modules/engine/src/protocol/uri.rs).
 
 ## 3. Information distribution
@@ -59,8 +59,8 @@ Received information is given a lifetime and count limit so old location info an
 
 ## 4. Separation of decision and communication
 
-[TaskComputer](../../daemon/modules/engine/src/core/node_finder/task_computer.rs) reads the AssetKeys the higher layer provides and the known nodes, and queues the announcements of one cycle; [TaskLookup](../../daemon/modules/engine/src/core/node_finder/task_lookup.rs) turns the wanted AssetKeys into lookups.
-[TaskCommunicator](../../daemon/modules/engine/src/core/node_finder/task_communicator.rs) handles only the per-Session handshake and send/receive.
+[TaskComputer](../../daemon/modules/engine/src/core/negotiator/node/task_computer.rs) reads the AssetKeys the higher layer provides and the known nodes, and queues the announcements of one cycle; [TaskLookup](../../daemon/modules/engine/src/core/negotiator/node/task_lookup.rs) turns the wanted AssetKeys into lookups.
+[TaskCommunicator](../../daemon/modules/engine/src/core/negotiator/node/task_communicator.rs) handles only the per-Session handshake and send/receive.
 Consolidating the decision into one place keeps routing policy from scattering across per-connection workers.
 Each Session has an outbox and a writer task, so a message produced outside the cycle is sent without waiting for it, and the writer sends a Status when a cycle passes with nothing to send.
 The receive side waits out the rest of the cycle only after a message that writes to the store or the cache, because that wait exists to keep a fast peer from repeating that work; a Status and a lookup message are handled immediately.
@@ -72,10 +72,10 @@ Separating the firing side from the registration side lets NodeFinder avoid refe
 
 ## 5. Distance and persistence
 
-[Kadex](../../daemon/modules/engine/src/core/node_finder/kadx.rs) compares the XOR distance between an AssetKey's hash and a NodeProfile's ID and chooses the closer nodes.
+[Kadex](../../daemon/modules/engine/src/core/negotiator/node/kadx.rs) compares the XOR distance between an AssetKey's hash and a NodeProfile's ID and chooses the closer nodes.
 Because the byte order of the distance calculation affects protocol interoperability, a separate implementation must promote the rule in the code to an external specification.
 
-[NodeFinderRepo](../../daemon/modules/engine/src/core/node_finder/node_finder_repo.rs) persists known nodes in SQLite as URI strings.
+[NodeFinderRepo](../../daemon/modules/engine/src/core/negotiator/node/node_finder_repo.rs) persists known nodes in SQLite as URI strings.
 Storing a URI as an opaque value avoids changing the table schema on every format addition, but address-level SQL search is not possible.
 
 ## 6. Design decisions

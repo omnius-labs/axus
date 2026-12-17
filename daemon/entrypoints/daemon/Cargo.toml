@@ -40,6 +40,7 @@ axum-extra = { workspace = true }
 omnius-core-migration = { workspace = true }
 rand = { workspace = true }
 sha3 = { workspace = true }
+argon2 = { workspace = true }
 futures-util = { workspace = true }
 tower = { workspace = true }
 
@@ -47,5 +48,3 @@ tower = { workspace = true }
 testresult = { workspace = true }
 serde_json = "1"
 chrono = { workspace = true }
-syn = { version = "2", features = ["full", "visit"] }
-proc-macro2 = "1"

@@ -35,7 +35,7 @@ The Session layer protects the byte stream received from connection with core-rs
 The higher layers use only the length-delimited message stream that `FramedStream` provides, not the connection method.
 
 RocketPack encoding and decoding pass through the extension in [framed.rs](../../daemon/modules/engine/src/base/connection/stream/framed.rs).
-This lets the session and the lookup and exchange workers avoid handling TCP partial reads and message boundaries.
+This lets the session and negotiator avoid handling TCP partial reads and message boundaries.
 
 The dialing side and the accepting side agree on the secure channel, the version, and the use in that order.
 
@@ -203,7 +203,7 @@ Keeping the old V1 and adding a new version would keep a relayable procedure and
 #### Session version selection
 
 **Current state**
-[connector.rs](../../daemon/modules/engine/src/core/session/connector.rs), [accepter.rs](../../daemon/modules/engine/src/core/session/accepter.rs), and [task_communicator.rs](../../daemon/modules/engine/src/core/node_finder/task_communicator.rs) intersect the version they sent with the one they received and return an `UnsupportedType` error when empty.
+[connector.rs](../../daemon/modules/engine/src/core/session/connector.rs), [accepter.rs](../../daemon/modules/engine/src/core/session/accepter.rs), and [task_communicator.rs](../../daemon/modules/engine/src/core/negotiator/node/task_communicator.rs) intersect the version they sent with the one they received and return an `UnsupportedType` error when empty.
 NodeFinder's HelloMessage carries the supported versions as a set of bit flags, but Session's HelloMessage in [message.rs](../../daemon/modules/engine/src/core/session/message.rs) carries only one `SessionVersion` and rejects unknown values at decode.
 The only defined version is V1, and the rule for choosing one among multiple common versions is not defined.
 

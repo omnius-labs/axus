@@ -9,7 +9,6 @@ mod expirations;
 mod fetch_score;
 mod file_exchanger;
 mod file_exchanger_intervals;
-mod file_subscriber;
 mod location_finder;
 mod model;
 mod serve_queue;
@@ -40,8 +39,6 @@ use fetch_score::*;
 pub use file_exchanger::*;
 #[allow(unused)]
 pub use file_exchanger_intervals::*;
-#[allow(unused)]
-pub use file_subscriber::*;
 #[allow(unused)]
 pub use location_finder::*;
 #[allow(unused)]

@@ -17,7 +17,14 @@ use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType}
 
 use crate::base::storage::KeyValueRocksdbStorage;
 
-use super::{output_locks::OutputLocks, output_publication::OutputPublication, repo::FileSubscriberRepo, *};
+use super::{
+    model::{SubscribedBlock, SubscribedFile, SubscribedFileStatus},
+    output_locks::OutputLocks,
+    output_publication::OutputPublication,
+    repo::FileSubscriberRepo,
+    util,
+};
+use crate::{core::negotiator::WriteBlockResult, generated::axus::file::MerkleLayer, prelude::*};
 
 /// The outcome of saving a block, and whether the save completed the rank so that the decoder should run.
 pub struct WrittenBlock {
@@ -417,6 +424,50 @@ impl FileSubscriberStore {
         Ok(())
     }
 
+    /// Deletes the output file at the destination of a row that is not moving. A file that is already gone counts as deleted,
+    /// and any other failure is returned so that the caller keeps the row and retries.
+    pub async fn delete_output(&self, id: &str) -> Result<()> {
+        let Some(file) = self.repo.find_file_by_id(id).await? else {
+            return Ok(());
+        };
+        let output_lock = self.output_locks.get(&file.output_path());
+        let _guard = output_lock.lock().await;
+        let Some(file) = self.repo.find_file_by_id(id).await? else {
+            return Ok(());
+        };
+        if matches!(
+            file.status,
+            SubscribedFileStatus::Downloading | SubscribedFileStatus::Decoding | SubscribedFileStatus::Finalizing
+        ) {
+            return Err(Error::new(ErrorKind::Reject).with_message("the subscription has not settled"));
+        }
+        match tokio::fs::remove_file(file.output_path()).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(Error::from_error(error, ErrorKind::IoError).with_message("failed to delete the output")),
+        }
+    }
+
+    /// Opens the output of a completed row for reading. The destination lock keeps the open from racing a deletion.
+    pub async fn open_output(&self, id: &str) -> Result<(SubscribedFile, tokio::fs::File)> {
+        let Some(file) = self.repo.find_file_by_id(id).await? else {
+            return Err(Error::new(ErrorKind::NotFound).with_message("no such subscription"));
+        };
+        let output_lock = self.output_locks.get(&file.output_path());
+        let _guard = output_lock.lock().await;
+        let Some(file) = self.repo.find_file_by_id(id).await? else {
+            return Err(Error::new(ErrorKind::NotFound).with_message("no such subscription"));
+        };
+        if file.status != SubscribedFileStatus::Completed {
+            return Err(Error::new(ErrorKind::Reject).with_message("the subscription is not completed"));
+        }
+        match tokio::fs::File::open(file.output_path()).await {
+            Ok(opened) => Ok((file, opened)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::from_error(error, ErrorKind::NotFound).with_message("the output no longer exists")),
+            Err(error) => Err(Error::from_error(error, ErrorKind::IoError).with_message("failed to open the output")),
+        }
+    }
+
     pub async fn discard_output(&self, id: &str) -> Result<()> {
         let Some(file) = self.repo.find_file_by_id(id).await? else {
             return Ok(());
@@ -584,6 +635,8 @@ enum OutputStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::runtime::Shutdown as _;
+    use crate::service::subscription::{SubscriptionService, subscriber::FileSubscriber, task_decoder::TaskDecoder};
     use chrono::Utc;
     use omnius_core_base::{
         clock::{Clock, ClockUtc},
@@ -857,7 +910,7 @@ mod tests {
         };
         let canceled = subscriber.cancel(&id).await;
         assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Completed);
-        let removed = subscriber.remove(&id).await;
+        let removed = subscriber.remove(&id, false).await;
         subscriber.shutdown().await;
         canceled?;
         removed?;
@@ -933,7 +986,7 @@ mod tests {
             store: store.clone(),
             task_decoder,
         };
-        let result = if remove { subscriber.remove(&id).await } else { subscriber.cancel(&id).await };
+        let result = if remove { subscriber.remove(&id, false).await } else { subscriber.cancel(&id).await };
         assert!(result.is_err());
         assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Canceled);
         subscriber.shutdown().await;
@@ -1176,13 +1229,30 @@ mod tests {
             task_decoder: task.clone(),
         };
         assert!(tokio::time::timeout(Duration::from_secs(1), subscriber.cancel(&id)).await?.is_err());
-        assert!(tokio::time::timeout(Duration::from_secs(1), subscriber.remove(&id)).await?.is_err());
-        tokio::time::timeout(Duration::from_secs(1), subscriber.shutdown()).await?;
+        assert!(tokio::time::timeout(Duration::from_secs(1), subscriber.remove(&id, false)).await?.is_err());
+        let service = SubscriptionService {
+            file_subscriber: Arc::new(subscriber),
+            download_dir: dir.path().to_path_buf(),
+        };
+        assert_eq!(service.cancel(&id).await.unwrap_err().kind(), &ErrorKind::Reject, "finalization rejects cancellation");
+        assert_eq!(service.remove(&id, true).await.unwrap_err().kind(), &ErrorKind::Reject, "finalization rejects deletion");
+        assert_eq!(service.open_output(&id).await.unwrap_err().kind(), &ErrorKind::Reject);
+        assert!(service.find(&id).await?.is_some());
+        tokio::time::timeout(Duration::from_secs(1), service.file_subscriber.shutdown()).await?;
         assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Finalizing);
         let task = TaskDecoder::new(store.clone(), clock, Arc::new(SleeperImpl)).await?;
         wait_status(&store, &id, SubscribedFileStatus::Completed).await?;
         task.shutdown().await;
         assert_eq!(tokio::fs::read(&output).await?, b"content");
+
+        let mut opened = service.open_output(&id).await?;
+        assert_eq!((opened.name.as_str(), opened.size), ("output", 7));
+        let mut bytes = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut opened.file, &mut bytes).await?;
+        assert_eq!(bytes, b"content");
+        service.remove(&id, true).await?;
+        assert!(!output.exists(), "a completed output is deleted on request");
+        assert!(service.find(&id).await?.is_none());
         Ok(())
     }
 
@@ -1553,7 +1623,7 @@ mod tests {
         assert!(subscriber.store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Decoding);
         tokio::fs::write(&output, b"external").await?;
         if remove {
-            subscriber.remove(&id).await?;
+            subscriber.remove(&id, false).await?;
         } else {
             subscriber.cancel(&id).await?;
         }

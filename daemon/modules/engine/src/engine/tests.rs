@@ -290,7 +290,7 @@ async fn two_engines_exchange_a_file_without_an_http_server() -> TestResult {
 
     let subscribed = subscriber.subscriptions().subscribe(&root_hash, "shared.bin").await?;
     let output = dir.path().join("subscriber/downloads/shared.bin");
-    assert_eq!(subscribed.output_path, output);
+    assert_eq!(subscribed.output_name, "shared.bin");
     let id = subscribed.id;
     Watchdog::wait_for("the subscription completes", || {
         let (subscriptions, id) = (subscriber.subscriptions().clone(), id.clone());

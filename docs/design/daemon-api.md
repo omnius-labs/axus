@@ -527,7 +527,7 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 
 Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns Engine and manages it until shutdown.
 [ApiServer](../../daemon/entrypoints/daemon/src/interface/server.rs) assembles the router, and its handlers live by API tag under [interface/features](../../daemon/entrypoints/daemon/src/interface/features.rs) with the error, credential, session and web asset adapters beside them.
-Output deletion is a daemon [use case](../../daemon/entrypoints/daemon/src/usecase.rs) until the engine's subscription service takes it over; path selection and the name and size checks are engine services.
+The engine's [SubscriptionService](../../daemon/modules/engine/src/service/subscription.rs) owns cancellation, output deletion and the open reader that range handling streams, so the router never sees or opens an output path; path selection and the name and size checks are engine services. No workflow spans services, so the daemon has no use case module.
 `cargo make lint` runs a dependency check that confines the generated crate to the interface and rejects use cases that depend on the interface and engine dependencies on either entrypoint.
 The owner and sessions are the engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs), and the Library roots are its [LibraryService](../../daemon/modules/engine/src/service/library.rs).
 The API and P2P have separate listen addresses.

@@ -1,5 +1,9 @@
-use super::*;
-use crate::{base::runtime::Shutdown, prelude::*};
+use super::{model::SubscribedFile, store::FileSubscriberStore, task_decoder::TaskDecoder};
+use crate::{
+    base::runtime::Shutdown,
+    core::negotiator::{FetchedBlocks, ProvidedBlocks, WriteBlockResult},
+    prelude::*,
+};
 use async_trait::async_trait;
 use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
@@ -7,17 +11,10 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use parking_lot::Mutex;
 use std::{collections::HashSet, path::Path, sync::Arc};
 use tokio_util::bytes::Bytes;
-mod output_locks;
-mod output_publication;
-mod repo;
-mod store;
-mod task_decoder;
-mod util;
-use self::{store::FileSubscriberStore, task_decoder::TaskDecoder};
 
 pub struct FileSubscriber {
-    store: Arc<FileSubscriberStore>,
-    task_decoder: Arc<TaskDecoder>,
+    pub(super) store: Arc<FileSubscriberStore>,
+    pub(super) task_decoder: Arc<TaskDecoder>,
 }
 
 #[async_trait]
@@ -49,10 +46,18 @@ impl FileSubscriber {
         self.task_decoder.cancel(id).await;
         self.store.discard_output(id).await
     }
-    pub async fn remove(&self, id: &str) -> Result<()> {
+    /// Removes the row, and the output at the destination when `delete_output` is set. A row that is finalizing is refused
+    /// before anything is deleted, and a failure to delete the output leaves the row in place.
+    pub async fn remove(&self, id: &str, delete_output: bool) -> Result<()> {
         self.store.cancel(id).await?;
         self.task_decoder.cancel(id).await;
+        if delete_output {
+            self.store.delete_output(id).await?;
+        }
         self.store.remove(id).await
+    }
+    pub async fn open_output(&self, id: &str) -> Result<(SubscribedFile, tokio::fs::File)> {
+        self.store.open_output(id).await
     }
     pub async fn write_block(&self, root_hash: &OmniHash, block_hash: &OmniHash, bytes: Bytes) -> Result<WriteBlockResult> {
         let written = self.store.write_block(root_hash, block_hash, bytes).await?;
@@ -138,7 +143,8 @@ mod tests {
 
     use crate::{base::runtime::Shutdown as _, prelude::*, service::publication::TestFilePublisher as FilePublisher, test_support::TEST_WATCHDOG};
 
-    use super::{FileSubscriber, SubscribedFile, SubscribedFileStatus};
+    use super::{FileSubscriber, SubscribedFile};
+    use crate::service::subscription::model::SubscribedFileStatus;
 
     const BLOCK_SIZE: u32 = 256;
 
@@ -249,9 +255,9 @@ mod tests {
             let third_id = subscriber.subscribe(&root_hash, third_output.to_str().unwrap(), None, 0).await?;
             wait_completed(&subscriber, &third_id).await?;
             assert_eq!(tokio::fs::read(&third_output).await?, content);
-            subscriber.remove(&id).await?;
-            subscriber.remove(&second_id).await?;
-            subscriber.remove(&third_id).await?;
+            subscriber.remove(&id, false).await?;
+            subscriber.remove(&second_id, false).await?;
+            subscriber.remove(&third_id, false).await?;
             assert_eq!(tokio::fs::read(&output_path).await?, content);
             assert_eq!(tokio::fs::read(&second_output).await?, content);
             assert_eq!(tokio::fs::read(&third_output).await?, content);

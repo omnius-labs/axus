@@ -30,8 +30,8 @@ use crate::{
     core::{
         identity::NodeIdentity,
         negotiator::{
-            FileExchanger, FileExchangerIntervals, FileExchangerOption, FileSubscriber, NodeFinder, NodeFinderLocationFinder, NodeFinderOption, NodeFinderProfileLocationFinder,
-            NodeFinderRepo, NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore, ProvidedBlockSet,
+            FileExchanger, FileExchangerIntervals, FileExchangerOption, NodeFinder, NodeFinderLocationFinder, NodeFinderOption, NodeFinderProfileLocationFinder, NodeFinderRepo,
+            NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore, ProvidedBlockSet,
         },
         session::{
             SessionAccepter, SessionConnector,
@@ -173,8 +173,7 @@ struct Components {
     auth: AuthService,
     library: LibraryService,
     publications: PublicationService,
-    file_subscriber: Arc<FileSubscriber>,
-    download_dir: PathBuf,
+    subscriptions: SubscriptionService,
     node_finder: Arc<NodeFinder>,
     profile_store: Arc<ProfileStore>,
     profile_exchanger: Arc<ProfileExchanger>,
@@ -194,7 +193,7 @@ impl Engine {
                 library: components.library.clone(),
                 node: NodeService::new(components.node_finder.clone()),
                 publications: components.publications,
-                subscriptions: SubscriptionService::new(components.file_subscriber, components.download_dir),
+                subscriptions: components.subscriptions,
                 profiles: ProfileService::new(components.profile_store.clone(), components.profile_exchanger.clone()),
                 #[cfg(test)]
                 node_finder: components.node_finder,
@@ -321,18 +320,18 @@ impl Engine {
         sequence.register("publication", publications.closer());
         #[cfg(test)]
         Self::inject_failure(deps, StartupStage::Publication)?;
-        let file_subscriber = FileSubscriber::new(&file_dir.join("file_subscriber"), tsid_provider, clock.clone(), sleeper.clone()).await?;
-        sequence.register("subscription", file_subscriber.clone());
+        let subscriptions = SubscriptionService::open(&file_dir.join("file_subscriber"), tsid_provider, clock.clone(), sleeper.clone(), download_dir).await?;
+        sequence.register("subscription", subscriptions.closer());
         #[cfg(test)]
         Self::inject_failure(deps, StartupStage::Subscription)?;
 
-        let provided = Arc::new(ProvidedBlockSet::new(vec![publications.provided_blocks(), file_subscriber.clone()]));
+        let provided = Arc::new(ProvidedBlockSet::new(vec![publications.provided_blocks(), subscriptions.provided_blocks()]));
         let file_exchanger = Arc::new(
             FileExchanger::new(
                 session_connector.clone(),
                 session_accepter.clone(),
                 provided,
-                file_subscriber.clone(),
+                subscriptions.fetched_blocks(),
                 Arc::new(NodeFinderLocationFinder::new(node_finder.clone())),
                 sleeper.clone(),
                 rng.clone(),
@@ -365,8 +364,7 @@ impl Engine {
             auth,
             library,
             publications,
-            file_subscriber,
-            download_dir,
+            subscriptions,
             node_finder,
             profile_store,
             profile_exchanger,

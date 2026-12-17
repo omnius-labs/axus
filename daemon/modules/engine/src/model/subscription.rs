@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 
@@ -10,7 +10,6 @@ pub struct Subscription {
     pub id: String,
     pub root_hash: OmniHash,
     pub output_name: String,
-    pub output_path: PathBuf,
     /// `None` until the root block is decoded and the depth of the tree is known.
     pub rank: Option<u32>,
     pub block_count_downloaded: u32,
@@ -19,6 +18,15 @@ pub struct Subscription {
     pub failed_reason: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// The finished output of a completed download, opened for reading.
+#[derive(Debug)]
+pub struct SubscriptionOutput {
+    pub name: String,
+    pub size: u64,
+    pub modified: SystemTime,
+    pub file: tokio::fs::File,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

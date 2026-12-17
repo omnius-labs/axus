@@ -7,7 +7,8 @@ use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use super::*;
+use super::model::{SubscribedBlock, SubscribedFile, SubscribedFileStatus};
+use crate::prelude::*;
 
 #[allow(unused)]
 pub struct FileSubscriberRepo {
@@ -556,7 +557,7 @@ mod tests {
     use omnius_core_base::clock::{Clock, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
-    use crate::core::negotiator::file::model::{SubscribedBlock, SubscribedFile, SubscribedFileStatus};
+    use crate::service::subscription::model::{SubscribedBlock, SubscribedFile, SubscribedFileStatus};
 
     use super::FileSubscriberRepo;
 

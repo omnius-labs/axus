@@ -74,12 +74,10 @@ impl From<SubscribedFile> for Subscription {
             SubscribedFileStatus::Canceled => SubscriptionStatus::Canceled,
             SubscribedFileStatus::Failed | SubscribedFileStatus::Unknown => SubscriptionStatus::Failed,
         };
-        let output_path = file.output_path();
         Self {
             id: file.id,
             root_hash: file.root_hash,
             output_name: file.output_name,
-            output_path,
             rank: (file.rank != SubscribedFile::UNKNOWN_ROOT_RANK).then_some(file.rank),
             block_count_downloaded: file.block_count_downloaded,
             block_count_total: file.block_count_total,
@@ -183,7 +181,7 @@ mod tests {
         assert!(subscription.status.is_active());
         assert_eq!(subscription.rank, Some(2));
         assert_eq!((subscription.block_count_downloaded, subscription.block_count_total), (3, 7));
-        assert_eq!(subscription.output_path, std::path::PathBuf::from("/downloads/out.bin"));
+        assert_eq!(subscription.output_name, "out.bin");
         assert_eq!(subscription.failed_reason.as_deref(), Some("why"));
     }
 

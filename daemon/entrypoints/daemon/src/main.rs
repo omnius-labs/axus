@@ -9,7 +9,6 @@ mod interface;
 mod prelude;
 mod result;
 mod state;
-mod usecase;
 
 pub use error::*;
 pub use result::*;

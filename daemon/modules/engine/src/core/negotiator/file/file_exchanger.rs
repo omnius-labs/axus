@@ -129,10 +129,7 @@ mod tests {
     };
 
     use crate::{
-        base::{
-            connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, TcpProxyOption, TcpProxyType},
-            runtime::Shutdown as _,
-        },
+        base::connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, TcpProxyOption, TcpProxyType},
         core::{
             identity::NodeIdentity,
             negotiator::{NodeFinder, NodeFinderIntervals, NodeFinderOption, NodeFinderRepo, NodeProfileFetcherImpl},
@@ -143,9 +140,11 @@ mod tests {
         },
         generated::axus::file::{ExchangeMessage, MAX_PENDING_REQUESTS},
         model::NodeProfile,
-        prelude::*,
         protocol::file::ExchangeMessageCodec,
-        service::publication::TestFilePublisher as FilePublisher,
+        service::{
+            publication::TestFilePublisher as FilePublisher,
+            subscription::{TestFileSubscriber as FileSubscriber, TestSubscribedFileStatus as SubscribedFileStatus},
+        },
         test_support::{TEST_WATCHDOG, Watchdog},
     };
 

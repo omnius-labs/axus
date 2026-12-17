@@ -22,7 +22,6 @@ use crate::{
         server::ApiServer,
     },
     state::DaemonState,
-    usecase::remove_subscription::RemoveSubscription,
 };
 
 impl_from_api_error!(subscriptions_api::CreateSubscriptionResponse {
@@ -125,21 +124,9 @@ impl subscriptions_api::Subscriptions for ApiServer {
         path_params: &models::CancelSubscriptionPathParams,
     ) -> std::result::Result<subscriptions_api::CancelSubscriptionResponse, ()> {
         let id = &path_params.subscription_id;
-        let result = async {
-            let Some(current) = self.state.engine().subscriptions().find(id).await? else {
-                return Err(ApiError::not_found("no such subscription"));
-            };
-            if matches!(current.status, SubscriptionStatus::Finalizing) {
-                return Err(ApiError::conflict("the subscription is finalizing"));
-            }
-            self.state.engine().subscriptions().cancel(id).await?;
-            let updated = self.state.engine().subscriptions().find(id).await?.unwrap_or(current);
-            Ok(SubscriptionModel::from_engine(updated))
-        }
-        .await;
-        Ok(match result {
-            Ok(subscription) => subscriptions_api::CancelSubscriptionResponse::Status200_TheSubscriptionStateAfterTheRequest(subscription),
-            Err(error) => error.into(),
+        Ok(match self.state.engine().subscriptions().cancel(id).await {
+            Ok(subscription) => subscriptions_api::CancelSubscriptionResponse::Status200_TheSubscriptionStateAfterTheRequest(SubscriptionModel::from_engine(subscription)),
+            Err(error) => ApiError::from(error).into(),
         })
     }
 
@@ -151,8 +138,11 @@ impl subscriptions_api::Subscriptions for ApiServer {
         path_params: &models::DeleteSubscriptionPathParams,
         query_params: &models::DeleteSubscriptionQueryParams,
     ) -> std::result::Result<subscriptions_api::DeleteSubscriptionResponse, ()> {
-        let result = RemoveSubscription::new(&self.state)
-            .run(&path_params.subscription_id, query_params.delete_output.unwrap_or(false))
+        let result = self
+            .state
+            .engine()
+            .subscriptions()
+            .remove(&path_params.subscription_id, query_params.delete_output.unwrap_or(false))
             .await;
         Ok(match result {
             Ok(()) => subscriptions_api::DeleteSubscriptionResponse::Status204_TheSubscriptionIsGone,
@@ -184,22 +174,14 @@ impl SubscriptionContent {
     }
 
     async fn get_inner(state: &DaemonState, id: &str, headers: &HeaderMap) -> std::result::Result<Response, ApiError> {
-        let Some(subscription) = state.engine().subscriptions().find(id).await? else {
-            return Err(ApiError::not_found("no such subscription"));
-        };
-        if subscription.status != SubscriptionStatus::Completed {
-            return Err(ApiError::conflict("the subscription is not completed"));
-        }
-        let path = subscription.output_path;
-        let metadata = tokio::fs::metadata(&path).await?;
-        let size = metadata.len();
-        let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-        let modified = modified.duration_since(SystemTime::UNIX_EPOCH).map(|value| value.as_secs()).unwrap_or(0);
+        let output = state.engine().subscriptions().open_output(id).await?;
+        let size = output.size;
+        let modified = output.modified.duration_since(SystemTime::UNIX_EPOCH).map(|value| value.as_secs()).unwrap_or(0);
         let etag = format!("\"{size}-{modified}\"");
 
         let mut builder = Response::builder()
             .header(header::CONTENT_TYPE, "application/octet-stream")
-            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", subscription.output_name))
+            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", output.name))
             .header("x-content-type-options", "nosniff")
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::ETAG, etag.clone());
@@ -208,7 +190,7 @@ impl SubscriptionContent {
             return Ok(builder.status(StatusCode::NOT_MODIFIED).body(Body::empty()).unwrap());
         }
 
-        let mut file = tokio::fs::File::open(&path).await?;
+        let mut file = output.file;
         let (status, start, length) = match headers.get(header::RANGE).and_then(|value| value.to_str().ok()) {
             Some(value) => {
                 let (start, end) = Self::parse_range(value, size)?;

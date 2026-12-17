@@ -976,6 +976,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_output_that_cannot_be_deleted_keeps_the_subscription_until_a_retry_succeeds() -> TestResult {
+        let daemon = TestDaemon::start().await?;
+        let root_hash = omnius_core_omnikit::generated::omni_hash::OmniHash {
+            typ: omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType::Sha3_256,
+            value: vec![9; 32],
+        }
+        .to_string();
+        let (status, subscription) = daemon
+            .request_json("POST", "/api/v1/subscriptions", &json!({"rootHash": root_hash, "fileName": "blocked.bin"}))
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{subscription}");
+        let id = subscription["id"].as_str().unwrap();
+        let uri = format!("/api/v1/subscriptions/{id}");
+        let (status, _) = daemon.request_json("POST", &format!("{uri}/cancel"), &json!({})).await?;
+        assert_eq!(status, StatusCode::OK);
+
+        // A directory at the destination cannot be removed as a file, which is a failure other than a missing file.
+        let output = daemon.state.conf.storage.download_dir.join("blocked.bin");
+        std::fs::create_dir_all(&output)?;
+        let (status, _) = daemon.request("DELETE", &format!("{uri}?deleteOutput=true"), Body::empty()).await?;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let (status, _) = daemon.get_json(&uri).await?;
+        assert_eq!(status, StatusCode::OK, "the row stays so that the request can be retried");
+
+        std::fs::remove_dir(&output)?;
+        let (status, _) = daemon.request("DELETE", &format!("{uri}?deleteOutput=true"), Body::empty()).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        daemon.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_library_file_publishes_without_an_upload() -> TestResult {
         let library = tempfile::tempdir()?;
         std::fs::write(library.path().join("movie.bin"), b"a library file")?;
@@ -1164,7 +1196,11 @@ mod tests {
         assert_eq!(status, StatusCode::ACCEPTED, "fields the contract does not define are ignored");
         let subscriptions = daemon.state.engine().subscriptions().list().await?;
         assert_eq!(subscriptions.len(), 1);
-        assert_eq!(subscriptions[0].output_path, daemon.state.conf.storage.download_dir.join("out.bin"));
+        assert_eq!(subscriptions[0].output_name, "out.bin");
+        assert!(
+            daemon.state.conf.storage.download_dir.is_dir(),
+            "the output belongs under the configured download directory"
+        );
 
         let (status, publication) = daemon
             .request_json(

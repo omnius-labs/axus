@@ -116,7 +116,7 @@ The browser and API share one listener and origin. A transfer can continue after
 ```text
 daemon/entrypoints/daemon/src/
     interface/    HTTP adapters, features by API tag, middleware, sessions and web assets
-    usecase/      workflows spanning services
+    usecase/      workflows spanning services (present only when one exists)
     state.rs      DaemonState and application assembly
     executor.rs   process lifetime
 daemon/modules/engine/src/

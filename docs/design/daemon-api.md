@@ -532,6 +532,7 @@ Output deletion is a daemon [use case](../../daemon/entrypoints/daemon/src/useca
 The owner and sessions are the engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs), and the Library roots are its [LibraryService](../../daemon/modules/engine/src/service/library.rs).
 The API and P2P have separate listen addresses.
 The publication and subscription resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
+The router tests also open an owner and session that the daemon wrote before the owner store moved into the engine ([fixture](../../daemon/entrypoints/daemon/tests/fixtures/pre-migration/README.md)), resume a partial upload after a restart and publish a Library file with no upload.
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.
 A publication can also read a configured library root, and the daemon lists the roots and their entries.
 The browser client in `ui-web/` is built against this API; a Playwright flow drives it against two daemons.

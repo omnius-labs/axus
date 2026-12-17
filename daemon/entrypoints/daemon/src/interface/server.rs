@@ -105,7 +105,39 @@ mod tests {
 
         /// Starts a daemon whose uploads may declare at most `max_upload_size` bytes. Zero means no limit.
         async fn start_limited(bootstrap_nodes: Vec<NodeProfile>, web_dir: Option<&Path>, library_roots: Vec<std::path::PathBuf>, max_upload_size: i64) -> TestResult<Self> {
+            Self::launch(bootstrap_nodes, web_dir, library_roots, max_upload_size, None).await
+        }
+
+        /// Starts a daemon over a copy of state written by an earlier version. It does not register an owner or log in.
+        async fn start_over_state(seed: &Path, library_roots: Vec<std::path::PathBuf>) -> TestResult<Self> {
+            Self::launch(vec![], None, library_roots, 0, Some(seed)).await
+        }
+
+        fn copy_tree(from: &Path, to: &Path) -> TestResult<()> {
+            std::fs::create_dir_all(to)?;
+            for entry in std::fs::read_dir(from)? {
+                let entry = entry?;
+                let target = to.join(entry.file_name());
+                if entry.file_type()?.is_dir() {
+                    Self::copy_tree(&entry.path(), &target)?;
+                } else {
+                    std::fs::copy(entry.path(), target)?;
+                }
+            }
+            Ok(())
+        }
+
+        async fn launch(
+            bootstrap_nodes: Vec<NodeProfile>,
+            web_dir: Option<&Path>,
+            library_roots: Vec<std::path::PathBuf>,
+            max_upload_size: i64,
+            seed: Option<&Path>,
+        ) -> TestResult<Self> {
             let dir = tempfile::tempdir()?;
+            if let Some(seed) = seed {
+                Self::copy_tree(seed, &dir.path().join("state"))?;
+            }
             let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
             let conf = DaemonConfig {
                 core: CoreConfig {
@@ -152,7 +184,9 @@ mod tests {
                 router,
                 cookie: None,
             };
-            daemon.setup_and_login().await?;
+            if seed.is_none() {
+                daemon.setup_and_login().await?;
+            }
             Ok(daemon)
         }
 
@@ -617,6 +651,81 @@ mod tests {
         assert_eq!(daemon.put_chunk(&id, split, &content[split..], content.len()).await?.status(), StatusCode::OK);
         let committed = daemon.wait_status(&format!("/api/v1/publications/{id}"), "Committed").await?;
         assert!(committed["rootHash"].is_string());
+
+        daemon.stop().await;
+        Ok(())
+    }
+
+    /// The bearer token of the session stored in `tests/fixtures/pre-migration`.
+    const FIXTURE_TOKEN: &str = "d37d8663f48dd8ab6075e74358fdc278bc8bccde000d6ab7487647f999ab6fc9";
+
+    fn fixture_dir() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pre-migration")
+    }
+
+    #[tokio::test]
+    async fn a_daemon_opens_the_owner_and_session_written_before_the_migration() -> TestResult {
+        let library = tempfile::tempdir()?;
+        std::fs::create_dir(library.path().join("sub"))?;
+        std::fs::write(library.path().join("sub/note.txt"), b"in the library")?;
+        let mut daemon = TestDaemon::start_over_state(&fixture_dir(), vec![library.path().to_path_buf()]).await?;
+
+        // The owner exists, so setup is closed, and a protected route needs the stored session.
+        let (status, setup) = daemon.request_raw_json("GET", "/api/v1/setup/status", &json!({})).await?;
+        assert_eq!((status, &setup["initialized"]), (StatusCode::OK, &json!(true)));
+        let (status, _) = daemon.get_json("/api/v1/publications").await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        daemon.cookie = Some(format!("axus_session={FIXTURE_TOKEN}"));
+        let (status, _) = daemon.get_json("/api/v1/publications").await?;
+        assert_eq!(status, StatusCode::OK, "the stored session is accepted");
+        let (status, _) = daemon
+            .request_raw_json("POST", "/api/v1/setup", &json!({"name": "other", "password": "password123"}))
+            .await?;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        // The stored password still verifies, and a wrong one does not.
+        let (status, _) = daemon
+            .request_raw_json("POST", "/api/v1/auth/session", &json!({"name": "owner", "password": "fixture-password"}))
+            .await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = daemon
+            .request_raw_json("POST", "/api/v1/auth/session", &json!({"name": "owner", "password": "wrong-password"}))
+            .await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        // A partial upload and the session both survive a restart.
+        let content: Vec<u8> = (0..4000_u32).map(|i| (i % 251) as u8).collect();
+        let id = daemon.create_publication("resume.bin", content.len()).await?["id"].as_str().unwrap().to_string();
+        let split = 1500;
+        assert_eq!(daemon.put_chunk(&id, 0, &content[..split], content.len()).await?.status(), StatusCode::OK);
+        let (dir, conf, cookie) = daemon.stop_for_restart().await;
+        let daemon = TestDaemon::restart(dir, conf, cookie).await?;
+        let (status, value) = daemon.get_json(&format!("/api/v1/publications/{id}")).await?;
+        assert_eq!(status, StatusCode::OK, "the stored session survives the restart: {value}");
+        assert_eq!(value["receivedBytes"], split);
+        assert_eq!(value["status"], "Receiving");
+        assert_eq!(daemon.put_chunk(&id, split, &content[split..], content.len()).await?.status(), StatusCode::OK);
+        let committed = daemon.wait_status(&format!("/api/v1/publications/{id}"), "Committed").await?;
+        assert!(committed["rootHash"].is_string());
+
+        // A Library file publishes in place, with no upload and nothing staged.
+        let (_, roots) = daemon.get_json("/api/v1/library/roots").await?;
+        let root_id = roots["roots"][0]["id"].as_str().unwrap().to_string();
+        let (status, entries) = daemon.get_json(&format!("/api/v1/library/roots/{root_id}/entries?path=sub")).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(entries["entries"][0]["name"], "note.txt");
+        let (status, publication) = daemon
+            .request_json(
+                "POST",
+                "/api/v1/publications",
+                &json!({"source": {"kind": "library", "rootId": root_id, "path": "sub/note.txt"}}),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(publication["status"], "Pending", "a library file needs no content request");
+        let library_id = publication["id"].as_str().unwrap();
+        daemon.wait_status(&format!("/api/v1/publications/{library_id}"), "Committed").await?;
+        assert_eq!(std::fs::read_dir(daemon.state.conf.core.state_dir.join("uploads"))?.count(), 0, "nothing is left staged");
 
         daemon.stop().await;
         Ok(())

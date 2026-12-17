@@ -1,10 +1,49 @@
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
+use chrono::Utc;
+use omnius_core_base::clock::Clock;
+
+mod key;
+mod repo;
+mod store;
+
+#[cfg(test)]
+pub(crate) use self::store::ProfileStore as TestProfileStore;
+use self::store::ProfileStore;
 use crate::{
-    core::negotiator::{ProfileExchanger, ProfileStore},
+    base::runtime::Shutdown,
+    core::negotiator::{ProfileExchanger, ProfileSnapshots},
     model::{Profile, ProfileDraft, ProfileId},
     prelude::*,
 };
+
+/// The Profile state, opened before the exchanger that serves it and closed after it.
+///
+/// It holds the owned Profiles with their keys and the fetched Profiles. The exchanger receives only [`Self::snapshots`],
+/// which serves signed snapshots and stores verified ones in a record of their own, so a fetched snapshot can never replace
+/// a local identity and the exchanger never reads a key or a draft.
+pub(crate) struct ProfileState {
+    store: Arc<ProfileStore>,
+}
+
+impl ProfileState {
+    /// Opens the state directory, recovers keys and bodies, and ensures one active Profile.
+    pub(crate) async fn open(profile_dir: &Path, clock: Arc<dyn Clock<Utc> + Send + Sync>) -> Result<Self> {
+        Ok(Self {
+            store: Arc::new(ProfileStore::open(profile_dir, clock).await?),
+        })
+    }
+
+    /// The verified snapshot operations of the exchange worker.
+    pub(crate) fn snapshots(&self) -> Arc<dyn ProfileSnapshots> {
+        self.store.clone()
+    }
+
+    /// Closes the database so that the state directory can be opened again.
+    pub(crate) fn closer(&self) -> Arc<dyn Shutdown + Send + Sync> {
+        self.store.clone()
+    }
+}
 
 /// The Profiles this node owns, and the signed Profiles it fetched from other nodes.
 #[derive(Clone)]
@@ -14,8 +53,11 @@ pub struct ProfileService {
 }
 
 impl ProfileService {
-    pub(crate) fn new(profile_store: Arc<ProfileStore>, profile_exchanger: Arc<ProfileExchanger>) -> Self {
-        Self { profile_store, profile_exchanger }
+    pub(crate) fn new(state: ProfileState, profile_exchanger: Arc<ProfileExchanger>) -> Self {
+        Self {
+            profile_store: state.store,
+            profile_exchanger,
+        }
     }
 
     pub async fn create(&self, name: &str) -> Result<Profile> {

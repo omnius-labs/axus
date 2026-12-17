@@ -6,15 +6,13 @@ use omnius_core_base::clock::Clock;
 use async_trait::async_trait;
 
 use crate::{
+    base::runtime::Shutdown,
     core::negotiator::{FetchedProfileReplaceResult, ProfileSnapshots},
     model::{Profile, ProfileDraft, ProfileId},
     prelude::*,
 };
 
-mod key;
-mod repo;
-
-use self::{
+use super::{
     key::ProfileKeyStore,
     repo::{FetchedProfile, ProfileReplaceResult, ProfileRepo},
 };
@@ -35,6 +33,13 @@ impl ProfileSnapshots for ProfileStore {
 
     async fn store_fetched_profile(&self, profile: &Profile, fetched_time: DateTime<Utc>) -> Result<FetchedProfileReplaceResult> {
         self.store_fetched(profile, fetched_time).await
+    }
+}
+
+#[async_trait]
+impl Shutdown for ProfileStore {
+    async fn shutdown(&self) {
+        ProfileStore::shutdown(self).await;
     }
 }
 
@@ -228,7 +233,7 @@ mod tests {
         let first = open(dir.path(), &clock).await?;
         let anonymous = first.active().await?.unwrap();
         drop(first);
-        let (recovered_id, _) = super::key::ProfileKeyStore::new(dir.path()).create("Recovered").await?;
+        let (recovered_id, _) = crate::service::profile::key::ProfileKeyStore::new(dir.path()).create("Recovered").await?;
 
         let service = open(dir.path(), &clock).await?;
         let recovered = service.get(&recovered_id).await?.unwrap();
@@ -381,6 +386,31 @@ mod tests {
         let reopened = open(dir.path(), &clock).await?;
         assert_eq!(reopened.get(fetched.id()).await?, None);
         assert_eq!(reopened.fetched(fetched.id()).await?.unwrap().profile, fetched);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn profile_store_a_snapshot_fetched_under_an_owned_id_leaves_the_owned_profile_and_its_key_alone() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let clock = Arc::new(FakeClockUtc::new(at(1_000_000)));
+        let service = open(dir.path(), &clock).await?;
+        let owned = service.active().await?.unwrap();
+        let owned_key = std::fs::read(dir.path().join("keys").join(owned.id().as_str()).join("signer"))?;
+
+        // A snapshot of the same Profile ID, as another node would sign it after an update.
+        let signer = crate::service::profile::key::ProfileKeyStore::new(dir.path()).load(owned.id()).await?;
+        let newer = Profile::sign(&signer, owned.version() + 5, clock.now(), ProfileDraft::default())?;
+        assert_eq!(service.store_fetched(&newer, clock.now()).await?, FetchedProfileReplaceResult::Replaced);
+
+        assert_eq!(service.get(owned.id()).await?, Some(owned.clone()), "the owned Profile keeps its own version");
+        assert_eq!(service.active().await?, Some(owned.clone()));
+        assert_eq!(service.list().await?, vec![owned.clone()]);
+        assert_eq!(service.fetched(owned.id()).await?.unwrap().profile, newer, "the snapshot is kept in its own record");
+
+        drop(service);
+        let reopened = open(dir.path(), &clock).await?;
+        assert_eq!(reopened.active().await?, Some(owned.clone()), "reopening retains the active Profile");
+        assert_eq!(std::fs::read(dir.path().join("keys").join(owned.id().as_str()).join("signer"))?, owned_key, "and its key");
         Ok(())
     }
 }

@@ -264,6 +264,7 @@ mod tests {
         generated::axus::{model::Profile as WireProfile, profile::ExchangeMessage},
         model::{AssetKey, NodeProfile, Profile, ProfileDraft, ProfileId},
         protocol::profile::ExchangeMessageCodec,
+        service::profile::TestProfileStore as ProfileStore,
     };
 
     use super::*;

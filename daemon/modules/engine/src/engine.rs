@@ -6,7 +6,6 @@ use std::{
     },
 };
 
-use async_trait::async_trait;
 use chrono::Utc;
 use parking_lot::Mutex;
 use rand::{
@@ -31,7 +30,7 @@ use crate::{
         identity::NodeIdentity,
         negotiator::{
             FileExchanger, FileExchangerIntervals, FileExchangerOption, NodeFinder, NodeFinderLocationFinder, NodeFinderOption, NodeFinderProfileLocationFinder, NodeFinderRepo,
-            NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore, ProvidedBlockSet,
+            NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProvidedBlockSet,
         },
         session::{
             SessionAccepter, SessionConnector,
@@ -40,7 +39,14 @@ use crate::{
     },
     model::{NodeFinderIntervals, NodeProfile},
     prelude::*,
-    service::{auth::AuthService, library::LibraryService, node::NodeService, profile::ProfileService, publication::PublicationService, subscription::SubscriptionService},
+    service::{
+        auth::AuthService,
+        library::LibraryService,
+        node::NodeService,
+        profile::{ProfileService, ProfileState},
+        publication::PublicationService,
+        subscription::SubscriptionService,
+    },
 };
 
 /// What a caller chooses when it starts an [`Engine`]. The listener, state directory and the node identity are not options.
@@ -117,13 +123,6 @@ impl Clock<Utc> for SharedClock {
     }
 }
 
-#[async_trait]
-impl Shutdown for ProfileStore {
-    async fn shutdown(&self) {
-        ProfileStore::shutdown(self).await;
-    }
-}
-
 /// The resources acquired so far, in the order they were acquired. Stopping runs the other way round,
 /// each step finishing before the next starts, so a worker never outlives what it depends on.
 #[derive(Default)]
@@ -156,8 +155,6 @@ impl ShutdownSequence {
 pub struct Engine {
     #[cfg(test)]
     pub(crate) node_finder: Arc<NodeFinder>,
-    #[cfg(test)]
-    pub(crate) profile_store: Arc<ProfileStore>,
     auth: AuthService,
     library: LibraryService,
     node: NodeService,
@@ -175,7 +172,7 @@ struct Components {
     publications: PublicationService,
     subscriptions: SubscriptionService,
     node_finder: Arc<NodeFinder>,
-    profile_store: Arc<ProfileStore>,
+    profile_state: ProfileState,
     profile_exchanger: Arc<ProfileExchanger>,
 }
 
@@ -194,11 +191,9 @@ impl Engine {
                 node: NodeService::new(components.node_finder.clone()),
                 publications: components.publications,
                 subscriptions: components.subscriptions,
-                profiles: ProfileService::new(components.profile_store.clone(), components.profile_exchanger.clone()),
+                profiles: ProfileService::new(components.profile_state, components.profile_exchanger.clone()),
                 #[cfg(test)]
                 node_finder: components.node_finder,
-                #[cfg(test)]
-                profile_store: components.profile_store,
                 shutdown_sequence: sequence,
                 stopped: AtomicBool::new(false),
             }),
@@ -229,8 +224,8 @@ impl Engine {
         sequence.register("auth_store", auth.closer());
         #[cfg(test)]
         Self::inject_failure(deps, StartupStage::AuthStore)?;
-        let profile_store = Arc::new(ProfileStore::open(&state_dir.join("profile"), clock.clone()).await?);
-        sequence.register("profile_store", profile_store.clone());
+        let profile_state = ProfileState::open(&state_dir.join("profile"), clock.clone()).await?;
+        sequence.register("profile_store", profile_state.closer());
         #[cfg(test)]
         Self::inject_failure(deps, StartupStage::ProfileStore)?;
         let identity = NodeIdentity::load_or_create(&state_dir.join("identity")).await?;
@@ -346,7 +341,7 @@ impl Engine {
 
         let profile_exchanger = Arc::new(
             ProfileExchanger::new_with_slots(
-                profile_store.clone(),
+                profile_state.snapshots(),
                 session_connector,
                 session_accepter,
                 Arc::new(NodeFinderProfileLocationFinder::new(node_finder.clone())),
@@ -366,7 +361,7 @@ impl Engine {
             publications,
             subscriptions,
             node_finder,
-            profile_store,
+            profile_state,
             profile_exchanger,
         })
     }

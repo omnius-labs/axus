@@ -142,7 +142,7 @@ async fn a_failure_after_any_stage_releases_the_state_and_the_port() -> TestResu
 
         // The same state and the same listener can be opened at once, so no worker, store or socket was left behind.
         let engine = Engine::start(&state_dir, &addr, EngineOption::default()).await?;
-        assert!(engine.profile_store.active().await?.is_some(), "{stage:?}");
+        assert!(engine.profiles().active().await?.is_some(), "{stage:?}");
         engine.shutdown().await;
     }
     Ok(())
@@ -177,7 +177,7 @@ async fn a_normal_shutdown_releases_the_listener_and_the_state() -> TestResult {
     engine.shutdown().await;
     // A second call has nothing left to stop.
     engine.shutdown().await;
-    assert!(engine.profile_store.active().await.is_err(), "the profile store is closed");
+    assert!(engine.profiles().active().await.is_err(), "the profile store is closed");
     // The engine value is still alive, yet the port is free because the Session accepter stopped.
     drop(TcpListener::bind(&addr)?);
     // The block stores release their file locks when the engine value is dropped, as at process exit.

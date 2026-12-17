@@ -69,7 +69,7 @@ Keeping these out of scope means the design documents carry no certificate lifec
 | --- | --- | --- |
 | [daemon/entrypoints/daemon](../daemon/entrypoints/daemon) | `omnius-axus-daemon` | CLI, configuration, process lifecycle, REST API implementation |
 | [daemon/entrypoints/interface](../daemon/entrypoints/interface) | `omnius-axus-interface` | axum router and types generated from OpenAPI; not edited by hand |
-| [daemon/modules/engine](../daemon/modules/engine) | `omnius-axus-engine` | Session, node lookup, file transfer, persistence |
+| [daemon/modules/engine](../daemon/modules/engine) | `omnius-axus-engine` | Owner authentication, Library access, transfers, Profiles, P2P runtime and persistence |
 | [daemon/refs/core-rs](../daemon/refs/core-rs) | `omnius-core-*` | Shared foundations: time, IDs, signatures, serialization, migration |
 | `ui-web/` | (none) | Vite build of the browser client; served by the daemon |
 
@@ -77,48 +77,71 @@ Keeping these out of scope means the design documents carry no certificate lifec
 
 ### 3.2 Flow of processing
 
-Responsibilities are passed one-way from the client down to P2P communication.
+The daemon assembles the application once per process. A request follows the shorter path when one feature can answer it.
 
 ```mermaid
 flowchart TD
-    Client[Browser client]
-    Web[ui-web build]
-    Api[ApiServer]
-    State[DaemonState]
-    Service[AxusService]
-    Exchanger[FileExchanger]
-    Publisher[FilePublisher]
-    Subscriber[FileSubscriber]
-    Finder[NodeFinder]
-    Session[SessionConnector / SessionAccepter]
-    Transport[TCP / FramedStream]
-    Peer[Peer node]
-    Meta[(SQLite)]
-    Blocks[(RocksDB)]
-
-    Client --> Api
-    Api --> Web
-    Api --> State
-    State --> Service
-    Service --> Finder
-    Service --> Exchanger
-    Exchanger --> Publisher
-    Exchanger --> Subscriber
-    Exchanger --> Finder
-    Finder --> Session
-    Exchanger --> Session
-    Session --> Transport
-    Transport --> Peer
-    Finder --> Meta
-    Publisher --> Meta
-    Subscriber --> Meta
-    Publisher --> Blocks
-    Subscriber --> Blocks
+    Client[Browser] --> HTTP[Daemon interface]
+    HTTP --> Web[Static assets]
+    HTTP --> Cases[Daemon use cases]
+    Cases --> Services[Engine services]
+    HTTP --> Services
+    Services --> Local[Owner and Library]
+    Services --> Transfers[Publication and Subscription]
+    Services --> Profiles[Profile]
+    Services --> Nodes[Node]
+    Local --> SQLite[(SQLite)]
+    Local --> Files[(File system)]
+    Transfers --> Files
+    Transfers --> SQLite
+    Transfers --> Blocks[(RocksDB)]
+    Profiles --> SQLite
+    Nodes --> Finder[NodeFinder]
+    Transfers --> Exchange[FileExchanger]
+    Profiles --> Fetch[ProfileExchanger]
+    Exchange --> Finder
+    Fetch --> Finder
+    Finder --> SQLite
+    Finder --> Sessions[SessionConnector / SessionAccepter]
+    Exchange --> Sessions
+    Fetch --> Sessions
+    Sessions --> TCP[TCP / FramedStream]
+    TCP --> Peer[Peer]
 ```
 
-The client and the API share one origin: the daemon serves the build output and the REST routes from the same listener, which is what keeps CORS out of the design.
-The API layer knows the engine, but NodeFinder does not know FilePublisher or FileSubscriber and returns only lookup results.
-This dependency direction lets the lookup rules and the file semantics change independently.
+The browser and API share one listener and origin. A transfer can continue after the HTTP connection closes because its workers and durable state belong to the engine.
+
+### 3.3 Module boundaries
+
+```text
+daemon/entrypoints/daemon/src/
+    interface/    HTTP adapters, features by API tag, middleware, sessions and web assets
+    usecase/      workflows spanning services
+    state.rs      DaemonState and application assembly
+    executor.rs   process lifetime
+daemon/modules/engine/src/
+    service/      auth, library, publication, subscription, profile and node
+    model/        shared values, constraints and public outcomes
+    core/         identity, session, node_finder, file_exchanger and profile_exchanger
+    protocol/     codecs for representations that need conversion
+    generated/    RocketPack output
+    base/         shared drivers and runtime primitives
+```
+
+Only a workflow with coordination of its own needs a use case. A single-feature call goes directly to a service, even when the service needs several storage operations.
+Omit the use case module when no workflow spans services.
+
+Each feature exposes operations through `service/<feature>.rs` and keeps implementation details under `service/<feature>/`.
+The publication service owns staging and encoding, the subscription service owns decoding and placement, and the Profile service owns signed snapshots.
+The node service exposes the local NodeProfile. NodeFinder owns lookup and routing.
+Exchange workers request only the block, location or snapshot operations they need through narrow internal interfaces.
+The engine connects these interfaces to the owning features at startup. Exchange workers never receive the entire engine or a writable repository.
+A service can request an exchange without the exchange module importing the service implementation.
+
+For handwritten Rust, the dependency check under `cargo make lint` confines references to the generated OpenAPI crate to the daemon interface.
+It rejects dependencies from use cases back to the interface, from the engine to either entrypoint and from protocol workers to concrete services.
+Aliases, re-exports and qualified paths follow the same rules.
+The rule for OpenAPI does not apply to [RocketPack representations](./design/rocketpack.md#2-responsibilities-and-boundaries).
 
 ## 4. Design details
 
@@ -148,6 +171,43 @@ NodeFinder looks up a NodeProfile for an AssetKey, and FileExchanger uses the re
 **Rationale**
 To keep the dependency direction in which the lookup algorithm does not know the file format, and the publisher and subscriber do not know DHT messages.
 
+#### Keep coordination inside the existing crates
+
+**Decision**
+Keep the daemon, generated interface and engine as the three Axus crates. The daemon coordinates application workflows and the engine enforces each feature's rules for every caller.
+
+**Rationale**
+A second caller must be able to publish or cancel a transfer without reproducing HTTP handler logic. Module visibility and dependency checks allow this separation within one workspace.
+
+**Rejected**
+Separate crates for every layer would require public interfaces for internal collaborators. A mandatory use case for every endpoint would duplicate simple service calls.
+
+#### Give the engine one lifetime and several service interfaces
+
+**Decision**
+`Engine` owns startup, shared resources and shutdown. Callers select a feature service for each operation.
+The engine constructs shared clocks, sleepers and random sources at startup and passes each consumer only the dependencies it needs.
+Security-sensitive randomness retains its production entropy source.
+
+**Rationale**
+File and Profile exchanges share Sessions and lookup. A single owner can stop both before releasing their dependencies, while tests can supply controlled time and scheduling.
+
+**Rejected**
+Keeping every operation on `AxusService` would couple each new feature to the common runtime API.
+Independent runtimes per feature would duplicate listeners and split the node identity.
+
+#### Keep persistence private to the feature that changes it
+
+**Decision**
+A feature decides which changes belong together. Its private `repo.rs` owns SQL, migrations, stored representations and transactions.
+Internal protocol state such as NodeFinder's routing data stays private to its owner. Shared RocksDB drivers remain in `base`.
+
+**Rationale**
+Cancellation, recovery and normal writes must all respect the same state transitions. Public models expose outcomes without granting access to raw writes.
+
+**Rejected**
+A shared repository layer with general write access would let callers bypass the owning feature's checks.
+
 ### 5.2 Deferred
 
 There are no project-wide deferred decisions.
@@ -158,7 +218,8 @@ Concern-local deferred decisions live in the "Design decisions" sections of each
 ### 6.1 Current status
 
 Each detailed design document is the source of truth for the implementation status of its concern.
-Overall, the daemon startup path owns down to FileExchanger and connects to other daemons starting from the configured bootstrap nodes, and the REST API starts file publishing and subscription.
+The daemon connects to the configured bootstrap nodes and exposes publication and subscription through REST.
+The module boundaries and dependency checks in §3.3 are the target. Today `AxusService` combines startup and feature operations, the daemon holds owner and Library state, and `core/negotiator` contains both exchange workers and feature stores.
 From file publishing to decoding, including P2P transfer between daemons over loopback TCP, is confirmed by engine-internal tests, and the browser flow confirms the same path through the REST API.
 The browser client in `ui-web/` covers the setup, login, publication, and subscription screens, and a Playwright flow tests it against two daemons.
 The Profile foundation is implemented.

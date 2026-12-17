@@ -28,7 +28,8 @@ To check what runs now, read §10 first.
 ## 2. Responsibilities and boundaries
 
 The daemon owns the engine, manages startup and shutdown, and serves the REST API and the build output of the browser client on one origin.
-It owns the identity of the single operator, the session that proves it, and the reach of the API.
+The daemon controls API reach and extracts credentials. The engine authenticates the owner and determines session validity.
+The interface parses headers, streams bytes and maps results to HTTP. It passes root IDs, relative paths and output names to engine services, which enforce the configured boundaries.
 The semantics of the P2P transport, lookup, file transfer, and persistence belong to their respective design documents.
 
 **The API never accepts a path on the host from a client.**
@@ -39,10 +40,13 @@ This premise keeps path validation out of every route and confines the filesyste
 
 [Executor](../../daemon/entrypoints/daemon/src/executor.rs) decides the configuration directory, reads the configuration, creates `core.state_dir`, and acquires `axus.lock` in it.
 This lock prevents multiple daemons from using the same persistent state.
-It then initializes logging, constructs [DaemonState](../../daemon/entrypoints/daemon/src/state.rs), opens the owner store, and starts [ApiServer](../../daemon/entrypoints/daemon/src/server.rs).
+It then initializes logging, constructs [DaemonState](../../daemon/entrypoints/daemon/src/state.rs), and starts `ApiServer`.
 SIGINT and SIGTERM are converted to a common cancellation token, and the HTTP server and engine shutdowns are managed at the same process boundary.
 
-DaemonState holds the daemon's owned objects and, at shutdown, stops the lower-level tasks starting from `AxusService::shutdown()`.
+DaemonState assembles the engine and any use cases from validated configuration. It holds no business rules.
+After HTTP stops accepting work, the daemon requests engine shutdown.
+The engine stops ProfileExchanger and FileExchanger before NodeFinder, then closes the Profile store.
+If startup fails, it releases the resources it acquired and joins workers before returning the error.
 Keeping ownership and stop order in the same hierarchy prevents background tasks from being left behind.
 
 ## 4. Configuration and OpenAPI generation
@@ -161,7 +165,7 @@ The listing is read-only and applies the same containment rules as the source pa
 ### 5.4 Creating a subscription and downloading its output
 
 `POST /subscriptions` names a root hash and a file name and returns the subscription.
-The daemon places the output at `storage.download_dir` joined with the file name; the client never names a directory.
+The subscription service places the output at `storage.download_dir` joined with the file name; the client never names a directory.
 `GET /subscriptions/{id}/content` serves the output after `Completed` with `Range` and `ETag`, so a large download resumes without a second resource.
 
 `DELETE /subscriptions/{id}` removes the subscription row and leaves the placed output in place, because the output belongs to the operator once it is placed.
@@ -296,7 +300,7 @@ A subscription's file name must be a single path component: no separator, no `.`
 Case and Unicode-normalization conflicts between two names are detected when the output is placed, not at registration.
 
 A library path must name a configured root and a relative path inside it.
-The daemon rejects an absolute path and a `..` component, resolves the path, and rejects it when the result leaves the root.
+The Library service rejects an absolute path and a `..` component, resolves the path, and rejects it when the result leaves the root.
 A symbolic link is followed only when its target stays inside the root; a link that leaves it is rejected, and a target outside the root must be configured as its own root.
 The file must be a regular file.
 
@@ -306,6 +310,20 @@ The operator controls the directories and is the only account, so this race is b
 ## 9. Design decisions
 
 ### 9.1 Decided
+
+#### Keep HTTP conversion at the edge
+
+**Decision**
+Group handlers under `interface/features/` by OpenAPI tag. Keep each handwritten byte route beside its generated trait implementation.
+The interface owns Origin checks, Cookie and Bearer handling, Range and ETag semantics, response models, error bodies and static serving.
+The engine validates feature inputs and reports outcomes such as an offset mismatch with the received byte count.
+It checks the current state before changing a transfer or opening its output.
+
+**Rationale**
+A caller without a router needs the same file and session rules. Only the HTTP caller needs a status code or a response header.
+
+**Rejected**
+Letting a handler check status and unlink a path would force every caller to reproduce deletion policy.
 
 #### OpenAPI is the source of truth for the REST contract
 
@@ -503,6 +521,8 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 ## 10. Current status and remaining work
 
 Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns AxusService and manages it until shutdown.
+[ApiServer](../../daemon/entrypoints/daemon/src/server.rs) still combines routing with path selection, transfer checks and output deletion.
+[OwnerStore](../../daemon/entrypoints/daemon/src/owner.rs) and [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) live in the daemon.
 The API and P2P have separate listen addresses.
 The publication and subscription resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.

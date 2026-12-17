@@ -1,6 +1,5 @@
 mod base;
 mod core;
-pub mod engine;
 mod error;
 mod generated;
 pub mod model;

@@ -1,6 +1,6 @@
 use std::str::FromStr as _;
 
-use omnius_axus_engine::model::SubscribedFile;
+use omnius_axus_engine::model::Subscription;
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
@@ -18,7 +18,7 @@ impl<'a> CreateSubscription<'a> {
         Self { state }
     }
 
-    pub async fn run(&self, root_hash: &str, file_name: &str) -> Result<SubscribedFile, UsecaseError> {
+    pub async fn run(&self, root_hash: &str, file_name: &str) -> Result<Subscription, UsecaseError> {
         FileName::validate(file_name)?;
         let root_hash = OmniHash::from_str(root_hash).map_err(|_| UsecaseError::Invalid("the root hash is invalid".to_string()))?;
         let output_path = self.state.conf.storage.download_dir.join(file_name);
@@ -34,7 +34,7 @@ impl<'a> CreateSubscription<'a> {
 
 #[cfg(test)]
 mod tests {
-    use omnius_axus_engine::model::SubscribedFileStatus;
+    use omnius_axus_engine::model::SubscriptionStatus;
 
     use crate::usecase::test_support::TestState;
 
@@ -51,8 +51,8 @@ mod tests {
         }
         .to_string();
         let subscription = CreateSubscription::new(&test.state).run(&hash, "out.bin").await.unwrap();
-        assert!(subscription.status == SubscribedFileStatus::Downloading);
-        assert_eq!(subscription.output_path(), test.state.conf.storage.download_dir.join("out.bin"));
+        assert!(subscription.status == SubscriptionStatus::Downloading);
+        assert_eq!(subscription.output_path, test.state.conf.storage.download_dir.join("out.bin"));
         test.close().await;
     }
 

@@ -14,7 +14,7 @@ use crate::{
         sync::{FnHandle, FnHub},
     },
     core::session::{SessionAccepter, SessionConnector},
-    model::{AssetKey, NodeProfile},
+    model::{AssetKey, NodeFinderIntervals, NodeProfile},
     prelude::*,
     protocol::{MessageCodec, NodeProfileCodec},
 };
@@ -57,32 +57,6 @@ pub struct NodeFinderOption {
     pub max_connected_session_count: usize,
     pub max_accepted_session_count: usize,
     pub intervals: NodeFinderIntervals,
-}
-
-#[derive(Debug, Clone)]
-pub struct NodeFinderIntervals {
-    pub connect: std::time::Duration,
-    pub compute: std::time::Duration,
-    pub communicate: std::time::Duration,
-    /// How often the wanted AssetKeys are looked up again.
-    pub lookup: std::time::Duration,
-}
-
-impl NodeFinderIntervals {
-    pub fn receive_timeout(&self) -> std::time::Duration {
-        self.communicate * 3
-    }
-}
-
-impl Default for NodeFinderIntervals {
-    fn default() -> Self {
-        Self {
-            connect: std::time::Duration::from_secs(20),
-            compute: std::time::Duration::from_secs(60),
-            communicate: std::time::Duration::from_secs(20),
-            lookup: std::time::Duration::from_secs(10),
-        }
-    }
 }
 
 impl NodeFinder {

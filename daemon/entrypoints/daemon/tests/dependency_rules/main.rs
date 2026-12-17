@@ -8,7 +8,8 @@ mod checker;
 use std::path::{Path, PathBuf};
 
 use checker::{
-    CrateSpec, DAEMON_CRATE, DependencyChecker, ENGINE_CRATE, RULE_ENGINE_TO_ENTRYPOINT, RULE_GENERATED_OUTSIDE_INTERFACE, RULE_USECASE_TO_INTERFACE, SourceUnit, Violation,
+    CrateSpec, DAEMON_CRATE, DependencyChecker, ENGINE_CRATE, RULE_ENGINE_PUBLIC_REEXPORT, RULE_ENGINE_TO_ENTRYPOINT, RULE_GENERATED_OUTSIDE_INTERFACE, RULE_USECASE_TO_INTERFACE,
+    SourceUnit, Violation,
 };
 
 /// Builds the inputs of the checks from in-memory fixtures and from the production tree.
@@ -248,6 +249,45 @@ fn an_engine_dependency_on_an_entrypoint_is_rejected() {
         RULE_ENGINE_TO_ENTRYPOINT,
         &[(ENGINE_CRATE, "model.rs", "pub use omnius_axus_interface::models::Publication;")],
     );
+}
+
+#[test]
+fn a_public_re_export_of_engine_internals_is_rejected() {
+    for source in [
+        "pub use crate::core::negotiator::PublicationView;",
+        "pub use crate::core::negotiator::*;",
+        "pub use crate::core::negotiator::{Publication, SubscribedFile};",
+        "pub use crate::service::publication::repo::PublicationRecord;",
+        "pub use crate::service::subscription::store::SubscriptionStore as Store;",
+        "pub use crate::base::storage::KeyValueRocksdbStorage;",
+        "pub use crate::protocol::MessageCodec;",
+    ] {
+        Fixture::assert_rejected(RULE_ENGINE_PUBLIC_REEXPORT, &[(ENGINE_CRATE, "model.rs", source)]);
+    }
+    // A re-export through another public module is followed to the internal item.
+    Fixture::assert_rejected(
+        RULE_ENGINE_PUBLIC_REEXPORT,
+        &[
+            (ENGINE_CRATE, "model.rs", "pub use crate::service::view::PublicationView;"),
+            (ENGINE_CRATE, "service.rs", "pub mod view;"),
+            (ENGINE_CRATE, "service/view.rs", "pub use crate::core::negotiator::PublicationView;"),
+        ],
+    );
+}
+
+#[test]
+fn approved_public_re_exports_and_internal_re_exports_pass() {
+    for (path, source) in [
+        ("model.rs", "pub use crate::generated::axus::model::{ProfileMessage, ProfileMessageBody};"),
+        ("model.rs", "pub use crate::model::publication::Publication;"),
+        ("model.rs", "pub(crate) use crate::core::negotiator::NodeFinderIntervals;"),
+        ("model.rs", "use crate::core::negotiator::PublicationView;"),
+        ("core/negotiator.rs", "pub use crate::core::negotiator::file::*;"),
+        ("core/negotiator/file.rs", "pub use self::store::PublicationView;"),
+        ("lib.rs", "pub use error::*;"),
+    ] {
+        assert!(Fixture::rules(&[(ENGINE_CRATE, path, source)]).is_empty(), "{path}: {source}");
+    }
 }
 
 #[test]

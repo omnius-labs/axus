@@ -18,7 +18,11 @@ use tokio_util::bytes::Bytes;
 use omnius_core_base::{clock::Clock, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{base::storage::KeyValueRocksdbStorage, generated::axus::file::MAX_BLOCK_LENGTH};
+use crate::{
+    base::storage::KeyValueRocksdbStorage,
+    generated::axus::file::MAX_BLOCK_LENGTH,
+    model::{AppendContentResult, PublicationRemoveResult},
+};
 
 use super::{
     repo::{FilePublisherRepo, PublicationRecord},
@@ -28,21 +32,6 @@ use super::{
 pub enum PublicationView {
     Uncommitted(PublishedUncommittedFile),
     Committed(PublicationRecord, PublishedCommittedFile),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum AppendContentResult {
-    Accepted { received_bytes: i64 },
-    OffsetMismatch { received_bytes: i64 },
-    TooLarge { size: i64 },
-    NotReceiving,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum PublicationRemoveResult {
-    Removed,
-    Active,
-    NotFound,
 }
 
 pub struct FilePublisherStore {

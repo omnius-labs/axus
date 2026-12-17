@@ -60,7 +60,7 @@ The Rust API changes for direct engine consumers. Migrate in-tree callers togeth
 
 | No. | Content | Depends on | Status |
 | --- | --- | --- | --- |
-| [1](#s-1) | Separate feature values from store views |  | not started |
+| [1](#s-1) | Separate feature values from store views |  | done |
 | [2](#s-2) | Extract engine construction and teardown |  | not started |
 | [3](#s-3) | Expose feature services | 1, 2 | not started |
 | [4](#s-4) | Migrate daemon and test callers | 3 | not started |

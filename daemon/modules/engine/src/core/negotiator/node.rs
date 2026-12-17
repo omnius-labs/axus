@@ -17,6 +17,8 @@ mod task_connector;
 mod task_lookup;
 mod want_cache;
 
+#[cfg(test)]
+pub(crate) use crate::model::NodeFinderIntervals;
 pub(crate) use announce_budget::AnnounceLocationsBudget;
 use dialed_peers::*;
 use kadx::*;

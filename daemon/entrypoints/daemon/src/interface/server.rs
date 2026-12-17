@@ -73,8 +73,8 @@ mod tests {
     use bytes::Bytes;
     use http::{Request, StatusCode, header::CONTENT_TYPE};
     use omnius_axus_engine::{
-        model::NodeProfile,
-        service::{AxusServiceOption, NodeFinderIntervals},
+        model::{NodeFinderIntervals, NodeProfile},
+        service::AxusServiceOption,
     };
     use serde_json::{Value, json};
     use tempfile::TempDir;

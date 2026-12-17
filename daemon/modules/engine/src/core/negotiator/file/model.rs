@@ -6,7 +6,7 @@ mod subscribed_file;
 mod write_block_result;
 
 pub use merkle_layer::*;
-pub use publication::*;
+
 pub use published_committed_file::*;
 pub use published_uncommitted_file::*;
 pub use subscribed_file::*;

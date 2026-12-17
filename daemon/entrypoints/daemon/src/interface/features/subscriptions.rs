@@ -12,7 +12,7 @@ use headers::Host;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio_util::io::ReaderStream;
 
-use omnius_axus_engine::model::{SubscribedFile, SubscribedFileStatus};
+use omnius_axus_engine::model::{Subscription, SubscriptionStatus};
 use omnius_axus_interface::{apis::subscriptions as subscriptions_api, models};
 
 use crate::{
@@ -44,15 +44,14 @@ impl_from_api_error!(subscriptions_api::DeleteSubscriptionResponse {
 pub struct SubscriptionModel;
 
 impl SubscriptionModel {
-    pub fn from_engine(subscription: SubscribedFile) -> models::Subscription {
+    pub fn from_engine(subscription: Subscription) -> models::Subscription {
         let status = match subscription.status {
-            SubscribedFileStatus::Downloading => models::SubscriptionStatus::Downloading,
-            SubscribedFileStatus::Decoding => models::SubscriptionStatus::Decoding,
-            SubscribedFileStatus::Finalizing => models::SubscriptionStatus::Finalizing,
-            SubscribedFileStatus::Completed => models::SubscriptionStatus::Completed,
-            SubscribedFileStatus::Failed => models::SubscriptionStatus::Failed,
-            SubscribedFileStatus::Canceled => models::SubscriptionStatus::Canceled,
-            SubscribedFileStatus::Unknown => models::SubscriptionStatus::Failed,
+            SubscriptionStatus::Downloading => models::SubscriptionStatus::Downloading,
+            SubscriptionStatus::Decoding => models::SubscriptionStatus::Decoding,
+            SubscriptionStatus::Finalizing => models::SubscriptionStatus::Finalizing,
+            SubscriptionStatus::Completed => models::SubscriptionStatus::Completed,
+            SubscriptionStatus::Failed => models::SubscriptionStatus::Failed,
+            SubscriptionStatus::Canceled => models::SubscriptionStatus::Canceled,
         };
         let mut model = models::Subscription::new(
             subscription.id,
@@ -64,9 +63,7 @@ impl SubscriptionModel {
             subscription.created_at,
             subscription.updated_at,
         );
-        if subscription.rank != SubscribedFile::UNKNOWN_ROOT_RANK {
-            model.rank = Some(i64::from(subscription.rank));
-        }
+        model.rank = subscription.rank.map(i64::from);
         model.failed_reason = subscription.failed_reason;
         model
     }
@@ -130,7 +127,7 @@ impl subscriptions_api::Subscriptions for ApiServer {
             let Some(current) = self.state.service().find_subscription(id).await? else {
                 return Err(ApiError::not_found("no such subscription"));
             };
-            if matches!(current.status, SubscribedFileStatus::Finalizing) {
+            if matches!(current.status, SubscriptionStatus::Finalizing) {
                 return Err(ApiError::conflict("the subscription is finalizing"));
             }
             self.state.service().cancel_subscription(id).await?;
@@ -188,10 +185,10 @@ impl SubscriptionContent {
         let Some(subscription) = state.service().find_subscription(id).await? else {
             return Err(ApiError::not_found("no such subscription"));
         };
-        if subscription.status != SubscribedFileStatus::Completed {
+        if subscription.status != SubscriptionStatus::Completed {
             return Err(ApiError::conflict("the subscription is not completed"));
         }
-        let path = subscription.output_path();
+        let path = subscription.output_path;
         let metadata = tokio::fs::metadata(&path).await?;
         let size = metadata.len();
         let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);

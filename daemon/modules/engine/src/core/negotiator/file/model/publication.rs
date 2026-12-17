@@ -2,34 +2,12 @@ use chrono::{DateTime, Utc};
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
+use crate::model::{Publication, PublicationStatus};
+
 use super::{PublishedUncommittedFile, PublishedUncommittedFileStatus};
 
-/// One import as the API exposes it, from the declaration of its size to the committed file.
-#[derive(Clone)]
-pub struct Publication {
-    pub id: String,
-    pub file_name: String,
-    pub size: i64,
-    pub received_bytes: i64,
-    pub status: PublicationStatus,
-    pub root_hash: Option<OmniHash>,
-    pub failed_reason: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PublicationStatus {
-    Receiving,
-    Pending,
-    Processing,
-    Committed,
-    Failed,
-    Canceled,
-}
-
 impl Publication {
-    pub fn from_uncommitted(file: PublishedUncommittedFile) -> Self {
+    pub(crate) fn from_uncommitted(file: PublishedUncommittedFile) -> Self {
         let status = match file.status {
             PublishedUncommittedFileStatus::Receiving => PublicationStatus::Receiving,
             PublishedUncommittedFileStatus::Pending => PublicationStatus::Pending,
@@ -50,7 +28,7 @@ impl Publication {
         }
     }
 
-    pub fn from_committed(id: String, file_name: String, size: i64, root_hash: OmniHash, created_at: DateTime<Utc>, updated_at: DateTime<Utc>) -> Self {
+    pub(crate) fn from_committed(id: String, file_name: String, size: i64, root_hash: OmniHash, created_at: DateTime<Utc>, updated_at: DateTime<Utc>) -> Self {
         Self {
             id,
             file_name,
@@ -62,5 +40,70 @@ impl Publication {
             created_at,
             updated_at,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone as _;
+    use omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType;
+
+    use super::*;
+
+    fn uncommitted(status: PublishedUncommittedFileStatus, size: Option<i64>) -> PublishedUncommittedFile {
+        PublishedUncommittedFile {
+            id: "id".to_string(),
+            file_path: "/staging/id".to_string(),
+            file_name: "a.bin".to_string(),
+            size,
+            received_bytes: 3,
+            block_size: 1024,
+            attrs: None,
+            source_owned: true,
+            source_modified_at: None,
+            priority: 0,
+            status,
+            failed_reason: Some("why".to_string()),
+            created_at: Utc.timestamp_opt(1, 0).unwrap(),
+            updated_at: Utc.timestamp_opt(2, 0).unwrap(),
+        }
+    }
+
+    #[test]
+    fn an_uncommitted_file_reports_its_status_and_counts_without_a_root_hash() {
+        for (stored, public) in [
+            (PublishedUncommittedFileStatus::Receiving, PublicationStatus::Receiving),
+            (PublishedUncommittedFileStatus::Pending, PublicationStatus::Pending),
+            (PublishedUncommittedFileStatus::Processing, PublicationStatus::Processing),
+            (PublishedUncommittedFileStatus::Canceled, PublicationStatus::Canceled),
+            (PublishedUncommittedFileStatus::Failed, PublicationStatus::Failed),
+            (PublishedUncommittedFileStatus::Unknown, PublicationStatus::Failed),
+        ] {
+            let publication = Publication::from_uncommitted(uncommitted(stored, Some(10)));
+            assert_eq!(publication.status, public);
+            assert_eq!((publication.size, publication.received_bytes), (10, 3));
+            assert!(publication.root_hash.is_none());
+        }
+        assert_eq!(Publication::from_uncommitted(uncommitted(PublishedUncommittedFileStatus::Receiving, None)).size, 3);
+    }
+
+    #[test]
+    fn a_committed_file_is_fully_received_and_carries_its_root_hash() {
+        let root_hash = OmniHash {
+            typ: OmniHashAlgorithmType::Sha3_256,
+            value: vec![2; 32],
+        };
+        let publication = Publication::from_committed(
+            "id".to_string(),
+            "a.bin".to_string(),
+            10,
+            root_hash.clone(),
+            Utc.timestamp_opt(1, 0).unwrap(),
+            Utc.timestamp_opt(2, 0).unwrap(),
+        );
+        assert_eq!(publication.status, PublicationStatus::Committed);
+        assert_eq!((publication.size, publication.received_bytes), (10, 10));
+        assert_eq!(publication.root_hash, Some(root_hash));
+        assert!(publication.failed_reason.is_none());
     }
 }

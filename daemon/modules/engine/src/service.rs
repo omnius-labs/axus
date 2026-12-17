@@ -26,9 +26,8 @@ use crate::{
     core::{
         identity::NodeIdentity,
         negotiator::{
-            AppendContentResult, FileExchanger, FileExchangerIntervals, FileExchangerOption, NodeFinder, NodeFinderLocationFinder, NodeFinderOption,
-            NodeFinderProfileLocationFinder, NodeFinderRepo, NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore,
-            Publication, PublicationRemoveResult, PublicationView, SubscribedFile,
+            FileExchanger, FileExchangerIntervals, FileExchangerOption, NodeFinder, NodeFinderLocationFinder, NodeFinderOption, NodeFinderProfileLocationFinder, NodeFinderRepo,
+            NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore, PublicationView,
         },
         session::{
             SessionAccepter, SessionConnector,
@@ -36,7 +35,7 @@ use crate::{
         },
     },
     generated::axus::file::MAX_BLOCK_LENGTH,
-    model::{NodeProfile, Profile, ProfileDraft, ProfileId},
+    model::{AppendContentResult, NodeFinderIntervals, NodeProfile, Profile, ProfileDraft, ProfileId, Publication, PublicationRemoveResult, Subscription},
     prelude::*,
 };
 
@@ -263,12 +262,12 @@ impl AxusService {
         self.file_exchanger.file_subscriber().subscribe(root_hash, output_path, None, 0).await
     }
 
-    pub async fn find_subscription(&self, id: &str) -> Result<Option<SubscribedFile>> {
-        self.file_exchanger.file_subscriber().find_file(id).await
+    pub async fn find_subscription(&self, id: &str) -> Result<Option<Subscription>> {
+        Ok(self.file_exchanger.file_subscriber().find_file(id).await?.map(Subscription::from))
     }
 
-    pub async fn list_subscriptions(&self) -> Result<Vec<SubscribedFile>> {
-        self.file_exchanger.file_subscriber().list_files().await
+    pub async fn list_subscriptions(&self) -> Result<Vec<Subscription>> {
+        Ok(self.file_exchanger.file_subscriber().list_files().await?.into_iter().map(Subscription::from).collect())
     }
 
     pub async fn cancel_subscription(&self, id: &str) -> Result<()> {
@@ -326,8 +325,6 @@ impl AxusService {
     }
 }
 
-pub use crate::core::negotiator::NodeFinderIntervals;
-
 #[cfg(test)]
 mod tests {
     use crate::protocol::MessageCodec;
@@ -351,13 +348,12 @@ mod tests {
         base::connection::{ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
         core::{
             identity::NodeIdentity,
-            negotiator::NodeFinderIntervals,
             session::{
                 SessionConnector,
                 model::{SessionOption, SessionType},
             },
         },
-        model::{AssetKey, NodeProfile, Profile, ProfileDraft},
+        model::{AssetKey, NodeFinderIntervals, NodeProfile, Profile, ProfileDraft},
         prelude::*,
         test_support::{TEST_WATCHDOG, Watchdog},
     };

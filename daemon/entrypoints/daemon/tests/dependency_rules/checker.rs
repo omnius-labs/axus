@@ -76,13 +76,21 @@ impl std::fmt::Display for Violation {
 pub const RULE_GENERATED_OUTSIDE_INTERFACE: &str = "generated-crate-outside-interface";
 pub const RULE_USECASE_TO_INTERFACE: &str = "usecase-depends-on-interface";
 pub const RULE_ENGINE_TO_ENTRYPOINT: &str = "engine-depends-on-entrypoint";
+pub const RULE_ENGINE_PUBLIC_REEXPORT: &str = "engine-public-reexport-of-internals";
 
 type Path = Vec<String>;
 
+/// One `use` item: the module it sits in, the flattened entries `(target, alias, glob)` and whether it is a plain `pub` re-export.
+struct UseDeclaration {
+    module: Path,
+    entries: Vec<(Vec<String>, Option<String>, bool)>,
+    public: bool,
+}
+
 struct ParsedUnit<'a> {
     unit: &'a SourceUnit,
-    /// Absolute targets of the `use` declarations and whether each one is a glob.
-    uses: Vec<(Path, bool)>,
+    /// Absolute targets of the `use` declarations, whether each one is a glob and whether it is a `pub` re-export.
+    uses: Vec<(Path, bool, bool)>,
     /// Paths mentioned in the code, with the module that mentions them.
     refs: Vec<(Path, Path)>,
 }
@@ -91,7 +99,7 @@ struct ParsedUnit<'a> {
 struct FileCollector {
     base_module: Path,
     module_stack: Vec<String>,
-    uses: Vec<(Path, Vec<(Vec<String>, Option<String>, bool)>)>,
+    uses: Vec<UseDeclaration>,
     paths: Vec<(Path, Vec<String>)>,
 }
 
@@ -183,13 +191,21 @@ impl<'ast> Visit<'ast> for FileCollector {
         let mut out = Vec::new();
         Self::flatten(&node.tree, &mut Vec::new(), &mut out);
         let module = self.current_module();
-        self.uses.push((module, out));
+        self.uses.push(UseDeclaration {
+            module,
+            entries: out,
+            public: matches!(node.vis, syn::Visibility::Public(_)),
+        });
     }
 
     fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
         let alias = node.rename.as_ref().map_or_else(|| node.ident.to_string(), |(_, ident)| ident.to_string());
         let module = self.current_module();
-        self.uses.push((module, vec![(vec![node.ident.to_string()], Some(alias), false)]));
+        self.uses.push(UseDeclaration {
+            module,
+            entries: vec![(vec![node.ident.to_string()], Some(alias), false)],
+            public: false,
+        });
     }
 
     fn visit_path(&mut self, node: &'ast syn::Path) {
@@ -284,6 +300,12 @@ impl Resolver<'_> {
 pub struct DependencyChecker;
 
 impl DependencyChecker {
+    /// Whether a path leads into the engine's internal layers or into a feature's store or repository.
+    fn is_internal(path: &[String]) -> bool {
+        let layer = path.first().map(String::as_str) == Some("crate") && matches!(path.get(1).map(String::as_str), Some("core" | "base" | "protocol"));
+        layer || path.iter().any(|segment| segment == "repo" || segment == "store")
+    }
+
     /// Checks the source files of every crate in `specs` against the three dependency rules.
     pub fn check_sources(specs: &[CrateSpec], units: &[SourceUnit]) -> Result<Vec<Violation>, String> {
         let mut violations = Vec::new();
@@ -307,7 +329,7 @@ impl DependencyChecker {
             let mut units_parsed: Vec<ParsedUnit> = Vec::new();
             for (unit, collector) in &parsed {
                 let mut uses = Vec::new();
-                for (module, entries) in &collector.uses {
+                for UseDeclaration { module, entries, public } in &collector.uses {
                     for (segments, alias, glob) in entries {
                         let Some(target) = resolver.absolutize(module, segments, true, &BTreeMap::new()) else {
                             continue;
@@ -316,7 +338,7 @@ impl DependencyChecker {
                             imports.insert((module.clone(), alias.clone()), target.clone());
                             resolver.exports.insert((module.clone(), alias.clone()), target.clone());
                         }
-                        uses.push((target, *glob));
+                        uses.push((target, *glob, *public));
                     }
                 }
                 units_parsed.push(ParsedUnit {
@@ -332,7 +354,12 @@ impl DependencyChecker {
                 let in_usecase = spec.name == DAEMON_CRATE && unit.is_in("usecase");
                 let mut found: BTreeSet<(&'static str, String)> = BTreeSet::new();
                 let mut absolute: Vec<Path> = Vec::new();
-                for (target, glob) in &parsed_unit.uses {
+                for (target, glob, public) in &parsed_unit.uses {
+                    let target = &resolver.expand(target.clone());
+                    // A plain `pub use` that names internals would put a store view or a repository on the public surface.
+                    if *public && spec.name == ENGINE_CRATE && !(unit.is_in("core") || unit.is_in("base") || unit.is_in("protocol")) && Self::is_internal(target) {
+                        found.insert((RULE_ENGINE_PUBLIC_REEXPORT, target.join("::")));
+                    }
                     // A glob of the crate root would let a use case name the interface without writing its path.
                     if *glob && in_usecase && target.as_slice() == ["crate"] {
                         found.insert((RULE_USECASE_TO_INTERFACE, "crate::*".to_string()));

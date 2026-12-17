@@ -1,4 +1,4 @@
-use omnius_axus_engine::model::SubscribedFileStatus;
+use omnius_axus_engine::model::SubscriptionStatus;
 
 use crate::{state::DaemonState, usecase::error::UsecaseError};
 
@@ -18,12 +18,12 @@ impl<'a> RemoveSubscription<'a> {
         };
         if matches!(
             current.status,
-            SubscribedFileStatus::Downloading | SubscribedFileStatus::Decoding | SubscribedFileStatus::Finalizing
+            SubscriptionStatus::Downloading | SubscriptionStatus::Decoding | SubscriptionStatus::Finalizing
         ) {
             return Err(UsecaseError::Conflict("cancel the subscription first".to_string()));
         }
         if delete_output {
-            match tokio::fs::remove_file(current.output_path()).await {
+            match tokio::fs::remove_file(current.output_path).await {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
@@ -40,7 +40,7 @@ mod tests {
 
     use super::*;
 
-    async fn canceled_subscription(test: &TestState, name: &str) -> omnius_axus_engine::model::SubscribedFile {
+    async fn canceled_subscription(test: &TestState, name: &str) -> omnius_axus_engine::model::Subscription {
         let hash = omnius_core_omnikit::generated::omni_hash::OmniHash {
             typ: omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType::Sha3_256,
             value: vec![7; 32],
@@ -74,16 +74,16 @@ mod tests {
         let remove = RemoveSubscription::new(&test.state);
 
         let kept = canceled_subscription(&test, "kept.bin").await;
-        std::fs::write(kept.output_path(), b"kept").unwrap();
+        std::fs::write(&kept.output_path, b"kept").unwrap();
         remove.run(&kept.id, false).await.unwrap();
         assert!(test.state.service().find_subscription(&kept.id).await.unwrap().is_none());
-        assert_eq!(std::fs::read(kept.output_path()).unwrap(), b"kept");
+        assert_eq!(std::fs::read(&kept.output_path).unwrap(), b"kept");
 
         let dropped = canceled_subscription(&test, "dropped.bin").await;
-        std::fs::write(dropped.output_path(), b"dropped").unwrap();
+        std::fs::write(&dropped.output_path, b"dropped").unwrap();
         remove.run(&dropped.id, true).await.unwrap();
         assert!(test.state.service().find_subscription(&dropped.id).await.unwrap().is_none());
-        assert!(!dropped.output_path().exists());
+        assert!(!dropped.output_path.exists());
 
         let absent = canceled_subscription(&test, "absent.bin").await;
         remove.run(&absent.id, true).await.unwrap();
@@ -96,7 +96,7 @@ mod tests {
         let remove = RemoveSubscription::new(&test.state);
         let blocked = canceled_subscription(&test, "blocked.bin").await;
         // A directory at the output path makes the file removal fail with something other than a missing file.
-        std::fs::create_dir(blocked.output_path()).unwrap();
+        std::fs::create_dir(&blocked.output_path).unwrap();
         assert!(matches!(remove.run(&blocked.id, true).await, Err(UsecaseError::Io(_))));
         assert!(test.state.service().find_subscription(&blocked.id).await.unwrap().is_some());
         test.close().await;

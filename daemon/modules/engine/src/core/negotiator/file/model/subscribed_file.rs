@@ -2,6 +2,8 @@ use chrono::{DateTime, Utc};
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
+use crate::model::{Subscription, SubscriptionStatus};
+
 #[derive(Clone)]
 pub struct SubscribedFile {
     pub id: String,
@@ -59,6 +61,33 @@ impl SubscribedFile {
 
     pub fn output_path(&self) -> std::path::PathBuf {
         std::path::Path::new(&self.output_directory).join(&self.output_name)
+    }
+}
+
+impl From<SubscribedFile> for Subscription {
+    fn from(file: SubscribedFile) -> Self {
+        let status = match file.status {
+            SubscribedFileStatus::Downloading => SubscriptionStatus::Downloading,
+            SubscribedFileStatus::Decoding => SubscriptionStatus::Decoding,
+            SubscribedFileStatus::Finalizing => SubscriptionStatus::Finalizing,
+            SubscribedFileStatus::Completed => SubscriptionStatus::Completed,
+            SubscribedFileStatus::Canceled => SubscriptionStatus::Canceled,
+            SubscribedFileStatus::Failed | SubscribedFileStatus::Unknown => SubscriptionStatus::Failed,
+        };
+        let output_path = file.output_path();
+        Self {
+            id: file.id,
+            root_hash: file.root_hash,
+            output_name: file.output_name,
+            output_path,
+            rank: (file.rank != SubscribedFile::UNKNOWN_ROOT_RANK).then_some(file.rank),
+            block_count_downloaded: file.block_count_downloaded,
+            block_count_total: file.block_count_total,
+            status,
+            failed_reason: file.failed_reason,
+            created_at: file.created_at,
+            updated_at: file.updated_at,
+        }
     }
 }
 
@@ -122,8 +151,60 @@ pub struct SubscribedBlock {
 mod tests {
     use chrono::TimeZone as _;
     use omnius_core_base::tsid::Tsid;
+    use omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType;
 
     use super::*;
+
+    fn stored(status: SubscribedFileStatus, rank: u32) -> SubscribedFile {
+        SubscribedFile {
+            id: "id".to_string(),
+            root_hash: OmniHash {
+                typ: OmniHashAlgorithmType::Sha3_256,
+                value: vec![1; 32],
+            },
+            output_directory: "/downloads".to_string(),
+            output_name: "out.bin".to_string(),
+            rank,
+            block_count_downloaded: 3,
+            block_count_total: 7,
+            attrs: Some("internal".to_string()),
+            priority: 5,
+            status,
+            failed_reason: Some("why".to_string()),
+            created_at: Utc.timestamp_opt(1, 0).unwrap(),
+            updated_at: Utc.timestamp_opt(2, 0).unwrap(),
+        }
+    }
+
+    #[test]
+    fn the_public_subscription_reports_status_and_byte_counts_without_store_details() {
+        let subscription = Subscription::from(stored(SubscribedFileStatus::Downloading, 2));
+        assert_eq!(subscription.status, SubscriptionStatus::Downloading);
+        assert!(subscription.status.is_active());
+        assert_eq!(subscription.rank, Some(2));
+        assert_eq!((subscription.block_count_downloaded, subscription.block_count_total), (3, 7));
+        assert_eq!(subscription.output_path, std::path::PathBuf::from("/downloads/out.bin"));
+        assert_eq!(subscription.failed_reason.as_deref(), Some("why"));
+    }
+
+    #[test]
+    fn an_undecoded_root_has_no_rank_and_an_unknown_status_is_a_failure() {
+        let subscription = Subscription::from(stored(SubscribedFileStatus::Unknown, SubscribedFile::UNKNOWN_ROOT_RANK));
+        assert_eq!(subscription.rank, None);
+        assert_eq!(subscription.status, SubscriptionStatus::Failed);
+        assert!(!subscription.status.is_active());
+        for (stored_status, public_status, active) in [
+            (SubscribedFileStatus::Decoding, SubscriptionStatus::Decoding, true),
+            (SubscribedFileStatus::Finalizing, SubscriptionStatus::Finalizing, true),
+            (SubscribedFileStatus::Completed, SubscriptionStatus::Completed, false),
+            (SubscribedFileStatus::Failed, SubscriptionStatus::Failed, false),
+            (SubscribedFileStatus::Canceled, SubscriptionStatus::Canceled, false),
+        ] {
+            let subscription = Subscription::from(stored(stored_status, 0));
+            assert_eq!(subscription.status, public_status);
+            assert_eq!(subscription.status.is_active(), active);
+        }
+    }
 
     #[test]
     fn generated_temporary_names_are_reserved() {

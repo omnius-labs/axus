@@ -1,5 +1,9 @@
 use super::*;
-use crate::{base::runtime::Shutdown, prelude::*};
+use crate::{
+    base::runtime::Shutdown,
+    model::{AppendContentResult, PublicationRemoveResult},
+    prelude::*,
+};
 use async_trait::async_trait;
 use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
@@ -13,7 +17,7 @@ mod task_encoder;
 mod util;
 use self::{store::FilePublisherStore, task_encoder::TaskEncoder};
 
-pub use self::store::{AppendContentResult, PublicationRemoveResult, PublicationView};
+pub use self::store::PublicationView;
 
 pub struct FilePublisher {
     store: Arc<FilePublisherStore>,

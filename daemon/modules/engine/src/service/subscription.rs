@@ -22,7 +22,7 @@ use self::subscriber::FileSubscriber;
 pub(crate) use self::{model::SubscribedFileStatus as TestSubscribedFileStatus, subscriber::FileSubscriber as TestFileSubscriber};
 use crate::{
     base::runtime::Shutdown,
-    core::negotiator::{FetchedBlocks, ProvidedBlocks},
+    core::file_exchanger::{FetchedBlocks, ProvidedBlocks},
     model::{Subscription, SubscriptionOutput, SubscriptionStatus},
     prelude::*,
     service::file_name::FileName,

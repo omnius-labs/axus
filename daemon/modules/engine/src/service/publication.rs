@@ -19,7 +19,7 @@ pub(crate) use self::publisher::FilePublisher as TestFilePublisher;
 use self::{publisher::FilePublisher, store::PublicationView};
 use crate::{
     base::runtime::Shutdown,
-    core::negotiator::ProvidedBlocks,
+    core::file_exchanger::ProvidedBlocks,
     generated::axus::file::MAX_BLOCK_LENGTH,
     model::{AppendContentResult, Publication, PublicationRemoveResult},
     prelude::*,

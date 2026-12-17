@@ -14,7 +14,7 @@ use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
     base::{runtime::Shutdown, sync::FnCaller},
-    core::negotiator::node::{AnnounceLocation, MAX_HOPS, NodeMessage},
+    core::node_finder::{AnnounceLocation, MAX_HOPS, NodeMessage},
     model::{AssetKey, NodeProfile},
     prelude::*,
 };

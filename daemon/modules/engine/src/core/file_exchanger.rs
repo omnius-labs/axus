@@ -7,6 +7,7 @@ mod exchange_session;
 mod exchange_session_registry;
 mod expirations;
 mod fetch_score;
+#[allow(clippy::module_inception)]
 mod file_exchanger;
 mod file_exchanger_intervals;
 mod location_finder;

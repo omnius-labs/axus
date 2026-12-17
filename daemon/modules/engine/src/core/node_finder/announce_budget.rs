@@ -2,7 +2,7 @@ use omnius_core_rocketpack::{RocketPackBytesEncoder, RocketPackStruct as _};
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{
-    core::negotiator::node::{AnnounceLocation, NodeMessage},
+    core::node_finder::{AnnounceLocation, NodeMessage},
     generated::axus::node as wire,
     model::AssetKey,
     protocol::{EncodedSize, MessageCodec, NodeProfileCodec},

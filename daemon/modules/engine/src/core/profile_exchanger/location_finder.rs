@@ -5,7 +5,7 @@ use parking_lot::Mutex;
 
 use crate::{
     base::sync::FnHandle,
-    core::negotiator::NodeFinder,
+    core::node_finder::NodeFinder,
     model::{AssetKey, NodeProfile},
     prelude::*,
 };

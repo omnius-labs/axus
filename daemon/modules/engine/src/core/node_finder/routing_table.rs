@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{
-    core::negotiator::node::{Kadex, KnownNode},
+    core::node_finder::{Kadex, KnownNode},
     model::NodeProfile,
 };
 

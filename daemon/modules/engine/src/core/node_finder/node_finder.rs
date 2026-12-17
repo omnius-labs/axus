@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -65,7 +65,8 @@ impl NodeFinder {
         my_node_profile: NodeProfile,
         session_connector: Arc<SessionConnector>,
         session_accepter: Arc<SessionAccepter>,
-        node_profile_repo: Arc<NodeFinderRepo>,
+        routing_dir: &Path,
+        bootstrap_node_profiles: &[&NodeProfile],
         node_profile_fetcher: Arc<dyn NodeProfileFetcher + Send + Sync>,
         clock: Arc<dyn Clock<Utc> + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
@@ -73,6 +74,18 @@ impl NodeFinder {
         option: NodeFinderOption,
     ) -> Result<Self> {
         NodeProfileCodec::encode(&my_node_profile)?;
+        // The routing storage belongs to the lookup: nothing outside this module opens or reads it.
+        tokio::fs::create_dir_all(routing_dir).await?;
+        let node_profile_repo = Arc::new(
+            NodeFinderRepo::new(
+                routing_dir
+                    .to_str()
+                    .ok_or_else(|| Error::new(ErrorKind::InvalidFormat).with_message("the routing directory is not valid UTF-8"))?,
+                clock.clone(),
+            )
+            .await?,
+        );
+        node_profile_repo.insert_or_update_node_profiles(bootstrap_node_profiles).await?;
         let (tx, rx) = mpsc::channel(20);
 
         let v = Self {

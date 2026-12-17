@@ -27,11 +27,10 @@ use crate::{
         runtime::Shutdown,
     },
     core::{
+        file_exchanger::{FileExchanger, FileExchangerIntervals, FileExchangerOption, NodeFinderLocationFinder, ProvidedBlockSet},
         identity::NodeIdentity,
-        negotiator::{
-            FileExchanger, FileExchangerIntervals, FileExchangerOption, NodeFinder, NodeFinderLocationFinder, NodeFinderOption, NodeFinderProfileLocationFinder, NodeFinderRepo,
-            NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProvidedBlockSet,
-        },
+        node_finder::{NodeFinder, NodeFinderOption, NodeProfileFetcherImpl},
+        profile_exchanger::{NodeFinderProfileLocationFinder, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption},
         session::{
             SessionAccepter, SessionConnector,
             model::{SessionOption, SessionType},
@@ -263,11 +262,7 @@ impl Engine {
         let session_connector = Arc::new(SessionConnector::new(tcp_connector, signer.clone(), clock.clone(), rng.clone(), SessionOption::default()));
 
         let my_node_profile = NodeProfile::sign(&signer, my_addrs, clock.now())?;
-        let node_ref_repo_dir = state_dir.join("repo");
-        tokio::fs::create_dir_all(&node_ref_repo_dir).await?;
-        let node_profile_repo = Arc::new(NodeFinderRepo::new(node_ref_repo_dir.as_os_str().to_str().unwrap(), clock.clone()).await?);
         let bootstrap_node_profiles: Vec<&NodeProfile> = option.bootstrap_node_profiles.iter().collect();
-        node_profile_repo.insert_or_update_node_profiles(&bootstrap_node_profiles).await?;
 
         let node_profile_fetcher = Arc::new(NodeProfileFetcherImpl::new(&[]));
         let node_finder_dir = state_dir.join("finder");
@@ -278,7 +273,8 @@ impl Engine {
                 my_node_profile,
                 session_connector.clone(),
                 session_accepter.clone(),
-                node_profile_repo,
+                &state_dir.join("repo"),
+                &bootstrap_node_profiles,
                 node_profile_fetcher,
                 clock.clone(),
                 sleeper.clone(),

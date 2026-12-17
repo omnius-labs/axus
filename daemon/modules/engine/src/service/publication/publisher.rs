@@ -2,7 +2,7 @@ use super::store::PublicationView;
 use super::{model::PublishedUncommittedFile, store::FilePublisherStore, task_encoder::TaskEncoder};
 use crate::{
     base::runtime::Shutdown,
-    core::negotiator::ProvidedBlocks,
+    core::file_exchanger::ProvidedBlocks,
     model::{AppendContentResult, PublicationRemoveResult},
     prelude::*,
 };

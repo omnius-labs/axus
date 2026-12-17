@@ -20,7 +20,7 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
     base::runtime::Shutdown,
-    core::negotiator::node::{LookupAnswer, LookupRegistry, NodeMessage, RoutingTable},
+    core::node_finder::{LookupAnswer, LookupRegistry, NodeMessage, RoutingTable},
     model::{AssetKey, NodeProfile},
     prelude::*,
 };

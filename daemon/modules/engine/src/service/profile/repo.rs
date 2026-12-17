@@ -7,7 +7,7 @@ use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 
 use crate::{
-    core::negotiator::FetchedProfileReplaceResult,
+    core::profile_exchanger::FetchedProfileReplaceResult,
     model::{Profile, ProfileId},
     prelude::*,
 };

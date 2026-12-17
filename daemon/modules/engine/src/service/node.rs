@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::{core::negotiator::NodeFinder, model::NodeProfile};
+use crate::{core::node_finder::NodeFinder, model::NodeProfile};
 
 /// The local node as other nodes see it.
 #[derive(Clone)]

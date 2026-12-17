@@ -1,7 +1,7 @@
 use super::{model::SubscribedFile, store::FileSubscriberStore, task_decoder::TaskDecoder};
 use crate::{
     base::runtime::Shutdown,
-    core::negotiator::{FetchedBlocks, ProvidedBlocks, WriteBlockResult},
+    core::file_exchanger::{FetchedBlocks, ProvidedBlocks, WriteBlockResult},
     prelude::*,
 };
 use async_trait::async_trait;

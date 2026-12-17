@@ -15,7 +15,7 @@ This document assumes the vocabulary of [terms.md](../terms.md#2-terminology) an
 | [session.md](./session.md#2-responsibilities-and-boundaries) | Session establishment, per-use frame limits |
 | [node-finder.md](./node-finder.md#2-responsibilities-and-boundaries) | Looking up nodes for an AssetKey |
 | [storage.md](./storage.md#2-responsibilities-and-boundaries) | Persistence of metadata, blocks, and output files, finalization and reclamation procedures, recovery after failure |
-| [core/negotiator/file](../../daemon/modules/engine/src/core/negotiator/file) | Block exchange between peers |
+| [core/file_exchanger](../../daemon/modules/engine/src/core/file_exchanger) | Block exchange between peers |
 | [service/publication](../../daemon/modules/engine/src/service/publication) | File publication: import, staging, encoding and the private repository |
 | [service/subscription](../../daemon/modules/engine/src/service/subscription) | File subscription: decoding, output placement and deletion, and the private repository |
 
@@ -27,7 +27,7 @@ To check what works currently, read §7 first.
 
 ## 2. Responsibilities and boundaries
 
-[FilePublisher](../../daemon/modules/engine/src/service/publication/publisher.rs) and [FileSubscriber](../../daemon/modules/engine/src/service/subscription/subscriber.rs) own the local side of a transfer, and [FileExchanger](../../daemon/modules/engine/src/core/negotiator/file/file_exchanger.rs) owns the network side.
+[FilePublisher](../../daemon/modules/engine/src/service/publication/publisher.rs) and [FileSubscriber](../../daemon/modules/engine/src/service/subscription/subscriber.rs) own the local side of a transfer, and [FileExchanger](../../daemon/modules/engine/src/core/file_exchanger/file_exchanger.rs) owns the network side.
 Only the exchanger knows a Session; only the publisher and subscriber touch the stores.
 
 Separating encoding, transfer, and decoding makes the processing of local storage independent of the network Session lifetime.

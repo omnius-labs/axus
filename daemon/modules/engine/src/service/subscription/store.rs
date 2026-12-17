@@ -24,7 +24,7 @@ use super::{
     repo::FileSubscriberRepo,
     util,
 };
-use crate::{core::negotiator::WriteBlockResult, generated::axus::file::MerkleLayer, prelude::*};
+use crate::{core::file_exchanger::WriteBlockResult, generated::axus::file::MerkleLayer, prelude::*};
 
 /// The outcome of saving a block, and whether the save completed the rank so that the decoder should run.
 pub struct WrittenBlock {

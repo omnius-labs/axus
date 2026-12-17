@@ -77,6 +77,7 @@ pub const RULE_GENERATED_OUTSIDE_INTERFACE: &str = "generated-crate-outside-inte
 pub const RULE_USECASE_TO_INTERFACE: &str = "usecase-depends-on-interface";
 pub const RULE_ENGINE_TO_ENTRYPOINT: &str = "engine-depends-on-entrypoint";
 pub const RULE_ENGINE_PUBLIC_REEXPORT: &str = "engine-public-reexport-of-internals";
+pub const RULE_WORKER_TO_SERVICE: &str = "worker-depends-on-service";
 
 type Path = Vec<String>;
 
@@ -85,14 +86,16 @@ struct UseDeclaration {
     module: Path,
     entries: Vec<(Vec<String>, Option<String>, bool)>,
     public: bool,
+    /// Whether the declaration sits under `#[cfg(test)]`.
+    in_test: bool,
 }
 
 struct ParsedUnit<'a> {
     unit: &'a SourceUnit,
-    /// Absolute targets of the `use` declarations, whether each one is a glob and whether it is a `pub` re-export.
-    uses: Vec<(Path, bool, bool)>,
-    /// Paths mentioned in the code, with the module that mentions them.
-    refs: Vec<(Path, Path)>,
+    /// Absolute targets of the `use` declarations, whether each one is a glob, whether it is a `pub` re-export and whether it is test code.
+    uses: Vec<(Path, bool, bool, bool)>,
+    /// Paths mentioned in the code, with the module that mentions them and whether the mention is test code.
+    refs: Vec<(Path, Path, bool)>,
 }
 
 /// Collects `use` declarations and every path mentioned by one file.
@@ -100,10 +103,71 @@ struct FileCollector {
     base_module: Path,
     module_stack: Vec<String>,
     uses: Vec<UseDeclaration>,
-    paths: Vec<(Path, Vec<String>)>,
+    paths: Vec<(Path, Vec<String>, bool)>,
+    /// How many enclosing items carry `#[cfg(test)]`.
+    test_depth: usize,
 }
 
 impl FileCollector {
+    /// Whether an attribute list marks the item as test-only: `#[cfg(test)]` or `#[cfg(all(test, ...))]`.
+    fn is_test_only(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|attr| {
+            let syn::Meta::List(list) = &attr.meta else {
+                return false;
+            };
+            if !list.path.is_ident("cfg") {
+                return false;
+            }
+            let text: String = list.tokens.to_string().chars().filter(|c| !c.is_whitespace()).collect();
+            text == "test" || text.starts_with("all(test,")
+        })
+    }
+
+    fn in_test(&self) -> bool {
+        self.test_depth > 0
+    }
+
+    fn item_attrs(item: &syn::Item) -> Option<&[syn::Attribute]> {
+        match item {
+            syn::Item::Const(i) => Some(&i.attrs),
+            syn::Item::Enum(i) => Some(&i.attrs),
+            syn::Item::ExternCrate(i) => Some(&i.attrs),
+            syn::Item::Fn(i) => Some(&i.attrs),
+            syn::Item::ForeignMod(i) => Some(&i.attrs),
+            syn::Item::Impl(i) => Some(&i.attrs),
+            syn::Item::Macro(i) => Some(&i.attrs),
+            syn::Item::Mod(i) => Some(&i.attrs),
+            syn::Item::Static(i) => Some(&i.attrs),
+            syn::Item::Struct(i) => Some(&i.attrs),
+            syn::Item::Trait(i) => Some(&i.attrs),
+            syn::Item::TraitAlias(i) => Some(&i.attrs),
+            syn::Item::Type(i) => Some(&i.attrs),
+            syn::Item::Union(i) => Some(&i.attrs),
+            syn::Item::Use(i) => Some(&i.attrs),
+            _ => None,
+        }
+    }
+
+    fn impl_item_attrs(item: &syn::ImplItem) -> Option<&[syn::Attribute]> {
+        match item {
+            syn::ImplItem::Const(i) => Some(&i.attrs),
+            syn::ImplItem::Fn(i) => Some(&i.attrs),
+            syn::ImplItem::Type(i) => Some(&i.attrs),
+            syn::ImplItem::Macro(i) => Some(&i.attrs),
+            _ => None,
+        }
+    }
+
+    fn trait_item_attrs(item: &syn::TraitItem) -> Option<&[syn::Attribute]> {
+        match item {
+            syn::TraitItem::Const(i) => Some(&i.attrs),
+            syn::TraitItem::Fn(i) => Some(&i.attrs),
+            syn::TraitItem::Type(i) => Some(&i.attrs),
+            syn::TraitItem::Macro(i) => Some(&i.attrs),
+            _ => None,
+        }
+    }
+
     fn current_module(&self) -> Path {
         let mut module = self.base_module.clone();
         module.extend(self.module_stack.iter().cloned());
@@ -169,7 +233,8 @@ impl FileCollector {
                     }
                     if segments.len() > 1 {
                         let module = self.current_module();
-                        self.paths.push((module, segments));
+                        let in_test = self.in_test();
+                        self.paths.push((module, segments, in_test));
                     }
                 }
                 _ => index += 1,
@@ -187,6 +252,27 @@ impl<'ast> Visit<'ast> for FileCollector {
         }
     }
 
+    fn visit_item(&mut self, node: &'ast syn::Item) {
+        let test = Self::item_attrs(node).is_some_and(Self::is_test_only);
+        self.test_depth += usize::from(test);
+        syn::visit::visit_item(self, node);
+        self.test_depth -= usize::from(test);
+    }
+
+    fn visit_impl_item(&mut self, node: &'ast syn::ImplItem) {
+        let test = Self::impl_item_attrs(node).is_some_and(Self::is_test_only);
+        self.test_depth += usize::from(test);
+        syn::visit::visit_impl_item(self, node);
+        self.test_depth -= usize::from(test);
+    }
+
+    fn visit_trait_item(&mut self, node: &'ast syn::TraitItem) {
+        let test = Self::trait_item_attrs(node).is_some_and(Self::is_test_only);
+        self.test_depth += usize::from(test);
+        syn::visit::visit_trait_item(self, node);
+        self.test_depth -= usize::from(test);
+    }
+
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         let mut out = Vec::new();
         Self::flatten(&node.tree, &mut Vec::new(), &mut out);
@@ -195,6 +281,7 @@ impl<'ast> Visit<'ast> for FileCollector {
             module,
             entries: out,
             public: matches!(node.vis, syn::Visibility::Public(_)),
+            in_test: self.in_test(),
         });
     }
 
@@ -205,13 +292,15 @@ impl<'ast> Visit<'ast> for FileCollector {
             module,
             entries: vec![(vec![node.ident.to_string()], Some(alias), false)],
             public: false,
+            in_test: self.in_test(),
         });
     }
 
     fn visit_path(&mut self, node: &'ast syn::Path) {
         let segments: Vec<String> = node.segments.iter().map(|segment| segment.ident.to_string()).collect();
         let module = self.current_module();
-        self.paths.push((module, segments));
+        let in_test = self.in_test();
+        self.paths.push((module, segments, in_test));
         syn::visit::visit_path(self, node);
     }
 
@@ -319,6 +408,7 @@ impl DependencyChecker {
                     module_stack: Vec::new(),
                     uses: Vec::new(),
                     paths: Vec::new(),
+                    test_depth: 0,
                 };
                 collector.visit_file(&file);
                 parsed.push((unit, collector));
@@ -329,7 +419,7 @@ impl DependencyChecker {
             let mut units_parsed: Vec<ParsedUnit> = Vec::new();
             for (unit, collector) in &parsed {
                 let mut uses = Vec::new();
-                for UseDeclaration { module, entries, public } in &collector.uses {
+                for UseDeclaration { module, entries, public, in_test } in &collector.uses {
                     for (segments, alias, glob) in entries {
                         let Some(target) = resolver.absolutize(module, segments, true, &BTreeMap::new()) else {
                             continue;
@@ -338,7 +428,7 @@ impl DependencyChecker {
                             imports.insert((module.clone(), alias.clone()), target.clone());
                             resolver.exports.insert((module.clone(), alias.clone()), target.clone());
                         }
-                        uses.push((target, *glob, *public));
+                        uses.push((target, *glob, *public, *in_test));
                     }
                 }
                 units_parsed.push(ParsedUnit {
@@ -352,9 +442,10 @@ impl DependencyChecker {
                 let unit = parsed_unit.unit;
                 let in_interface = spec.name == DAEMON_CRATE && unit.is_in("interface");
                 let in_usecase = spec.name == DAEMON_CRATE && unit.is_in("usecase");
+                let in_worker = spec.name == ENGINE_CRATE && unit.is_in("core");
                 let mut found: BTreeSet<(&'static str, String)> = BTreeSet::new();
-                let mut absolute: Vec<Path> = Vec::new();
-                for (target, glob, public) in &parsed_unit.uses {
+                let mut absolute: Vec<(Path, bool)> = Vec::new();
+                for (target, glob, public, in_test) in &parsed_unit.uses {
                     let target = &resolver.expand(target.clone());
                     // A plain `pub use` that names internals would put a store view or a repository on the public surface.
                     if *public && spec.name == ENGINE_CRATE && !(unit.is_in("core") || unit.is_in("base") || unit.is_in("protocol")) && Self::is_internal(target) {
@@ -364,14 +455,14 @@ impl DependencyChecker {
                     if *glob && in_usecase && target.as_slice() == ["crate"] {
                         found.insert((RULE_USECASE_TO_INTERFACE, "crate::*".to_string()));
                     }
-                    absolute.push(resolver.expand(target.clone()));
+                    absolute.push((resolver.expand(target.clone()), *in_test));
                 }
-                for (module, segments) in &parsed_unit.refs {
+                for (module, segments, in_test) in &parsed_unit.refs {
                     if let Some(path) = resolver.absolutize(module, segments, false, &imports) {
-                        absolute.push(resolver.expand(path));
+                        absolute.push((resolver.expand(path), *in_test));
                     }
                 }
-                for path in absolute {
+                for (path, in_test) in absolute {
                     let text = path.join("::");
                     let root = path.first().map(String::as_str).unwrap_or_default();
                     if spec.name == ENGINE_CRATE && (root == DAEMON_CRATE || root == GENERATED_CRATE) {
@@ -380,6 +471,9 @@ impl DependencyChecker {
                         found.insert((RULE_GENERATED_OUTSIDE_INTERFACE, text));
                     } else if in_usecase && root == "crate" && path.get(1).map(String::as_str) == Some("interface") {
                         found.insert((RULE_USECASE_TO_INTERFACE, text));
+                    } else if in_worker && !in_test && root == "crate" && path.get(1).map(String::as_str) == Some("service") {
+                        // Worker tests may build a concrete service as a fixture; the production code reaches state only through its interfaces.
+                        found.insert((RULE_WORKER_TO_SERVICE, text));
                     }
                 }
                 for (rule, path) in found {

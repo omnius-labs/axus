@@ -219,7 +219,7 @@ Concern-local deferred decisions live in the "Design decisions" sections of each
 
 Each detailed design document is the source of truth for the implementation status of its concern.
 The daemon connects to the configured bootstrap nodes and exposes publication and subscription through REST.
-The module boundaries and dependency checks in §3.3 are the target. Today `Engine` owns startup, shutdown and the node, publication, subscription and Profile services, the daemon holds owner and Library state, and `core/negotiator` contains both exchange workers and feature stores.
+The module boundaries and dependency checks in §3.3 are in place. `Engine` owns startup, shutdown and the auth, Library, node, publication, subscription and Profile services, the daemon holds only configuration and HTTP adapters, and `core/` contains the lookup and the two exchange workers without feature stores.
 From file publishing to decoding, including P2P transfer between daemons over loopback TCP, is confirmed by engine-internal tests, and the browser flow confirms the same path through the REST API.
 The browser client in `ui-web/` covers the setup, login, publication, and subscription screens, and a Playwright flow tests it against two daemons.
 The Profile foundation is implemented.

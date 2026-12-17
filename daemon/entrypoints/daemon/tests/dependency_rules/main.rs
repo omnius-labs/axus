@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use checker::{
     CrateSpec, DAEMON_CRATE, DependencyChecker, ENGINE_CRATE, RULE_ENGINE_PUBLIC_REEXPORT, RULE_ENGINE_TO_ENTRYPOINT, RULE_GENERATED_OUTSIDE_INTERFACE, RULE_USECASE_TO_INTERFACE,
-    SourceUnit, Violation,
+    RULE_WORKER_TO_SERVICE, SourceUnit, Violation,
 };
 
 /// Builds the inputs of the checks from in-memory fixtures and from the production tree.
@@ -254,9 +254,9 @@ fn an_engine_dependency_on_an_entrypoint_is_rejected() {
 #[test]
 fn a_public_re_export_of_engine_internals_is_rejected() {
     for source in [
-        "pub use crate::core::negotiator::PublicationView;",
-        "pub use crate::core::negotiator::*;",
-        "pub use crate::core::negotiator::{Publication, SubscribedFile};",
+        "pub use crate::core::file_exchanger::PublicationView;",
+        "pub use crate::core::file_exchanger::*;",
+        "pub use crate::core::file_exchanger::{Publication, SubscribedFile};",
         "pub use crate::service::publication::repo::PublicationRecord;",
         "pub use crate::service::subscription::store::SubscriptionStore as Store;",
         "pub use crate::base::storage::KeyValueRocksdbStorage;",
@@ -270,7 +270,7 @@ fn a_public_re_export_of_engine_internals_is_rejected() {
         &[
             (ENGINE_CRATE, "model.rs", "pub use crate::service::view::PublicationView;"),
             (ENGINE_CRATE, "service.rs", "pub mod view;"),
-            (ENGINE_CRATE, "service/view.rs", "pub use crate::core::negotiator::PublicationView;"),
+            (ENGINE_CRATE, "service/view.rs", "pub use crate::core::file_exchanger::PublicationView;"),
         ],
     );
 }
@@ -280,14 +280,76 @@ fn approved_public_re_exports_and_internal_re_exports_pass() {
     for (path, source) in [
         ("model.rs", "pub use crate::generated::axus::model::{ProfileMessage, ProfileMessageBody};"),
         ("model.rs", "pub use crate::model::publication::Publication;"),
-        ("model.rs", "pub(crate) use crate::core::negotiator::NodeFinderIntervals;"),
-        ("model.rs", "use crate::core::negotiator::PublicationView;"),
-        ("core/negotiator.rs", "pub use crate::core::negotiator::file::*;"),
-        ("core/negotiator/file.rs", "pub use self::store::PublicationView;"),
+        ("model.rs", "pub(crate) use crate::core::node_finder::NodeFinderIntervals;"),
+        ("model.rs", "use crate::core::file_exchanger::PublicationView;"),
+        ("core/file_exchanger.rs", "pub use crate::core::file_exchanger::model::*;"),
+        ("core/file_exchanger/model.rs", "pub use self::store::PublicationView;"),
         ("lib.rs", "pub use error::*;"),
     ] {
         assert!(Fixture::rules(&[(ENGINE_CRATE, path, source)]).is_empty(), "{path}: {source}");
     }
+}
+
+#[test]
+fn a_worker_naming_a_concrete_service_in_production_code_is_rejected() {
+    for (path, source) in [
+        ("core/file_exchanger/session_worker.rs", "use crate::service::publication::PublicationService;"),
+        (
+            "core/file_exchanger/session_worker.rs",
+            "use crate::service::{subscription::SubscriptionService, node::NodeService};",
+        ),
+        ("core/profile_exchanger/task_accepter.rs", "use crate::service::*;"),
+        ("core/node_finder/task_lookup.rs", "fn f() { let _ = crate::service::node::NodeService::new; }"),
+        (
+            "core/file_exchanger/file_exchanger.rs",
+            "use crate::service as services;\nfn f(_: &services::publication::PublicationService) {}",
+        ),
+        ("core/file_exchanger/file_exchanger.rs", "use super::super::super::service::auth::AuthService;"),
+        ("core/profile_exchanger/profile_exchanger.rs", "pub use crate::service::profile::ProfileService;"),
+        (
+            "core/file_exchanger/choke_manager.rs",
+            "#[cfg(not(test))]\nuse crate::service::publication::PublicationService;",
+        ),
+        // A test module before the production code does not exempt what follows it.
+        (
+            "core/file_exchanger/serve_queue.rs",
+            "#[cfg(test)]\nmod tests { use crate::service::publication::TestFilePublisher; }\nuse crate::service::publication::PublicationService;",
+        ),
+    ] {
+        let found = Fixture::rules(&[(ENGINE_CRATE, path, source)]);
+        assert!(found.contains(&RULE_WORKER_TO_SERVICE), "{path}: {source}: {found:?}");
+    }
+}
+
+#[test]
+fn worker_tests_may_build_a_concrete_service_as_a_fixture() {
+    for source in [
+        "#[cfg(test)]\nmod tests {\n    use crate::service::publication::TestFilePublisher;\n    fn f() { let _ = crate::service::profile::TestProfileStore::open; }\n}",
+        "#[cfg(test)]\nuse crate::service::publication::TestFilePublisher;",
+        "#[cfg(test)]\nfn fixture() { let _ = crate::service::publication::TestFilePublisher::new; }",
+        "#[cfg(all(test, unix))]\nmod tests { use crate::service::profile::TestProfileStore; }",
+        "#[cfg(test)]\nstruct Fixture { service: crate::service::publication::TestFilePublisher }",
+        "#[cfg(test)]\nconst FIXTURE: Option<crate::service::profile::TestProfileStore> = None;",
+        "struct Worker;\n#[cfg(test)]\nimpl Worker { fn fixture() { let _ = crate::service::publication::TestFilePublisher::new; } }",
+        "struct Worker;\nimpl Worker {\n    #[cfg(test)]\n    fn fixture() { let _ = crate::service::publication::TestFilePublisher::new; }\n}",
+        "#[cfg(test)]\ntrait Fixture { fn open(&self) -> crate::service::profile::TestProfileStore; }",
+    ] {
+        let found = Fixture::rules(&[(ENGINE_CRATE, "core/file_exchanger/file_exchanger.rs", source)]);
+        assert!(found.is_empty(), "{source}: {found:?}");
+    }
+}
+
+#[test]
+fn a_worker_may_use_shared_values_and_its_own_interfaces_and_services_may_use_workers() {
+    let worker = "use crate::model::Publication;\nuse crate::core::file_exchanger::ProvidedBlocks;\nuse crate::base::runtime::Shutdown;";
+    let service = "use crate::core::file_exchanger::{FetchedBlocks, ProvidedBlocks};\nuse crate::service::file_name::FileName;";
+    assert!(
+        Fixture::rules(&[
+            (ENGINE_CRATE, "core/file_exchanger/session_worker.rs", worker),
+            (ENGINE_CRATE, "service/subscription.rs", service),
+        ])
+        .is_empty()
+    );
 }
 
 #[test]

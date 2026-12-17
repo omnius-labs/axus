@@ -15,7 +15,7 @@ use testresult::TestResult;
 
 use super::{MessageCodec, NodeProfileCodec, node::*, session::*};
 use crate::{
-    core::{negotiator::node as domain_node, session::message as domain_session},
+    core::{node_finder as domain_node, session::message as domain_session},
     generated::axus,
     model::{AssetKey, NodeProfile},
     prelude::*,

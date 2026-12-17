@@ -4,7 +4,7 @@ use parking_lot::Mutex;
 use tokio::sync::{Mutex as TokioMutex, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use crate::{core::negotiator::node::NodeMessage, core::session::model::Session, model::NodeProfile};
+use crate::{core::node_finder::NodeMessage, core::session::model::Session, model::NodeProfile};
 
 use super::DialedPeer;
 

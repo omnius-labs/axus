@@ -12,7 +12,7 @@ pub(crate) use self::store::ProfileStore as TestProfileStore;
 use self::store::ProfileStore;
 use crate::{
     base::runtime::Shutdown,
-    core::negotiator::{ProfileExchanger, ProfileSnapshots},
+    core::profile_exchanger::{ProfileExchanger, ProfileSnapshots},
     model::{Profile, ProfileDraft, ProfileId},
     prelude::*,
 };

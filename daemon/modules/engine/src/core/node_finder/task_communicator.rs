@@ -21,7 +21,7 @@ use crate::{
         runtime::Shutdown,
     },
     core::{
-        negotiator::node::{AnnounceLocation, NodeFinderVersion, NodeMessage},
+        node_finder::{AnnounceLocation, NodeFinderVersion, NodeMessage},
         session::{
             SessionConnector,
             model::{Session, SessionHandshakeType, SessionType},

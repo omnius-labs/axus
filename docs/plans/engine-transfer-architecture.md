@@ -69,7 +69,7 @@ Move engine internals, daemon transfer workflows and tests. Preserve paths, migr
 | [2](#s-2) | Move publication execution | 1 | done |
 | [3](#s-3) | Move subscription execution and output handling | 1 | done |
 | [4](#s-4) | Separate Profile storage from exchange | 1 | done |
-| [5](#s-5) | Close the protocol boundary | 2, 3, 4 | not started |
+| [5](#s-5) | Close the protocol boundary | 2, 3, 4 | done |
 
 Run `cargo make test` in `daemon/` after each step. Keep the build green and update design references when their targets move.
 

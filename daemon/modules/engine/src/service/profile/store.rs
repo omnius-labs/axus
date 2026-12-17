@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use crate::{
     base::runtime::Shutdown,
-    core::negotiator::{FetchedProfileReplaceResult, ProfileSnapshots},
+    core::profile_exchanger::{FetchedProfileReplaceResult, ProfileSnapshots},
     model::{Profile, ProfileDraft, ProfileId},
     prelude::*,
 };
@@ -178,7 +178,7 @@ mod tests {
     use testresult::TestResult;
 
     use super::ProfileStore;
-    use crate::core::negotiator::FetchedProfileReplaceResult;
+    use crate::core::profile_exchanger::FetchedProfileReplaceResult;
     use crate::{
         model::{Profile, ProfileDraft, ProfileId},
         prelude::*,

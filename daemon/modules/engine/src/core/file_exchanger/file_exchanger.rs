@@ -132,7 +132,7 @@ mod tests {
         base::connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, TcpProxyOption, TcpProxyType},
         core::{
             identity::NodeIdentity,
-            negotiator::{NodeFinder, NodeFinderIntervals, NodeFinderOption, NodeFinderRepo, NodeProfileFetcherImpl},
+            node_finder::{NodeFinder, NodeFinderIntervals, NodeFinderOption, NodeProfileFetcherImpl},
             session::{
                 SessionAccepter, SessionConnector,
                 model::{Session, SessionOption, SessionType},
@@ -306,10 +306,6 @@ mod tests {
             let sleeper: Arc<dyn Sleeper + Send + Sync> = Arc::new(SleeperImpl);
             let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
 
-            let repo_dir = dir.path().join("repo");
-            tokio::fs::create_dir_all(&repo_dir).await?;
-            let node_profile_repo = Arc::new(NodeFinderRepo::new(repo_dir.to_str().unwrap(), clock.clone()).await?);
-            node_profile_repo.insert_or_update_node_profiles(bootstrap).await?;
             let finder_dir = dir.path().join("finder");
             tokio::fs::create_dir_all(&finder_dir).await?;
             let node_finder = Arc::new(
@@ -317,7 +313,8 @@ mod tests {
                     endpoint.profile.clone(),
                     endpoint.session_connector.clone(),
                     endpoint.session_accepter.clone(),
-                    node_profile_repo,
+                    &dir.path().join("repo"),
+                    bootstrap,
                     Arc::new(NodeProfileFetcherImpl::new(&[])),
                     clock.clone(),
                     sleeper.clone(),

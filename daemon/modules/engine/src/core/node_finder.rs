@@ -4,6 +4,7 @@ mod kadx;
 mod location_cache;
 mod lookup_registry;
 mod message;
+#[allow(clippy::module_inception)]
 mod node_finder;
 mod node_finder_repo;
 mod node_profile_fetcher;
@@ -26,7 +27,7 @@ pub(crate) use location_cache::*;
 pub(crate) use lookup_registry::*;
 pub(crate) use message::*;
 pub use node_finder::*;
-pub use node_finder_repo::*;
+use node_finder_repo::*;
 pub use node_profile_fetcher::*;
 pub(crate) use routing_table::*;
 use session_registry::*;

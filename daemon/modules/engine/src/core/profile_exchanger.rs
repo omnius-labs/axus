@@ -1,4 +1,5 @@
 mod location_finder;
+#[allow(clippy::module_inception)]
 mod profile_exchanger;
 mod profile_snapshots;
 mod task_accepter;

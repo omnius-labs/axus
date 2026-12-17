@@ -1,208 +1,34 @@
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
-use chrono::Utc;
-use parking_lot::Mutex;
-
-use omnius_core_base::{
-    clock::{Clock, ClockUtc},
-    sleeper::{Sleeper, SleeperImpl},
-    tsid::TsidProviderImpl,
-};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
-use omnius_core_omnikit::model::omni_addr::OmniAddr;
-use rand::{
-    SeedableRng,
-    rngs::{ChaCha20Rng, SysRng},
-};
-use rand_core::UnwrapErr;
 
 use tokio_util::bytes::Bytes;
 
 use crate::{
-    base::{
-        connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnector, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
-        runtime::Shutdown,
-    },
-    core::{
-        identity::NodeIdentity,
-        negotiator::{
-            FileExchanger, FileExchangerIntervals, FileExchangerOption, NodeFinder, NodeFinderLocationFinder, NodeFinderOption, NodeFinderProfileLocationFinder, NodeFinderRepo,
-            NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore, PublicationView,
-        },
-        session::{
-            SessionAccepter, SessionConnector,
-            model::{SessionOption, SessionType},
-        },
-    },
+    core::negotiator::PublicationView,
+    engine::{Engine, EngineOption},
     generated::axus::file::MAX_BLOCK_LENGTH,
-    model::{AppendContentResult, NodeFinderIntervals, NodeProfile, Profile, ProfileDraft, ProfileId, Publication, PublicationRemoveResult, Subscription},
+    model::{AppendContentResult, NodeProfile, Profile, ProfileDraft, ProfileId, Publication, PublicationRemoveResult, Subscription},
     prelude::*,
 };
 
+/// The previous entry point. It forwards to [`Engine`] until callers move to the feature services.
 pub struct AxusService {
-    node_finder: Arc<NodeFinder>,
-    file_exchanger: FileExchanger,
-    profile_store: Arc<ProfileStore>,
-    profile_exchanger: ProfileExchanger,
+    engine: Engine,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct AxusServiceOption {
-    pub bootstrap_node_profiles: Vec<NodeProfile>,
-    pub node_finder_intervals: NodeFinderIntervals,
-    /// 空なら、待ち受けアドレスから広告するアドレスを決める
-    pub advertise_addrs: Vec<OmniAddr>,
-    pub use_upnp: bool,
-}
+pub type AxusServiceOption = EngineOption;
 
 impl AxusService {
     pub async fn new<S: AsRef<Path>, A: AsRef<str>, T: AsRef<Path>>(state_dir: S, listen_addr: A, _temp_dir: T, option: AxusServiceOption) -> Result<Self> {
-        let (node_finder, file_exchanger, profile_store, profile_exchanger) = Self::create_components(state_dir.as_ref(), listen_addr.as_ref(), option).await?;
         Ok(AxusService {
-            node_finder,
-            file_exchanger,
-            profile_store,
-            profile_exchanger,
+            engine: Engine::start(state_dir, listen_addr, option).await?,
         })
-    }
-
-    async fn create_components(state_dir: &Path, listen_addr: &str, option: AxusServiceOption) -> Result<(Arc<NodeFinder>, FileExchanger, Arc<ProfileStore>, ProfileExchanger)> {
-        // 明示設定の違反は、接続 worker の開始前に返す。
-        for profile in &option.bootstrap_node_profiles {
-            profile.to_uri()?;
-        }
-        NodeProfile::validate_addr_byte_lengths(&option.advertise_addrs)?;
-        let tcp_accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::from_host_and_port_str(listen_addr)?, option.use_upnp).await?;
-        let my_addrs = if option.advertise_addrs.is_empty() {
-            tcp_accepter.get_advertised_addrs().await?
-        } else {
-            option.advertise_addrs.clone()
-        };
-        if my_addrs.is_empty() {
-            warn!("no address to advertise; other nodes can reach this node only through their bootstrap settings");
-        }
-        let tcp_accepter: Arc<dyn ConnectionTcpAccepter + Send + Sync> = Arc::new(tcp_accepter);
-        let tcp_connector: Arc<dyn ConnectionTcpConnector + Send + Sync> = Arc::new(
-            ConnectionTcpConnectorImpl::new(TcpProxyOption {
-                typ: TcpProxyType::None,
-                addr: None,
-            })
-            .await?,
-        );
-
-        let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
-        let sleeper: Arc<dyn Sleeper + Send + Sync> = Arc::new(SleeperImpl);
-        let identity = NodeIdentity::load_or_create(&state_dir.join("identity")).await?;
-        let signer = identity.signer();
-        let profile_store = Arc::new(ProfileStore::open(&state_dir.join("profile"), clock.clone()).await?);
-        let mut my_addrs = my_addrs;
-        if my_addrs.len() > NodeProfile::MAX_WIRE_ADDRS {
-            warn!(
-                address_count = my_addrs.len(),
-                max_address_count = NodeProfile::MAX_WIRE_ADDRS,
-                "too many addresses to advertise; truncating node profile"
-            );
-            my_addrs.truncate(NodeProfile::MAX_WIRE_ADDRS);
-        }
-        let my_node_profile = NodeProfile::sign(&signer, my_addrs, clock.now())?;
-        let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-
-        let profile_slots = ProfileExchangerOption::default().session_slots();
-        let session_accepter = Arc::new(
-            SessionAccepter::new_with_limits(
-                tcp_accepter.clone(),
-                signer.clone(),
-                clock.clone(),
-                sleeper.clone(),
-                rng.clone(),
-                &[SessionType::NodeFinder, SessionType::FileExchanger, SessionType::ProfileExchanger],
-                SessionOption::default(),
-                &[(SessionType::ProfileExchanger, profile_slots.clone())],
-            )
-            .await,
-        );
-        let session_connector = Arc::new(SessionConnector::new(tcp_connector.clone(), signer, clock.clone(), rng.clone(), SessionOption::default()));
-
-        let node_ref_repo_dir = state_dir.join("repo");
-        tokio::fs::create_dir_all(&node_ref_repo_dir).await?;
-
-        let node_profile_repo = Arc::new(NodeFinderRepo::new(node_ref_repo_dir.as_os_str().to_str().unwrap(), clock.clone()).await?);
-        let bootstrap_node_profiles: Vec<&NodeProfile> = option.bootstrap_node_profiles.iter().collect();
-        node_profile_repo.insert_or_update_node_profiles(&bootstrap_node_profiles).await?;
-
-        let node_profile_fetcher = Arc::new(NodeProfileFetcherImpl::new(&[]));
-        let node_finder_dir = state_dir.join("finder");
-        tokio::fs::create_dir_all(&node_finder_dir).await?;
-
-        let tsid_provider = Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8)));
-        let node_finder = Arc::new(
-            NodeFinder::new(
-                my_node_profile,
-                session_connector.clone(),
-                session_accepter.clone(),
-                node_profile_repo,
-                node_profile_fetcher,
-                clock.clone(),
-                sleeper.clone(),
-                rng.clone(),
-                NodeFinderOption {
-                    state_dir: node_finder_dir.as_os_str().to_str().unwrap().to_string(),
-                    max_connected_session_count: 8,
-                    max_accepted_session_count: 8,
-                    intervals: option.node_finder_intervals,
-                },
-            )
-            .await?,
-        );
-
-        // 他の node の設定 p2p.bootstrap_nodes に書けるよう、起動時の制約を適用した NodeProfile を記録する
-        info!(node_profile = node_finder.my_node_profile().to_uri()?, "node profile");
-
-        let file_exchanger = match FileExchanger::new(
-            session_connector.clone(),
-            session_accepter.clone(),
-            Arc::new(NodeFinderLocationFinder::new(node_finder.clone())),
-            tsid_provider,
-            clock.clone(),
-            sleeper.clone(),
-            rng.clone(),
-            FileExchangerOption::new(state_dir.join("file_exchanger")),
-            FileExchangerIntervals::default(),
-        )
-        .await
-        {
-            Ok(file_exchanger) => file_exchanger,
-            Err(error) => {
-                node_finder.shutdown().await;
-                return Err(error);
-            }
-        };
-
-        let profile_exchanger = match ProfileExchanger::new_with_slots(
-            profile_store.clone(),
-            session_connector,
-            session_accepter,
-            Arc::new(NodeFinderProfileLocationFinder::new(node_finder.clone())),
-            clock,
-            profile_slots,
-            ProfileExchangerIntervals::default(),
-        )
-        .await
-        {
-            Ok(profile_exchanger) => profile_exchanger,
-            Err(error) => {
-                file_exchanger.shutdown().await;
-                node_finder.shutdown().await;
-                profile_store.shutdown().await;
-                return Err(error);
-            }
-        };
-
-        Ok((node_finder, file_exchanger, profile_store, profile_exchanger))
     }
 
     pub async fn create_publication(&self, staging_dir: &std::path::Path, file_name: &str, size: i64) -> Result<Publication> {
         let file = self
+            .engine
             .file_exchanger
             .file_publisher()
             .create_publication(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
@@ -212,6 +38,7 @@ impl AxusService {
 
     pub async fn create_library_publication(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64) -> Result<Publication> {
         let file = self
+            .engine
             .file_exchanger
             .file_publisher()
             .import_library(file_path, file_name, size, modified_at, MAX_BLOCK_LENGTH)
@@ -220,11 +47,11 @@ impl AxusService {
     }
 
     pub async fn append_publication_content(&self, id: &str, offset: i64, bytes: Bytes) -> Result<AppendContentResult> {
-        self.file_exchanger.file_publisher().append_content(id, offset, bytes).await
+        self.engine.file_exchanger.file_publisher().append_content(id, offset, bytes).await
     }
 
     pub async fn get_publication(&self, id: &str) -> Result<Option<Publication>> {
-        let Some(view) = self.file_exchanger.file_publisher().get_publication(id).await? else {
+        let Some(view) = self.engine.file_exchanger.file_publisher().get_publication(id).await? else {
             return Ok(None);
         };
         Ok(Some(Self::publication_from_view(view)))
@@ -232,6 +59,7 @@ impl AxusService {
 
     pub async fn list_publications(&self) -> Result<Vec<Publication>> {
         Ok(self
+            .engine
             .file_exchanger
             .file_publisher()
             .list_publications()
@@ -242,11 +70,11 @@ impl AxusService {
     }
 
     pub async fn cancel_publication(&self, id: &str) -> Result<bool> {
-        self.file_exchanger.file_publisher().cancel_publication(id).await
+        self.engine.file_exchanger.file_publisher().cancel_publication(id).await
     }
 
     pub async fn remove_publication(&self, id: &str) -> Result<PublicationRemoveResult> {
-        self.file_exchanger.file_publisher().remove_publication(id).await
+        self.engine.file_exchanger.file_publisher().remove_publication(id).await
     }
 
     fn publication_from_view(view: PublicationView) -> Publication {
@@ -259,69 +87,73 @@ impl AxusService {
     }
 
     pub async fn subscribe(&self, root_hash: &OmniHash, output_path: &str) -> Result<String> {
-        self.file_exchanger.file_subscriber().subscribe(root_hash, output_path, None, 0).await
+        self.engine.file_exchanger.file_subscriber().subscribe(root_hash, output_path, None, 0).await
     }
 
     pub async fn find_subscription(&self, id: &str) -> Result<Option<Subscription>> {
-        Ok(self.file_exchanger.file_subscriber().find_file(id).await?.map(Subscription::from))
+        Ok(self.engine.file_exchanger.file_subscriber().find_file(id).await?.map(Subscription::from))
     }
 
     pub async fn list_subscriptions(&self) -> Result<Vec<Subscription>> {
-        Ok(self.file_exchanger.file_subscriber().list_files().await?.into_iter().map(Subscription::from).collect())
+        Ok(self
+            .engine
+            .file_exchanger
+            .file_subscriber()
+            .list_files()
+            .await?
+            .into_iter()
+            .map(Subscription::from)
+            .collect())
     }
 
     pub async fn cancel_subscription(&self, id: &str) -> Result<()> {
-        self.file_exchanger.file_subscriber().cancel(id).await
+        self.engine.file_exchanger.file_subscriber().cancel(id).await
     }
 
     pub async fn remove_subscription(&self, id: &str) -> Result<()> {
-        self.file_exchanger.file_subscriber().remove(id).await
+        self.engine.file_exchanger.file_subscriber().remove(id).await
     }
 
     pub async fn shutdown(&self) {
-        // The exchangers use the Sessions NodeFinder keeps looking nodes up for, so they stop first.
-        self.profile_exchanger.shutdown().await;
-        self.file_exchanger.shutdown().await;
-        self.node_finder.shutdown().await;
-        self.profile_store.shutdown().await;
+        self.engine.shutdown().await;
     }
 
     pub fn my_node_profile(&self) -> NodeProfile {
-        self.node_finder.my_node_profile()
+        self.engine.node_finder.my_node_profile()
     }
 
     pub async fn create_profile(&self, name: &str) -> Result<Profile> {
-        let profile = self.profile_store.create(name).await?;
-        self.profile_exchanger.refresh_provided().await?;
+        let profile = self.engine.profile_store.create(name).await?;
+        self.engine.profile_exchanger.refresh_provided().await?;
         Ok(profile)
     }
 
     pub async fn list_profiles(&self) -> Result<Vec<Profile>> {
-        self.profile_store.list().await
+        self.engine.profile_store.list().await
     }
 
     pub async fn get_profile(&self, id: &ProfileId) -> Result<Option<Profile>> {
-        self.profile_store.get(id).await
+        self.engine.profile_store.get(id).await
     }
 
     pub async fn active_profile(&self) -> Result<Option<Profile>> {
-        self.profile_store.active().await
+        self.engine.profile_store.active().await
     }
 
     pub async fn activate_profile(&self, id: &ProfileId) -> Result<()> {
-        self.profile_store.activate(id).await
+        self.engine.profile_store.activate(id).await
     }
 
     pub async fn update_profile(&self, id: &ProfileId, draft: ProfileDraft) -> Result<Profile> {
-        self.profile_store.update(id, draft).await
+        self.engine.profile_store.update(id, draft).await
     }
 
     pub async fn fetch_profile(&self, id: &ProfileId) -> Result<Profile> {
-        self.profile_exchanger.fetch(id).await
+        self.engine.profile_exchanger.fetch(id).await
     }
 
     pub async fn stored_profile(&self, id: &ProfileId) -> Result<Option<Profile>> {
-        self.profile_exchanger.stored(id).await
+        self.engine.profile_exchanger.stored(id).await
     }
 }
 
@@ -378,9 +210,9 @@ mod tests {
         let dir = tempfile::tempdir()?;
 
         let owner = AxusService::new(dir.path().join("owner"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
-        let owner_id = owner.node_finder.my_node_profile().id().to_vec();
+        let owner_id = owner.engine.node_finder.my_node_profile().id().to_vec();
 
-        let owner_node_profile = owner.node_finder.my_node_profile();
+        let owner_node_profile = owner.engine.node_finder.my_node_profile();
         let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![owner_node_profile.clone()])).await?;
 
         // Kadex は自ノードより近いノードにだけ want を送るため、owner を最も近いノードにする
@@ -391,11 +223,11 @@ mod tests {
                 value: owner_id.clone(),
             },
         };
-        let _push_handle = owner.node_finder.listen_push_asset_keys({
+        let _push_handle = owner.engine.node_finder.listen_push_asset_keys({
             let asset_key = asset_key.clone();
             move |_| vec![asset_key.clone()]
         });
-        let _want_handle = seeker.node_finder.listen_want_asset_keys({
+        let _want_handle = seeker.engine.node_finder.listen_want_asset_keys({
             let asset_key = asset_key.clone();
             move |_| vec![asset_key.clone()]
         });
@@ -403,17 +235,17 @@ mod tests {
         Watchdog::wait_for_with_snapshot(
             "the seeker finds the owner",
             || {
-                let finder = seeker.node_finder.clone();
+                let finder = seeker.engine.node_finder.clone();
                 let asset_key = asset_key.clone();
                 async move { !finder.find_node_profile(&asset_key).await.unwrap().is_empty() }
             },
             || {
-                let finder = seeker.node_finder.clone();
+                let finder = seeker.engine.node_finder.clone();
                 async move { format!("sessions={}", finder.get_session_count().await) }
             },
         )
         .await?;
-        let found = seeker.node_finder.find_node_profile(&asset_key).await?;
+        let found = seeker.engine.node_finder.find_node_profile(&asset_key).await?;
 
         assert!(found.iter().all(|node_profile| node_profile.id() == owner_id.as_slice()));
         // owner は特定のアドレスで待ち受けているため、OS が割り当てた port を含むそのアドレスを広告する
@@ -422,8 +254,8 @@ mod tests {
         assert_eq!(owner_addr.ip(), "127.0.0.1".parse::<std::net::IpAddr>()?);
         assert_ne!(owner_addr.port(), 0);
         assert!(found.iter().all(|node_profile| node_profile.addrs() == owner_node_profile.addrs()));
-        assert_eq!(seeker.node_finder.get_session_count().await, 1);
-        assert_eq!(owner.node_finder.get_session_count().await, 1);
+        assert_eq!(seeker.engine.node_finder.get_session_count().await, 1);
+        assert_eq!(owner.engine.node_finder.get_session_count().await, 1);
 
         seeker.shutdown().await;
         owner.shutdown().await;
@@ -441,11 +273,11 @@ mod tests {
             Watchdog::wait_for_with_snapshot(
                 "both nodes keep one Session",
                 || {
-                    let (a, b) = (a.node_finder.clone(), b.node_finder.clone());
+                    let (a, b) = (a.engine.node_finder.clone(), b.engine.node_finder.clone());
                     async move { a.get_session_count().await == 1 && b.get_session_count().await == 1 }
                 },
                 || {
-                    let (a, b) = (a.node_finder.clone(), b.node_finder.clone());
+                    let (a, b) = (a.engine.node_finder.clone(), b.engine.node_finder.clone());
                     async move { format!("a={}, b={}", a.get_session_count().await, b.get_session_count().await) }
                 },
             )
@@ -454,8 +286,8 @@ mod tests {
             // 重複した Session を閉じた後も、残した 1 本が閉じずに続くことを確かめる
             for _ in 0..10 {
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                assert_eq!(a.node_finder.get_session_count().await, 1);
-                assert_eq!(b.node_finder.get_session_count().await, 1);
+                assert_eq!(a.engine.node_finder.get_session_count().await, 1);
+                assert_eq!(b.engine.node_finder.get_session_count().await, 1);
             }
 
             a.shutdown().await;
@@ -471,11 +303,11 @@ mod tests {
 
         // hub だけが owner と seeker の両方を知り、owner と seeker は hub だけを bootstrap に指定する
         let hub = AxusService::new(dir.path().join("hub"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
-        let hub_node_profile = hub.node_finder.my_node_profile();
+        let hub_node_profile = hub.engine.node_finder.my_node_profile();
 
         let owner = AxusService::new(dir.path().join("owner"), "127.0.0.1:0", dir.path(), fast_option(vec![hub_node_profile.clone()])).await?;
         let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![hub_node_profile.clone()])).await?;
-        let owner_node_profile = owner.node_finder.my_node_profile();
+        let owner_node_profile = owner.engine.node_finder.my_node_profile();
 
         // Kadex は自 node より AssetKey に近い node にだけ want と push を送るため、hub を最も近い node にする
         let asset_key = AssetKey {
@@ -485,11 +317,11 @@ mod tests {
                 value: hub_node_profile.id().to_vec(),
             },
         };
-        let _push_handle = owner.node_finder.listen_push_asset_keys({
+        let _push_handle = owner.engine.node_finder.listen_push_asset_keys({
             let asset_key = asset_key.clone();
             move |_| vec![asset_key.clone()]
         });
-        let _want_handle = seeker.node_finder.listen_want_asset_keys({
+        let _want_handle = seeker.engine.node_finder.listen_want_asset_keys({
             let asset_key = asset_key.clone();
             move |_| vec![asset_key.clone()]
         });
@@ -497,28 +329,28 @@ mod tests {
         Watchdog::wait_for_with_snapshot(
             "the seeker finds the owner through the hub",
             || {
-                let finder = seeker.node_finder.clone();
+                let finder = seeker.engine.node_finder.clone();
                 let asset_key = asset_key.clone();
                 async move { !finder.find_node_profile(&asset_key).await.unwrap().is_empty() }
             },
             || {
-                let finder = seeker.node_finder.clone();
+                let finder = seeker.engine.node_finder.clone();
                 async move { format!("sessions={}", finder.get_session_count().await) }
             },
         )
         .await?;
-        let found = seeker.node_finder.find_node_profile(&asset_key).await?;
+        let found = seeker.engine.node_finder.find_node_profile(&asset_key).await?;
         assert!(found.iter().all(|node_profile| **node_profile == owner_node_profile));
 
         // seeker と owner は hub から互いの NodeProfile を受け取り、広告されたアドレスで直接つながる
         Watchdog::wait_for_with_snapshot(
             "the seeker dials the owner and the hub",
             || {
-                let finder = seeker.node_finder.clone();
+                let finder = seeker.engine.node_finder.clone();
                 async move { finder.get_session_count().await >= 2 }
             },
             || {
-                let finder = seeker.node_finder.clone();
+                let finder = seeker.engine.node_finder.clone();
                 async move { format!("sessions={}", finder.get_session_count().await) }
             },
         )
@@ -551,7 +383,7 @@ mod tests {
             Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
             SessionOption::default(),
         );
-        let addr = service.node_finder.my_node_profile().addrs()[0].clone();
+        let addr = service.engine.node_finder.my_node_profile().addrs()[0].clone();
 
         let session = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&addr, &SessionType::FileExchanger))
             .await
@@ -572,7 +404,7 @@ mod tests {
         };
 
         let service = AxusService::new(dir.path().join("node"), "127.0.0.1:0", dir.path(), option).await?;
-        assert_eq!(service.node_finder.my_node_profile().addrs(), advertise_addrs);
+        assert_eq!(service.engine.node_finder.my_node_profile().addrs(), advertise_addrs);
 
         service.shutdown().await;
 
@@ -588,7 +420,7 @@ mod tests {
             ..fast_option(vec![])
         };
         let service = AxusService::new(dir.path().join("state"), "127.0.0.1:0", dir.path(), option).await?;
-        let profile = service.node_finder.my_node_profile();
+        let profile = service.engine.node_finder.my_node_profile();
         assert_eq!(profile.addrs(), &addrs[..NodeProfile::MAX_WIRE_ADDRS]);
         assert_eq!(crate::protocol::NodeProfileCodec::decode(&crate::protocol::NodeProfileCodec::encode(&profile)?)?, profile);
         service.shutdown().await;
@@ -635,7 +467,13 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let owner = AxusService::new(dir.path().join("owner"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
         let owner_profile = owner.active_profile().await?.expect("a fresh node has an active profile");
-        let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![owner.node_finder.my_node_profile()])).await?;
+        let seeker = AxusService::new(
+            dir.path().join("seeker"),
+            "127.0.0.1:0",
+            dir.path(),
+            fast_option(vec![owner.engine.node_finder.my_node_profile()]),
+        )
+        .await?;
 
         let fetched = Arc::new(Mutex::new(None::<Profile>));
         Watchdog::wait_for("the seeker fetches the owner's profile", || {

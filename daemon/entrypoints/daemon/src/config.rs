@@ -121,6 +121,35 @@ pub struct LoggingConfig {
     pub json: bool,
 }
 
+#[cfg(test)]
+impl DaemonConfig {
+    /// A loopback configuration whose state and downloads live under `root`.
+    pub fn for_test(root: &Path, library_roots: Vec<PathBuf>, max_upload_size: i64) -> Self {
+        Self {
+            core: CoreConfig { state_dir: root.join("state") },
+            api: ApiConfig {
+                listen_addr: "127.0.0.1:0".to_string(),
+                max_upload_size,
+            },
+            p2p: P2pConfig {
+                listen_addr: "127.0.0.1:0".to_string(),
+                advertise_addrs: vec![],
+                use_upnp: false,
+                bootstrap_nodes: vec![],
+            },
+            logging: LoggingConfig {
+                level: "info".to_string(),
+                json: false,
+            },
+            storage: StorageConfig {
+                download_dir: root.join("downloads"),
+                library_roots,
+            },
+            web: WebConfig { dir: None, insecure_cookie: true },
+        }
+    }
+}
+
 impl DaemonConfig {
     pub async fn load<P: AsRef<Path>>(dir: P) -> Result<Self> {
         let dir = dir.as_ref();

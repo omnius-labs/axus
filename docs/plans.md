@@ -16,7 +16,7 @@ Add a row when starting work, advance its state, and delete the row and child do
 
 | Plan | Purpose | Status | Prerequisite |
 | --- | --- | --- | --- |
-| [daemon-architecture](./plans/daemon-architecture.md) | Preserve HTTP responses while isolating transport code | in progress | - |
+| [daemon-architecture](./plans/daemon-architecture.md) | Preserve HTTP responses while isolating transport code | done | - |
 | [engine-services](./plans/engine-services.md) | Run feature services under one engine lifetime | not started | daemon-architecture |
 | [engine-local-services](./plans/engine-local-services.md) | Enforce authentication and path rules for direct callers | not started | engine-services |
 | [engine-transfer-architecture](./plans/engine-transfer-architecture.md) | Keep transfer state and recovery independent of peer exchange | not started | engine-local-services |

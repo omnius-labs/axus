@@ -521,7 +521,9 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 ## 10. Current status and remaining work
 
 Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns AxusService and manages it until shutdown.
-[ApiServer](../../daemon/entrypoints/daemon/src/server.rs) still combines routing with path selection, transfer checks and output deletion.
+[ApiServer](../../daemon/entrypoints/daemon/src/interface/server.rs) assembles the router, and its handlers live by API tag under [interface/features](../../daemon/entrypoints/daemon/src/interface/features.rs) with the error, credential, session and web asset adapters beside them.
+Path selection and output deletion are daemon [use cases](../../daemon/entrypoints/daemon/src/usecase.rs) until the engine services take them over.
+`cargo make lint` runs a dependency check that confines the generated crate to the interface and rejects use cases that depend on the interface and engine dependencies on either entrypoint.
 [OwnerStore](../../daemon/entrypoints/daemon/src/owner.rs) and [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) live in the daemon.
 The API and P2P have separate listen addresses.
 The publication and subscription resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.

@@ -61,7 +61,7 @@ Only handwritten daemon modules, their tests and workspace checks change. Existi
 | [1](#s-1) | Capture the HTTP contract |  | done |
 | [2](#s-2) | Move the router and enforce dependencies | 1 | done |
 | [3](#s-3) | Separate transport concerns | 2 | done |
-| [4](#s-4) | Group routes by tag and extract workflows | 3 | not started |
+| [4](#s-4) | Group routes by tag and extract workflows | 3 | done |
 
 Run `cargo make test` in `daemon/` after each step. Keep the build green and update design references when their targets move.
 

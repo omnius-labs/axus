@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use tokio_util::bytes::Bytes;
 
 use crate::{
-    core::negotiator::{FileExchanger, PublicationView},
+    core::negotiator::{FilePublisher, PublicationView},
     generated::axus::file::MAX_BLOCK_LENGTH,
     model::{AppendContentResult, Publication, PublicationRemoveResult},
     prelude::*,
@@ -13,16 +13,16 @@ use crate::{
 /// Imports files to publish and reports their progress until they are committed.
 #[derive(Clone)]
 pub struct PublicationService {
-    file_exchanger: Arc<FileExchanger>,
+    file_publisher: Arc<FilePublisher>,
     library: LibraryService,
     staging_dir: PathBuf,
     max_upload_size: Option<u64>,
 }
 
 impl PublicationService {
-    pub(crate) fn new(file_exchanger: Arc<FileExchanger>, library: LibraryService, staging_dir: PathBuf, max_upload_size: Option<u64>) -> Self {
+    pub(crate) fn new(file_publisher: Arc<FilePublisher>, library: LibraryService, staging_dir: PathBuf, max_upload_size: Option<u64>) -> Self {
         Self {
-            file_exchanger,
+            file_publisher,
             library,
             staging_dir,
             max_upload_size,
@@ -42,8 +42,7 @@ impl PublicationService {
             return Err(Error::new(ErrorKind::TooLarge).with_message("the declared size is over the upload limit"));
         }
         let file = self
-            .file_exchanger
-            .file_publisher()
+            .file_publisher
             .create_publication(&self.staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
             .await?;
         Ok(Publication::from_uncommitted(file))
@@ -59,38 +58,30 @@ impl PublicationService {
             .to_str()
             .ok_or_else(|| Error::new(ErrorKind::InvalidFormat).with_message("the library path is not valid UTF-8"))?;
         let file = self
-            .file_exchanger
-            .file_publisher()
+            .file_publisher
             .import_library(path, &source.file_name, source.size, source.modified_at, MAX_BLOCK_LENGTH)
             .await?;
         Ok(Publication::from_uncommitted(file))
     }
 
     pub async fn append_content(&self, id: &str, offset: i64, bytes: Bytes) -> Result<AppendContentResult> {
-        self.file_exchanger.file_publisher().append_content(id, offset, bytes).await
+        self.file_publisher.append_content(id, offset, bytes).await
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<Publication>> {
-        Ok(self.file_exchanger.file_publisher().get_publication(id).await?.map(Self::publication_from_view))
+        Ok(self.file_publisher.get_publication(id).await?.map(Self::publication_from_view))
     }
 
     pub async fn list(&self) -> Result<Vec<Publication>> {
-        Ok(self
-            .file_exchanger
-            .file_publisher()
-            .list_publications()
-            .await?
-            .into_iter()
-            .map(Self::publication_from_view)
-            .collect())
+        Ok(self.file_publisher.list_publications().await?.into_iter().map(Self::publication_from_view).collect())
     }
 
     pub async fn cancel(&self, id: &str) -> Result<bool> {
-        self.file_exchanger.file_publisher().cancel_publication(id).await
+        self.file_publisher.cancel_publication(id).await
     }
 
     pub async fn remove(&self, id: &str) -> Result<PublicationRemoveResult> {
-        self.file_exchanger.file_publisher().remove_publication(id).await
+        self.file_publisher.remove_publication(id).await
     }
 
     fn publication_from_view(view: PublicationView) -> Publication {

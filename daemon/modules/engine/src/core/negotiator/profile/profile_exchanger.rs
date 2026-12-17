@@ -61,7 +61,7 @@ impl Default for ProfileExchangerIntervals {
 
 /// Finds and fetches the signed body of a Profile by its ID, and serves the Profiles this node owns.
 pub struct ProfileExchanger {
-    profile_store: Arc<ProfileStore>,
+    snapshots: Arc<dyn ProfileSnapshots>,
     session_connector: Arc<SessionConnector>,
     location_finder: Arc<dyn ProfileLocationFinder>,
     clock: Arc<dyn Clock<Utc> + Send + Sync>,
@@ -75,7 +75,7 @@ impl ProfileExchanger {
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn new(
-        profile_store: Arc<ProfileStore>,
+        snapshots: Arc<dyn ProfileSnapshots>,
         session_connector: Arc<SessionConnector>,
         session_accepter: Arc<SessionAccepter>,
         location_finder: Arc<dyn ProfileLocationFinder>,
@@ -83,22 +83,13 @@ impl ProfileExchanger {
         option: ProfileExchangerOption,
         intervals: ProfileExchangerIntervals,
     ) -> Result<Self> {
-        Self::new_with_slots(
-            profile_store,
-            session_connector,
-            session_accepter,
-            location_finder,
-            clock,
-            option.session_slots(),
-            intervals,
-        )
-        .await
+        Self::new_with_slots(snapshots, session_connector, session_accepter, location_finder, clock, option.session_slots(), intervals).await
     }
 
     /// Uses the same semaphore as the SessionAccepter, so the accept and fetch paths share one limit.
     #[allow(clippy::too_many_arguments)]
     pub async fn new_with_slots(
-        profile_store: Arc<ProfileStore>,
+        snapshots: Arc<dyn ProfileSnapshots>,
         session_connector: Arc<SessionConnector>,
         session_accepter: Arc<SessionAccepter>,
         location_finder: Arc<dyn ProfileLocationFinder>,
@@ -107,9 +98,9 @@ impl ProfileExchanger {
         intervals: ProfileExchangerIntervals,
     ) -> Result<Self> {
         let cancellation_token = CancellationToken::new();
-        let task_accepter = TaskAccepter::new(profile_store.clone(), session_accepter, intervals.clone(), cancellation_token.clone());
+        let task_accepter = TaskAccepter::new(snapshots.clone(), session_accepter, intervals.clone(), cancellation_token.clone());
         let exchanger = Self {
-            profile_store,
+            snapshots,
             session_connector,
             location_finder,
             clock,
@@ -133,17 +124,17 @@ impl ProfileExchanger {
 
     /// Replaces the Profile AssetKeys advertised by push with the Profiles this node owns.
     pub async fn refresh_provided(&self) -> Result<()> {
-        let asset_keys = self.profile_store.list().await?.into_iter().map(|profile| AssetKey::profile(profile.id())).collect();
+        let asset_keys = self.snapshots.owned_profiles().await?.into_iter().map(|profile| AssetKey::profile(profile.id())).collect();
         self.location_finder.set_provided(asset_keys);
         Ok(())
     }
 
     /// Reads a Profile this node owns or has fetched, without network access.
     pub async fn stored(&self, id: &ProfileId) -> Result<Option<Profile>> {
-        if let Some(profile) = self.profile_store.get(id).await? {
+        if let Some(profile) = self.snapshots.owned_profile(id).await? {
             return Ok(Some(profile));
         }
-        Ok(self.profile_store.fetched(id).await?.map(|fetched| fetched.profile))
+        self.snapshots.fetched_profile(id).await
     }
 
     /// Fetches a Profile by ID from the locations NodeFinder returns.
@@ -151,7 +142,7 @@ impl ProfileExchanger {
     /// An owned Profile is returned directly. NotFound, a bad body, and a stale or equivocating
     /// snapshot move to the next location; the serving node is not excluded for a bad body.
     pub async fn fetch(&self, id: &ProfileId) -> Result<Profile> {
-        if let Some(profile) = self.profile_store.get(id).await? {
+        if let Some(profile) = self.snapshots.owned_profile(id).await? {
             return Ok(profile);
         }
 
@@ -214,7 +205,7 @@ impl ProfileExchanger {
             return Err(Error::new(ErrorKind::InvalidFormat).with_message("the response carries another profile id"));
         }
 
-        match self.profile_store.store_fetched(&profile, self.clock.now()).await? {
+        match self.snapshots.store_fetched_profile(&profile, self.clock.now()).await? {
             FetchedProfileReplaceResult::Replaced | FetchedProfileReplaceResult::Unchanged => Ok(profile),
             FetchedProfileReplaceResult::Stale => Err(Error::new(ErrorKind::Reject).with_message("the fetched profile is older than the stored one")),
             FetchedProfileReplaceResult::Equivocation => Err(Error::new(ErrorKind::Reject).with_message("the fetched profile equivocates")),
@@ -782,6 +773,94 @@ mod tests {
         server_task.await??;
         client_profiles.shutdown().await;
         server_profiles.shutdown().await;
+        Ok(())
+    }
+
+    /// Snapshots held in memory, so that a worker test needs no feature repository or key.
+    struct MemorySnapshots {
+        owned: Vec<Profile>,
+        fetched: Mutex<Vec<Profile>>,
+    }
+
+    impl MemorySnapshots {
+        fn new(owned: Vec<Profile>) -> Arc<Self> {
+            Arc::new(Self {
+                owned,
+                fetched: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl ProfileSnapshots for MemorySnapshots {
+        async fn owned_profiles(&self) -> Result<Vec<Profile>> {
+            Ok(self.owned.clone())
+        }
+
+        async fn owned_profile(&self, id: &ProfileId) -> Result<Option<Profile>> {
+            Ok(self.owned.iter().find(|profile| profile.id() == id).cloned())
+        }
+
+        async fn fetched_profile(&self, id: &ProfileId) -> Result<Option<Profile>> {
+            Ok(self.fetched.lock().iter().find(|profile| profile.id() == id).cloned())
+        }
+
+        async fn store_fetched_profile(&self, profile: &Profile, _fetched_time: DateTime<Utc>) -> Result<FetchedProfileReplaceResult> {
+            self.fetched.lock().push(profile.clone());
+            Ok(FetchedProfileReplaceResult::Replaced)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn snapshots_travel_between_two_workers_that_hold_them_in_memory() -> TestResult {
+        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Memory")?;
+        let profile = Profile::sign(&signer, 1, at(1_000_000), ProfileDraft::default())?;
+        let server_snapshots = MemorySnapshots::new(vec![profile.clone()]);
+        let client_snapshots = MemorySnapshots::new(vec![]);
+
+        let server_dir = tempfile::tempdir()?;
+        let client_dir = tempfile::tempdir()?;
+        let server_endpoint = Endpoint::new(server_dir.path()).await?;
+        let client_endpoint = Endpoint::new(client_dir.path()).await?;
+        let server_locations = Arc::new(FixedProfileLocationFinder::new(server_endpoint.profile.id().to_vec()));
+        let client_locations = Arc::new(FixedProfileLocationFinder::new(client_endpoint.profile.id().to_vec()));
+        client_locations.set_locations(vec![server_endpoint.profile.clone()]);
+
+        let server = ProfileExchanger::new(
+            server_snapshots,
+            server_endpoint.session_connector.clone(),
+            server_endpoint.session_accepter.clone(),
+            server_locations.clone(),
+            server_endpoint.clock.clone(),
+            ProfileExchangerOption::default(),
+            FAST_INTERVALS,
+        )
+        .await?;
+        let client = ProfileExchanger::new(
+            client_snapshots.clone(),
+            client_endpoint.session_connector.clone(),
+            client_endpoint.session_accepter.clone(),
+            client_locations,
+            client_endpoint.clock.clone(),
+            ProfileExchangerOption::default(),
+            FAST_INTERVALS,
+        )
+        .await?;
+
+        assert_eq!(server_locations.provided(), vec![AssetKey::profile(profile.id())], "the owned snapshot is advertised");
+        assert_eq!(client.fetch(profile.id()).await?, profile);
+        assert_eq!(
+            client_snapshots.fetched_profile(profile.id()).await?,
+            Some(profile.clone()),
+            "the fetched snapshot is stored through the interface"
+        );
+        assert!(
+            client_snapshots.owned_profile(profile.id()).await?.is_none(),
+            "a fetched snapshot does not become an owned Profile"
+        );
+
+        client.shutdown().await;
+        server.shutdown().await;
         Ok(())
     }
 }

@@ -5,7 +5,7 @@ use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use parking_lot::Mutex;
-use std::{path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 use tokio_util::bytes::Bytes;
 mod output_locks;
 mod output_publication;
@@ -84,6 +84,36 @@ impl FileSubscriber {
     }
     pub async fn get_subscribed_root_hashes(&self) -> Result<Vec<OmniHash>> {
         self.store.get_subscribed_root_hashes().await
+    }
+}
+
+#[async_trait]
+impl ProvidedBlocks for FileSubscriber {
+    async fn provided_root_hashes(&self) -> Result<HashSet<OmniHash>> {
+        Ok(self.store.get_provided_root_hashes().await?.into_iter().collect())
+    }
+
+    async fn read_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Option<Bytes>> {
+        Ok(self.store.read_provided_block(root_hash, block_hash).await?.map(Bytes::from))
+    }
+
+    async fn contains_blocks(&self, root_hash: &OmniHash, block_hashes: &[OmniHash]) -> Result<Vec<bool>> {
+        self.store.contains_provided_blocks(root_hash, block_hashes).await
+    }
+}
+
+#[async_trait]
+impl FetchedBlocks for FileSubscriber {
+    async fn fetched_root_hashes(&self) -> Result<Vec<OmniHash>> {
+        self.store.get_subscribed_root_hashes().await
+    }
+
+    async fn missing_blocks(&self, root_hash: &OmniHash) -> Result<Vec<(OmniHash, u32)>> {
+        self.store.get_missing_blocks(root_hash).await
+    }
+
+    async fn accept_block(&self, root_hash: &OmniHash, block_hash: &OmniHash, bytes: Bytes) -> Result<WriteBlockResult> {
+        self.write_block(root_hash, block_hash, bytes).await
     }
 }
 

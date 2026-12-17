@@ -7,6 +7,7 @@ use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 
 use crate::{
+    core::negotiator::FetchedProfileReplaceResult,
     model::{Profile, ProfileId},
     prelude::*,
 };
@@ -29,19 +30,6 @@ pub(crate) enum ProfileReplaceResult {
 pub(crate) struct FetchedProfile {
     pub profile: Profile,
     pub fetched_time: DateTime<Utc>,
-}
-
-/// The result of storing a fetched snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FetchedProfileReplaceResult {
-    /// The fetched snapshot replaced the stored one.
-    Replaced,
-    /// The same snapshot was fetched again and its fetch time was updated.
-    Unchanged,
-    /// The fetched snapshot is older than the stored one and was not stored.
-    Stale,
-    /// The fetched snapshot has the same update time and version but another body.
-    Equivocation,
 }
 
 /// Stores signed Profile bodies and the active flag in SQLite.

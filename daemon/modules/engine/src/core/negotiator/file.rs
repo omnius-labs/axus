@@ -1,5 +1,6 @@
 mod block_assigner;
 mod choke_manager;
+mod exchange_blocks;
 mod exchange_context;
 mod exchange_handshake;
 mod exchange_session;
@@ -23,6 +24,8 @@ use block_assigner::*;
 #[allow(unused)]
 use choke_manager::*;
 #[allow(unused)]
+pub use exchange_blocks::*;
+#[allow(unused)]
 use exchange_context::*;
 #[allow(unused)]
 use exchange_handshake::*;
@@ -41,7 +44,7 @@ pub use file_exchanger_intervals::*;
 #[allow(unused)]
 pub use file_publisher::*;
 #[allow(unused)]
-use file_subscriber::*;
+pub use file_subscriber::*;
 #[allow(unused)]
 pub use location_finder::*;
 #[allow(unused)]

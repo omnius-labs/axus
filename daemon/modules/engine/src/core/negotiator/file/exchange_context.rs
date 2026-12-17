@@ -66,8 +66,8 @@ impl Drop for DialGuard<'_> {
 /// The state shared by the tasks and the Session workers of one FileExchanger.
 pub struct ExchangeContext {
     pub my_node_id: Vec<u8>,
-    pub file_publisher: Arc<FilePublisher>,
-    pub file_subscriber: Arc<FileSubscriber>,
+    provided: Arc<dyn ProvidedBlocks>,
+    fetched: Arc<dyn FetchedBlocks>,
     pub location_finder: Arc<dyn LocationFinder>,
     pub registry: ExchangeSessionRegistry,
     pub option: FileExchangerOption,
@@ -93,8 +93,8 @@ pub struct ExchangeContext {
 impl ExchangeContext {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        file_publisher: Arc<FilePublisher>,
-        file_subscriber: Arc<FileSubscriber>,
+        provided: Arc<dyn ProvidedBlocks>,
+        fetched: Arc<dyn FetchedBlocks>,
         location_finder: Arc<dyn LocationFinder>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         option: FileExchangerOption,
@@ -102,8 +102,8 @@ impl ExchangeContext {
     ) -> Self {
         Self {
             my_node_id: location_finder.my_node_id(),
-            file_publisher,
-            file_subscriber,
+            provided,
+            fetched,
             location_finder,
             registry: ExchangeSessionRegistry::new(),
             assigner: Mutex::new(BlockAssigner::new(
@@ -227,9 +227,8 @@ impl ExchangeContext {
     /// Refreshes which root hashes are provided and fetched, drops the assignments of the root hashes no longer fetched,
     /// and advertises the provided ones.
     pub async fn refresh_root_hashes(&self) -> Result<()> {
-        let mut provided: HashSet<OmniHash> = self.file_publisher.get_published_root_hashes().await?.into_iter().collect();
-        provided.extend(self.file_subscriber.get_provided_root_hashes().await?);
-        let fetching = self.file_subscriber.get_subscribed_root_hashes().await?;
+        let provided = self.provided.provided_root_hashes().await?;
+        let fetching = self.fetched.fetched_root_hashes().await?;
 
         let fetching_set: HashSet<OmniHash> = fetching.iter().cloned().collect();
         self.assigner.lock().retain_roots(&fetching_set);
@@ -243,23 +242,20 @@ impl ExchangeContext {
         Ok(())
     }
 
-    /// Reads a block this node provides, from the publisher or from a subscription.
+    /// Reads a block this node provides.
     pub async fn read_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Option<Vec<u8>>> {
-        if let Some(bytes) = self.file_publisher.read_block(root_hash, block_hash).await? {
-            return Ok(Some(bytes.to_vec()));
-        }
-        self.file_subscriber.read_provided_block(root_hash, block_hash).await
+        Ok(self.provided.read_block(root_hash, block_hash).await?.map(|bytes| bytes.to_vec()))
     }
 
-    /// Which of the blocks this node provides. Each Store answers in one query, so a request of 64 hashes costs
-    /// two round trips instead of one per hash.
+    /// Hands a received block to the fetching side.
+    pub async fn accept_block(&self, root_hash: &OmniHash, block_hash: &OmniHash, bytes: tokio_util::bytes::Bytes) -> Result<WriteBlockResult> {
+        self.fetched.accept_block(root_hash, block_hash, bytes).await
+    }
+
+    /// Which of the blocks this node provides. Each source answers in one query, so a request of 64 hashes costs
+    /// a round trip per source instead of one per hash.
     pub async fn contains_blocks(&self, root_hash: &OmniHash, block_hashes: &[OmniHash]) -> Result<Vec<bool>> {
-        let published = self.file_publisher.contains_blocks(root_hash, block_hashes).await?;
-        if published.iter().all(|found| *found) {
-            return Ok(published);
-        }
-        let subscribed = self.file_subscriber.contains_provided_blocks(root_hash, block_hashes).await?;
-        Ok(published.iter().zip(subscribed).map(|(published, subscribed)| *published || subscribed).collect())
+        self.provided.contains_blocks(root_hash, block_hashes).await
     }
 
     /// Assigns blocks of the root hash to the Session. The blocks to fetch are read again from the Store
@@ -286,8 +282,8 @@ impl ExchangeContext {
             return Ok(assigned);
         }
         let wanted: Vec<WantedBlock> = self
-            .file_subscriber
-            .get_missing_blocks(root_hash)
+            .fetched
+            .missing_blocks(root_hash)
             .await?
             .into_iter()
             .map(|(block_hash, rank)| WantedBlock { block_hash, rank })

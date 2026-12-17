@@ -1,10 +1,9 @@
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::Utc;
 use parking_lot::Mutex;
 
-use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
+use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
     base::runtime::Shutdown,
@@ -16,7 +15,6 @@ use super::*;
 
 #[derive(Debug, Clone)]
 pub struct FileExchangerOption {
-    pub state_dir: PathBuf,
     /// Sessions dialed for the root hashes of Downloading subscriptions.
     pub max_connected_session_for_fetch_count: usize,
     /// Sessions dialed for the other provided root hashes.
@@ -27,10 +25,9 @@ pub struct FileExchangerOption {
     pub unchoke_count: usize,
 }
 
-impl FileExchangerOption {
-    pub fn new(state_dir: PathBuf) -> Self {
+impl Default for FileExchangerOption {
+    fn default() -> Self {
         Self {
-            state_dir,
             max_connected_session_for_fetch_count: 16,
             max_connected_session_for_serve_count: 8,
             max_accepted_session_count: 16,
@@ -41,6 +38,9 @@ impl FileExchangerOption {
 }
 
 /// Carries the blocks of the published and subscribed files between nodes.
+///
+/// The exchanger reads and writes blocks through [`ProvidedBlocks`] and [`FetchedBlocks`] and owns neither feature's
+/// state, so stopping it stops the workers and nothing else.
 pub struct FileExchanger {
     ctx: Arc<ExchangeContext>,
     task_connectors: Vec<Arc<TaskConnector>>,
@@ -59,50 +59,27 @@ impl Shutdown for FileExchanger {
         self.task_accepter.shutdown().await;
         self.task_upkeep.shutdown().await;
         self.ctx.join_workers().await;
-        self.ctx.file_publisher.shutdown().await;
-        self.ctx.file_subscriber.shutdown().await;
     }
 }
 
 impl FileExchanger {
     const CONNECTOR_COUNT: usize = 3;
 
-    pub fn file_publisher(&self) -> &Arc<FilePublisher> {
-        &self.ctx.file_publisher
-    }
-
-    pub fn file_subscriber(&self) -> &Arc<FileSubscriber> {
-        &self.ctx.file_subscriber
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub async fn new(
         session_connector: Arc<SessionConnector>,
         session_accepter: Arc<SessionAccepter>,
+        provided: Arc<dyn ProvidedBlocks>,
+        fetched: Arc<dyn FetchedBlocks>,
         location_finder: Arc<dyn LocationFinder>,
-        tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         option: FileExchangerOption,
         intervals: FileExchangerIntervals,
     ) -> Result<Self> {
-        let file_publisher = FilePublisher::new(&option.state_dir.join("file_publisher"), tsid_provider.clone(), clock.clone(), sleeper.clone()).await?;
-        let file_subscriber = match FileSubscriber::new(&option.state_dir.join("file_subscriber"), tsid_provider, clock, sleeper.clone()).await {
-            Ok(file_subscriber) => file_subscriber,
-            Err(error) => {
-                file_publisher.shutdown().await;
-                return Err(error);
-            }
-        };
-
-        let ctx = Arc::new(ExchangeContext::new(file_publisher, file_subscriber, location_finder, rng.clone(), option, intervals));
+        let ctx = Arc::new(ExchangeContext::new(provided, fetched, location_finder, rng.clone(), option, intervals));
         // The first refresh makes the provided root hashes known before any task decides on them.
-        if let Err(error) = ctx.refresh_root_hashes().await {
-            ctx.file_publisher.shutdown().await;
-            ctx.file_subscriber.shutdown().await;
-            return Err(error);
-        }
+        ctx.refresh_root_hashes().await?;
 
         let task_connectors = (0..Self::CONNECTOR_COUNT)
             .map(|_| TaskConnector::new(ctx.clone(), session_connector.clone(), sleeper.clone(), rng.clone()))
@@ -261,6 +238,8 @@ mod tests {
     /// A FileExchanger node. Its peers are told by the test, or found through a real NodeFinder.
     struct TestNode {
         exchanger: FileExchanger,
+        publisher: Arc<FilePublisher>,
+        subscriber: Arc<FileSubscriber>,
         endpoint: Endpoint,
         locations: Option<Arc<FixedLocationFinder>>,
         node_finder: Option<Arc<NodeFinder>>,
@@ -268,6 +247,17 @@ mod tests {
     }
 
     impl TestNode {
+        /// The feature stores of a node. The exchanger reaches them only through the block interfaces.
+        async fn stores(dir: &Path, clock: Arc<dyn Clock<Utc> + Send + Sync>, sleeper: Arc<dyn Sleeper + Send + Sync>) -> TestResult<(Arc<FilePublisher>, Arc<FileSubscriber>)> {
+            let publisher = FilePublisher::new(&dir.join("exchanger/file_publisher"), tsid_provider(), clock.clone(), sleeper.clone()).await?;
+            let subscriber = FileSubscriber::new(&dir.join("exchanger/file_subscriber"), tsid_provider(), clock, sleeper).await?;
+            Ok((publisher, subscriber))
+        }
+
+        fn blocks(publisher: &Arc<FilePublisher>, subscriber: &Arc<FileSubscriber>) -> (Arc<dyn ProvidedBlocks>, Arc<dyn FetchedBlocks>) {
+            (Arc::new(ProvidedBlockSet::new(vec![publisher.clone(), subscriber.clone()])), subscriber.clone())
+        }
+
         async fn new() -> TestResult<Self> {
             Self::with_option(|_| {}).await
         }
@@ -280,14 +270,16 @@ mod tests {
             let dir = tempfile::tempdir()?;
             let endpoint = Endpoint::new(dir.path(), &[SessionType::FileExchanger]).await?;
             let locations = Arc::new(FixedLocationFinder::new(endpoint.profile.id().to_vec()));
-            let mut option = FileExchangerOption::new(dir.path().join("exchanger"));
+            let mut option = FileExchangerOption::default();
             adjust(&mut option);
+            let (publisher, subscriber) = Self::stores(dir.path(), Arc::new(ClockUtc), Arc::new(SleeperImpl)).await?;
+            let (provided, fetched) = Self::blocks(&publisher, &subscriber);
             let exchanger = FileExchanger::new(
                 endpoint.session_connector.clone(),
                 endpoint.session_accepter.clone(),
+                provided,
+                fetched,
                 locations.clone(),
-                tsid_provider(),
-                Arc::new(ClockUtc),
                 Arc::new(SleeperImpl),
                 Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
                 option,
@@ -297,6 +289,8 @@ mod tests {
 
             Ok(Self {
                 exchanger,
+                publisher,
+                subscriber,
                 endpoint,
                 locations: Some(locations),
                 node_finder: None,
@@ -342,21 +336,25 @@ mod tests {
                 )
                 .await?,
             );
+            let (publisher, subscriber) = Self::stores(dir.path(), clock, sleeper.clone()).await?;
+            let (provided, fetched) = Self::blocks(&publisher, &subscriber);
             let exchanger = FileExchanger::new(
                 endpoint.session_connector.clone(),
                 endpoint.session_accepter.clone(),
+                provided,
+                fetched,
                 Arc::new(NodeFinderLocationFinder::new(node_finder.clone())),
-                tsid_provider(),
-                clock,
                 sleeper,
                 rng,
-                FileExchangerOption::new(dir.path().join("exchanger")),
+                FileExchangerOption::default(),
                 fast_intervals(),
             )
             .await?;
 
             Ok(Self {
                 exchanger,
+                publisher,
+                subscriber,
                 endpoint,
                 locations: None,
                 node_finder: Some(node_finder),
@@ -382,7 +380,7 @@ mod tests {
         async fn publish(&self, content: &[u8]) -> TestResult<OmniHash> {
             let source = self.dir.path().join("source.bin");
             tokio::fs::write(&source, content).await?;
-            let publisher = &self.ctx().file_publisher;
+            let publisher = &self.publisher;
             publisher.import(source.to_str().unwrap(), "source.bin", BLOCK_SIZE, None, 0).await?;
             Watchdog::wait_for("the published root hash appears", || async {
                 !publisher.get_published_root_hashes().await.unwrap().is_empty()
@@ -411,16 +409,17 @@ mod tests {
 
         async fn subscribe(&self, root_hash: &OmniHash, name: &str) -> TestResult<(String, std::path::PathBuf)> {
             let output = self.dir.path().join(name);
-            let id = self.ctx().file_subscriber.subscribe(root_hash, output.to_str().unwrap(), None, 0).await?;
+            let id = self.subscriber.subscribe(root_hash, output.to_str().unwrap(), None, 0).await?;
             Ok((id, output))
         }
 
         async fn wait_completed(&self, id: &str) -> TestResult {
             let ctx = self.ctx().clone();
+            let subscriber = self.subscriber.clone();
             Watchdog::wait_for_with_snapshot(
                 "the subscription completes",
                 || {
-                    let subscriber = ctx.file_subscriber.clone();
+                    let subscriber = subscriber.clone();
                     let id = id.to_string();
                     async move {
                         let Some(file) = subscriber.find_file(&id).await.unwrap() else {
@@ -435,10 +434,10 @@ mod tests {
                     }
                 },
                 || {
-                    let ctx = ctx.clone();
+                    let (ctx, subscriber) = (ctx.clone(), subscriber.clone());
                     let id = id.to_string();
                     async move {
-                        match ctx.file_subscriber.find_file(&id).await.ok().flatten() {
+                        match subscriber.find_file(&id).await.ok().flatten() {
                             Some(file) => format!(
                                 "status={}, downloaded={}/{}, rank={}, failed_reason={:?}, sessions={}",
                                 status_name(&file.status),
@@ -458,6 +457,8 @@ mod tests {
 
         async fn shutdown(&self) {
             self.exchanger.shutdown().await;
+            self.subscriber.shutdown().await;
+            self.publisher.shutdown().await;
             if let Some(node_finder) = &self.node_finder {
                 node_finder.shutdown().await;
             }
@@ -816,7 +817,7 @@ mod tests {
         assert!(!subscriber.ctx().is_excluded(&peer.id()));
         assert_eq!(subscriber.ctx().registry.count_by_root_hash(&root_hash), 1);
         assert!(matches!(
-            subscriber.ctx().file_subscriber.find_file(&id).await?.map(|file| file.status),
+            subscriber.subscriber.find_file(&id).await?.map(|file| file.status),
             Some(SubscribedFileStatus::Downloading)
         ));
         let _ = id;
@@ -982,9 +983,9 @@ mod tests {
         })
         .await?;
 
-        let file = subscriber.ctx().file_subscriber.find_file(&id).await?.unwrap();
+        let file = subscriber.subscriber.find_file(&id).await?.unwrap();
         assert_eq!(file.block_count_downloaded, 0);
-        assert_eq!(subscriber.ctx().file_subscriber.read_provided_block(&root_hash, &root_hash).await?, None);
+        assert_eq!(subscriber.subscriber.read_provided_block(&root_hash, &root_hash).await?, None);
 
         token.cancel();
         let _ = serving.await;
@@ -1214,22 +1215,93 @@ mod tests {
         Ok(())
     }
 
+    /// Blocks and a sink held in memory, so that a worker test needs no feature repository.
+    struct MemoryExchange {
+        root_hash: OmniHash,
+        blocks: std::collections::HashMap<OmniHash, tokio_util::bytes::Bytes>,
+        received: Mutex<std::collections::HashMap<OmniHash, tokio_util::bytes::Bytes>>,
+        /// Whether this node fetches the root hash. Otherwise it provides it.
+        fetching: bool,
+        fail_listing: bool,
+    }
+
+    impl MemoryExchange {
+        fn new(root_hash: OmniHash, blocks: &[&[u8]], fetching: bool, fail_listing: bool) -> Arc<Self> {
+            let blocks = blocks
+                .iter()
+                .map(|bytes| {
+                    (
+                        OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, bytes),
+                        tokio_util::bytes::Bytes::copy_from_slice(bytes),
+                    )
+                })
+                .collect();
+            Arc::new(Self {
+                root_hash,
+                blocks,
+                received: Mutex::new(std::collections::HashMap::new()),
+                fetching,
+                fail_listing,
+            })
+        }
+    }
+
+    #[async_trait]
+    impl ProvidedBlocks for MemoryExchange {
+        async fn provided_root_hashes(&self) -> Result<std::collections::HashSet<OmniHash>> {
+            if self.fail_listing {
+                return Err(Error::new(ErrorKind::UnexpectedError).with_message("listing failed"));
+            }
+            Ok(if self.fetching { Default::default() } else { [self.root_hash.clone()].into() })
+        }
+
+        async fn read_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Option<tokio_util::bytes::Bytes>> {
+            Ok((root_hash == &self.root_hash).then(|| self.blocks.get(block_hash).cloned()).flatten())
+        }
+
+        async fn contains_blocks(&self, root_hash: &OmniHash, block_hashes: &[OmniHash]) -> Result<Vec<bool>> {
+            Ok(block_hashes.iter().map(|hash| root_hash == &self.root_hash && self.blocks.contains_key(hash)).collect())
+        }
+    }
+
+    #[async_trait]
+    impl FetchedBlocks for MemoryExchange {
+        async fn fetched_root_hashes(&self) -> Result<Vec<OmniHash>> {
+            Ok(if self.fetching { vec![self.root_hash.clone()] } else { vec![] })
+        }
+
+        async fn missing_blocks(&self, _root_hash: &OmniHash) -> Result<Vec<(OmniHash, u32)>> {
+            // The wanted blocks are told by the test through `wanted`, so the sink only reports those not yet received.
+            let received = self.received.lock();
+            Ok(self.blocks.keys().filter(|hash| !received.contains_key(*hash)).map(|hash| (hash.clone(), 0)).collect())
+        }
+
+        async fn accept_block(&self, _root_hash: &OmniHash, block_hash: &OmniHash, bytes: tokio_util::bytes::Bytes) -> Result<WriteBlockResult> {
+            if &OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, &bytes) != block_hash {
+                return Ok(WriteBlockResult::HashMismatch);
+            }
+            Ok(match self.received.lock().insert(block_hash.clone(), bytes) {
+                None => WriteBlockResult::Stored,
+                Some(_) => WriteBlockResult::Unneeded,
+            })
+        }
+    }
+
     #[tokio::test]
-    async fn new_fails_when_state_directory_cannot_be_created() -> TestResult {
+    async fn the_first_refresh_failing_fails_the_start_and_leaves_no_worker() -> TestResult {
         let dir = tempfile::tempdir()?;
         let endpoint = Endpoint::new(dir.path(), &[SessionType::FileExchanger]).await?;
-        let state_file = dir.path().join("state-file");
-        tokio::fs::write(&state_file, b"").await?;
+        let failing = MemoryExchange::new(OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root"), &[b"x"], false, true);
 
         let result = FileExchanger::new(
             endpoint.session_connector.clone(),
             endpoint.session_accepter.clone(),
+            failing.clone(),
+            failing,
             Arc::new(FixedLocationFinder::new(endpoint.profile.id().to_vec())),
-            tsid_provider(),
-            Arc::new(ClockUtc),
             Arc::new(SleeperImpl),
             Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
-            FileExchangerOption::new(state_file.join("state")),
+            FileExchangerOption::default(),
             fast_intervals(),
         )
         .await;
@@ -1239,35 +1311,97 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn new_shuts_down_publisher_when_subscriber_start_fails() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let endpoint = Endpoint::new(dir.path(), &[SessionType::FileExchanger]).await?;
-        // The publisher starts first, and the subscriber's directory is a file so that its start fails.
-        let state_dir = dir.path().join("state");
-        tokio::fs::create_dir_all(&state_dir).await?;
-        tokio::fs::write(state_dir.join("file_subscriber"), b"").await?;
-        let tsid_provider = tsid_provider();
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn blocks_travel_between_two_workers_that_hold_them_in_memory() -> TestResult {
+        let root_hash = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
+        let contents: Vec<Vec<u8>> = (0..5).map(|i| content(100 + i)).collect();
+        let slices: Vec<&[u8]> = contents.iter().map(Vec::as_slice).collect();
+        let provider_blocks = MemoryExchange::new(root_hash.clone(), &slices, false, false);
+        // The fetching node wants the same blocks and holds none of them.
+        let fetcher_blocks = MemoryExchange::new(root_hash.clone(), &slices, true, false);
+        let fetcher_blocks_provided: Arc<dyn ProvidedBlocks> = Arc::new(NoBlocks);
 
-        let result = FileExchanger::new(
-            endpoint.session_connector.clone(),
-            endpoint.session_accepter.clone(),
-            Arc::new(FixedLocationFinder::new(endpoint.profile.id().to_vec())),
-            tsid_provider.clone(),
-            Arc::new(ClockUtc),
+        let dir = tempfile::tempdir()?;
+        let provider_endpoint = Endpoint::new(&dir.path().join("provider"), &[SessionType::FileExchanger]).await?;
+        let fetcher_endpoint = Endpoint::new(&dir.path().join("fetcher"), &[SessionType::FileExchanger]).await?;
+        let provider_locations = Arc::new(FixedLocationFinder::new(provider_endpoint.profile.id().to_vec()));
+        let fetcher_locations = Arc::new(FixedLocationFinder::new(fetcher_endpoint.profile.id().to_vec()));
+        fetcher_locations.set_locations(vec![provider_endpoint.profile.clone()]);
+        let rng = || Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
+
+        let provider = FileExchanger::new(
+            provider_endpoint.session_connector.clone(),
+            provider_endpoint.session_accepter.clone(),
+            provider_blocks.clone(),
+            Arc::new(NoFetch),
+            provider_locations,
             Arc::new(SleeperImpl),
-            Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
-            FileExchangerOption::new(state_dir.clone()),
+            rng(),
+            FileExchangerOption::default(),
             fast_intervals(),
         )
-        .await;
+        .await?;
+        let fetcher = FileExchanger::new(
+            fetcher_endpoint.session_connector.clone(),
+            fetcher_endpoint.session_accepter.clone(),
+            fetcher_blocks_provided,
+            fetcher_blocks.clone(),
+            fetcher_locations,
+            Arc::new(SleeperImpl),
+            rng(),
+            FileExchangerOption::default(),
+            fast_intervals(),
+        )
+        .await?;
 
-        endpoint.session_accepter.shutdown().await;
-        assert!(result.is_err());
-        assert!(state_dir.join("file_publisher/blocks/LOCK").is_file());
-        // The encoder ended and released its store, so the same RocksDB can be opened again.
-        let publisher = FilePublisher::new(&state_dir.join("file_publisher"), tsid_provider, Arc::new(ClockUtc), Arc::new(SleeperImpl)).await?;
-        publisher.shutdown().await;
+        let expected = provider_blocks.blocks.clone();
+        Watchdog::wait_for("every block arrives", || {
+            let fetcher_blocks = fetcher_blocks.clone();
+            let expected = expected.clone();
+            async move { *fetcher_blocks.received.lock() == expected }
+        })
+        .await?;
+
+        fetcher.shutdown().await;
+        provider.shutdown().await;
+        fetcher_endpoint.session_accepter.shutdown().await;
+        provider_endpoint.session_accepter.shutdown().await;
         Ok(())
+    }
+
+    /// A node that provides nothing.
+    struct NoBlocks;
+
+    #[async_trait]
+    impl ProvidedBlocks for NoBlocks {
+        async fn provided_root_hashes(&self) -> Result<std::collections::HashSet<OmniHash>> {
+            Ok(Default::default())
+        }
+
+        async fn read_block(&self, _root_hash: &OmniHash, _block_hash: &OmniHash) -> Result<Option<tokio_util::bytes::Bytes>> {
+            Ok(None)
+        }
+
+        async fn contains_blocks(&self, _root_hash: &OmniHash, block_hashes: &[OmniHash]) -> Result<Vec<bool>> {
+            Ok(vec![false; block_hashes.len()])
+        }
+    }
+
+    /// A node that fetches nothing.
+    struct NoFetch;
+
+    #[async_trait]
+    impl FetchedBlocks for NoFetch {
+        async fn fetched_root_hashes(&self) -> Result<Vec<OmniHash>> {
+            Ok(vec![])
+        }
+
+        async fn missing_blocks(&self, _root_hash: &OmniHash) -> Result<Vec<(OmniHash, u32)>> {
+            Ok(vec![])
+        }
+
+        async fn accept_block(&self, _root_hash: &OmniHash, _block_hash: &OmniHash, _bytes: tokio_util::bytes::Bytes) -> Result<WriteBlockResult> {
+            Ok(WriteBlockResult::Unneeded)
+        }
     }
 }

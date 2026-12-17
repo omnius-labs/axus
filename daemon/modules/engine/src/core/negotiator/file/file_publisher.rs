@@ -9,7 +9,7 @@ use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use parking_lot::Mutex;
-use std::{path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 use tokio_util::bytes::Bytes;
 mod repo;
 mod store;
@@ -115,12 +115,17 @@ impl FilePublisher {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use testresult::TestResult;
+#[async_trait]
+impl ProvidedBlocks for FilePublisher {
+    async fn provided_root_hashes(&self) -> Result<HashSet<OmniHash>> {
+        Ok(self.store.get_published_root_hashes().await?.into_iter().collect())
+    }
 
-    #[tokio::test]
-    pub async fn simple_test() -> TestResult {
-        Ok(())
+    async fn read_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Option<Bytes>> {
+        self.store.read_block(root_hash, block_hash).await
+    }
+
+    async fn contains_blocks(&self, root_hash: &OmniHash, block_hashes: &[OmniHash]) -> Result<Vec<bool>> {
+        self.store.contains_blocks(root_hash, block_hashes).await
     }
 }

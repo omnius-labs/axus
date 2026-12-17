@@ -3,7 +3,10 @@ use std::{path::Path, sync::Arc};
 use chrono::{DateTime, Utc};
 use omnius_core_base::clock::Clock;
 
+use async_trait::async_trait;
+
 use crate::{
+    core::negotiator::{FetchedProfileReplaceResult, ProfileSnapshots},
     model::{Profile, ProfileDraft, ProfileId},
     prelude::*,
 };
@@ -16,7 +19,24 @@ use self::{
     repo::{FetchedProfile, ProfileReplaceResult, ProfileRepo},
 };
 
-pub(crate) use self::repo::FetchedProfileReplaceResult;
+#[async_trait]
+impl ProfileSnapshots for ProfileStore {
+    async fn owned_profiles(&self) -> Result<Vec<Profile>> {
+        self.list().await
+    }
+
+    async fn owned_profile(&self, id: &ProfileId) -> Result<Option<Profile>> {
+        self.get(id).await
+    }
+
+    async fn fetched_profile(&self, id: &ProfileId) -> Result<Option<Profile>> {
+        Ok(self.fetched(id).await?.map(|fetched| fetched.profile))
+    }
+
+    async fn store_fetched_profile(&self, profile: &Profile, fetched_time: DateTime<Utc>) -> Result<FetchedProfileReplaceResult> {
+        self.store_fetched(profile, fetched_time).await
+    }
+}
 
 /// The display name of the Profile a fresh state directory starts with.
 const DEFAULT_PROFILE_NAME: &str = "Anonymous";
@@ -152,7 +172,8 @@ mod tests {
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use testresult::TestResult;
 
-    use super::{FetchedProfileReplaceResult, ProfileStore};
+    use super::ProfileStore;
+    use crate::core::negotiator::FetchedProfileReplaceResult;
     use crate::{
         model::{Profile, ProfileDraft, ProfileId},
         prelude::*,

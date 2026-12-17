@@ -554,7 +554,7 @@ impl SessionWorker {
         }
 
         let bytes = value.len() as u64;
-        match self.ctx.file_subscriber.write_block(&self.session.root_hash, &block_hash, value.into()).await {
+        match self.ctx.accept_block(&self.session.root_hash, &block_hash, value.into()).await {
             Ok(WriteBlockResult::Stored) => {
                 self.ctx.record_received(&self.session.node_id, bytes);
                 self.ctx.complete_block(&self.session.root_hash, &block_hash);

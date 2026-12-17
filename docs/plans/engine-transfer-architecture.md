@@ -65,7 +65,7 @@ Move engine internals, daemon transfer workflows and tests. Preserve paths, migr
 
 | No. | Content | Depends on | Status |
 | --- | --- | --- | --- |
-| [1](#s-1) | Define the worker interfaces |  | not started |
+| [1](#s-1) | Define the worker interfaces |  | done |
 | [2](#s-2) | Move publication execution | 1 | not started |
 | [3](#s-3) | Move subscription execution and output handling | 1 | not started |
 | [4](#s-4) | Separate Profile storage from exchange | 1 | not started |

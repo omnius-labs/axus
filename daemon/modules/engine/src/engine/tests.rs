@@ -105,11 +105,13 @@ impl Harness {
     }
 }
 
-const ALL_STAGES: [StartupStage; 6] = [
+const ALL_STAGES: [StartupStage; 8] = [
     StartupStage::AuthStore,
     StartupStage::ProfileStore,
     StartupStage::Listener,
     StartupStage::NodeFinder,
+    StartupStage::Publication,
+    StartupStage::Subscription,
     StartupStage::FileExchanger,
     StartupStage::ProfileExchanger,
 ];
@@ -194,6 +196,8 @@ async fn the_stores_close_after_the_workers_that_use_them() -> TestResult {
         [
             "profile_exchanger",
             "file_exchanger",
+            "subscription",
+            "publication",
             "node_finder",
             "session_accepter",
             "listener",

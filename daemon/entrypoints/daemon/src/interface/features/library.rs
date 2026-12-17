@@ -3,6 +3,7 @@ use axum::http::{Method, StatusCode};
 use axum_extra::extract::CookieJar;
 use headers::Host;
 
+use omnius_axus_engine::model::LibraryEntryKind;
 use omnius_axus_interface::{apis::library as library_api, models};
 
 use crate::interface::{
@@ -21,10 +22,11 @@ impl library_api::Library for ApiServer {
     async fn list_library_roots(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<library_api::ListLibraryRootsResponse, ()> {
         let roots = self
             .state
+            .engine()
             .library()
-            .list()
-            .iter()
-            .map(|root| models::LibraryRoot::new(root.id.clone(), root.name.clone()))
+            .roots()
+            .into_iter()
+            .map(|root| models::LibraryRoot::new(root.id, root.name))
             .collect();
         Ok(library_api::ListLibraryRootsResponse::Status200_LibraryRoots(models::LibraryRootList::new(roots)))
     }
@@ -37,14 +39,20 @@ impl library_api::Library for ApiServer {
         path_params: &models::ListLibraryEntriesPathParams,
         query_params: &models::ListLibraryEntriesQueryParams,
     ) -> std::result::Result<library_api::ListLibraryEntriesResponse, ()> {
-        match self.state.library().entries(&path_params.root_id, query_params.path.as_deref().unwrap_or_default()).await {
+        match self
+            .state
+            .engine()
+            .library()
+            .entries(&path_params.root_id, query_params.path.as_deref().unwrap_or_default())
+            .await
+        {
             Ok(entries) => {
                 let entries = entries
                     .into_iter()
                     .map(|entry| {
                         let kind = match entry.kind {
-                            crate::library::EntryKind::File => "file",
-                            crate::library::EntryKind::Directory => "directory",
+                            LibraryEntryKind::File => "file",
+                            LibraryEntryKind::Directory => "directory",
                         };
                         let mut model = models::LibraryEntry::new(entry.name, kind.to_string());
                         model.size = Some(entry.size);

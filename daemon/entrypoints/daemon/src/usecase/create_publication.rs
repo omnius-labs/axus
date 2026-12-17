@@ -22,19 +22,7 @@ impl<'a> CreatePublication<'a> {
 
     pub async fn run(&self, source: PublicationSource) -> Result<Publication, UsecaseError> {
         match source {
-            PublicationSource::Library { root_id, path } => {
-                let (path, size, modified_at) = self.state.library().resolve_file(&root_id, &path)?;
-                let file_name = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or_else(|| UsecaseError::Invalid("the library file name is not UTF-8".to_string()))?;
-                Ok(self
-                    .state
-                    .engine()
-                    .publications()
-                    .create_from_library(&path.to_string_lossy(), file_name, size, modified_at)
-                    .await?)
-            }
+            PublicationSource::Library { root_id, path } => Ok(self.state.engine().publications().create_from_library(&root_id, &path).await?),
             PublicationSource::Upload { file_name, size } => {
                 FileName::validate(&file_name)?;
                 if size < 0 {
@@ -54,7 +42,9 @@ mod tests {
     use omnius_axus_engine::model::PublicationStatus;
     use omnius_core_base::error::OmniError as _;
 
-    use crate::{error::ErrorKind, usecase::test_support::TestState};
+    use omnius_axus_engine::ErrorKind;
+
+    use crate::usecase::test_support::TestState;
 
     use super::*;
 
@@ -100,7 +90,7 @@ mod tests {
         std::fs::create_dir(library.path().join("sub")).unwrap();
         std::fs::write(library.path().join("sub/movie.bin"), b"library bytes").unwrap();
         let test = TestState::open(vec![library.path().to_path_buf()], 0).await;
-        let root_id = test.state.library().list()[0].id.clone();
+        let root_id = test.state.engine().library().roots()[0].id.clone();
         let create = CreatePublication::new(&test.state);
 
         let publication = create
@@ -120,7 +110,7 @@ mod tests {
                     path: path.to_string(),
                 })
                 .await;
-            assert!(matches!(result, Err(UsecaseError::Daemon(_)) | Err(UsecaseError::Io(_))), "{path}");
+            assert!(matches!(result, Err(UsecaseError::Engine(_))), "{path}");
         }
         let unknown = create
             .run(PublicationSource::Library {
@@ -129,7 +119,7 @@ mod tests {
             })
             .await;
         match unknown {
-            Err(UsecaseError::Daemon(error)) => assert_eq!(*error.kind(), ErrorKind::NotFound),
+            Err(UsecaseError::Engine(error)) => assert_eq!(*error.kind(), ErrorKind::NotFound),
             other => panic!("unexpected {:?}", other.map(|_| ())),
         }
         assert_eq!(test.state.engine().publications().list().await.unwrap().len(), 1);

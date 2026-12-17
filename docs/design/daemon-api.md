@@ -301,9 +301,11 @@ A subscription's file name must be a single path component: no separator, no `.`
 Case and Unicode-normalization conflicts between two names are detected when the output is placed, not at registration.
 
 A library path must name a configured root and a relative path inside it.
-The Library service rejects an absolute path and a `..` component, resolves the path, and rejects it when the result leaves the root.
+The engine's Library service canonicalizes each configured root at startup and derives the root identifier from the canonical path, so a root keeps its identifier across restarts.
+It rejects an absolute path and a `..` component, resolves the path, and rejects it when the result leaves the root; listing and source selection share this check, and neither returns a host path.
 A symbolic link is followed only when its target stays inside the root; a link that leaves it is rejected, and a target outside the root must be configured as its own root.
-The file must be a regular file.
+A listing leaves out a link that leaves the root.
+A publication source must be a regular file.
 
 The validation and the open are separate, so a file can be replaced between them.
 The operator controls the directories and is the only account, so this race is between the operator and themselves; the checks exist to contain mistakes, not to defend against another account.
@@ -525,7 +527,7 @@ Executor assembles the config, file lock, signal handling, and HTTP server, and 
 [ApiServer](../../daemon/entrypoints/daemon/src/interface/server.rs) assembles the router, and its handlers live by API tag under [interface/features](../../daemon/entrypoints/daemon/src/interface/features.rs) with the error, credential, session and web asset adapters beside them.
 Path selection and output deletion are daemon [use cases](../../daemon/entrypoints/daemon/src/usecase.rs) until the engine services take them over.
 `cargo make lint` runs a dependency check that confines the generated crate to the interface and rejects use cases that depend on the interface and engine dependencies on either entrypoint.
-[LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) lives in the daemon until the engine takes it over; the owner and sessions are already the engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs).
+The owner and sessions are the engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs), and the Library roots are its [LibraryService](../../daemon/modules/engine/src/service/library.rs).
 The API and P2P have separate listen addresses.
 The publication and subscription resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.

@@ -7,17 +7,19 @@ use crate::{
     generated::axus::file::MAX_BLOCK_LENGTH,
     model::{AppendContentResult, Publication, PublicationRemoveResult},
     prelude::*,
+    service::library::LibraryService,
 };
 
 /// Imports files to publish and reports their progress until they are committed.
 #[derive(Clone)]
 pub struct PublicationService {
     file_exchanger: Arc<FileExchanger>,
+    library: LibraryService,
 }
 
 impl PublicationService {
-    pub(crate) fn new(file_exchanger: Arc<FileExchanger>) -> Self {
-        Self { file_exchanger }
+    pub(crate) fn new(file_exchanger: Arc<FileExchanger>, library: LibraryService) -> Self {
+        Self { file_exchanger, library }
     }
 
     pub async fn create(&self, staging_dir: &Path, file_name: &str, size: i64) -> Result<Publication> {
@@ -29,11 +31,19 @@ impl PublicationService {
         Ok(Publication::from_uncommitted(file))
     }
 
-    pub async fn create_from_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64) -> Result<Publication> {
+    /// Publishes a regular file under a Library root in place, without copying it.
+    ///
+    /// The publisher checks the file's size and modification time again when it reads the file.
+    pub async fn create_from_library(&self, root_id: &str, relative_path: &str) -> Result<Publication> {
+        let source = self.library.source(root_id, relative_path).await?;
+        let path = source
+            .path
+            .to_str()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidFormat).with_message("the library path is not valid UTF-8"))?;
         let file = self
             .file_exchanger
             .file_publisher()
-            .import_library(file_path, file_name, size, modified_at, MAX_BLOCK_LENGTH)
+            .import_library(path, &source.file_name, source.size, source.modified_at, MAX_BLOCK_LENGTH)
             .await?;
         Ok(Publication::from_uncommitted(file))
     }

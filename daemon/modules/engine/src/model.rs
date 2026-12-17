@@ -1,5 +1,6 @@
 mod asset_key;
 mod file_ref;
+mod library;
 mod node_finder_intervals;
 mod node_profile;
 mod profile;
@@ -10,6 +11,7 @@ mod subscription;
 pub use crate::generated::axus::model::{ProfileMessage, ProfileMessageBody};
 pub use asset_key::*;
 pub use file_ref::*;
+pub use library::*;
 pub use node_finder_intervals::*;
 pub use node_profile::*;
 pub use profile::*;

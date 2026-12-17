@@ -11,8 +11,12 @@ use axum_extra::extract::CookieJar;
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use headers::Host;
+use omnius_core_base::error::OmniError as _;
 
-use omnius_axus_engine::model::{AppendContentResult, Publication, PublicationRemoveResult, PublicationStatus};
+use omnius_axus_engine::{
+    ErrorKind as EngineErrorKind,
+    model::{AppendContentResult, Publication, PublicationRemoveResult, PublicationStatus},
+};
 use omnius_axus_interface::{apis::publications as publications_api, models};
 
 use crate::{
@@ -21,7 +25,10 @@ use crate::{
         server::ApiServer,
     },
     state::DaemonState,
-    usecase::create_publication::{CreatePublication, PublicationSource},
+    usecase::{
+        create_publication::{CreatePublication, PublicationSource},
+        error::UsecaseError,
+    },
 };
 
 impl_from_api_error!(publications_api::CreatePublicationResponse {
@@ -68,6 +75,14 @@ impl PublicationModel {
         model
     }
 
+    /// A source that does not exist is a fault of the request body, and the operation has no 404 response.
+    fn creation_error(error: UsecaseError) -> ApiError {
+        match error {
+            UsecaseError::Engine(error) if matches!(error.kind(), EngineErrorKind::NotFound) => ApiError::invalid_request(error.message().unwrap_or("no such source").to_string()),
+            other => other.into(),
+        }
+    }
+
     /// Reads the publication source from the request, answering what the client left out.
     fn source_of(body: &models::CreatePublicationRequest) -> std::result::Result<PublicationSource, ApiError> {
         let source = body.source.as_ref();
@@ -101,7 +116,10 @@ impl publications_api::Publications for ApiServer {
         body: &models::CreatePublicationRequest,
     ) -> std::result::Result<publications_api::CreatePublicationResponse, ()> {
         let result: std::result::Result<models::Publication, ApiError> = async {
-            let publication = CreatePublication::new(&self.state).run(PublicationModel::source_of(body)?).await?;
+            let publication = CreatePublication::new(&self.state)
+                .run(PublicationModel::source_of(body)?)
+                .await
+                .map_err(PublicationModel::creation_error)?;
             Ok(PublicationModel::from_engine(publication))
         }
         .await;

@@ -1,5 +1,5 @@
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -40,7 +40,7 @@ use crate::{
     },
     model::{NodeFinderIntervals, NodeProfile},
     prelude::*,
-    service::{auth::AuthService, node::NodeService, profile::ProfileService, publication::PublicationService, subscription::SubscriptionService},
+    service::{auth::AuthService, library::LibraryService, node::NodeService, profile::ProfileService, publication::PublicationService, subscription::SubscriptionService},
 };
 
 /// What a caller chooses when it starts an [`Engine`]. The listener, state directory and the node identity are not options.
@@ -51,6 +51,8 @@ pub struct EngineOption {
     /// 空なら、待ち受けアドレスから広告するアドレスを決める
     pub advertise_addrs: Vec<OmniAddr>,
     pub use_upnp: bool,
+    /// The directories a publication may read from. A root that is not a directory fails the start.
+    pub library_roots: Vec<PathBuf>,
 }
 
 impl EngineOption {
@@ -151,6 +153,7 @@ pub struct Engine {
     #[cfg(test)]
     pub(crate) profile_store: Arc<ProfileStore>,
     auth: AuthService,
+    library: LibraryService,
     node: NodeService,
     publications: PublicationService,
     subscriptions: SubscriptionService,
@@ -162,6 +165,7 @@ pub struct Engine {
 /// The components of a started engine, before they are bound to their stop order.
 struct Components {
     auth: AuthService,
+    library: LibraryService,
     node_finder: Arc<NodeFinder>,
     file_exchanger: Arc<FileExchanger>,
     profile_store: Arc<ProfileStore>,
@@ -179,8 +183,9 @@ impl Engine {
         match Self::assemble(state_dir, listen_addr, option, &deps, &mut sequence).await {
             Ok(components) => Ok(Self {
                 auth: components.auth,
+                library: components.library.clone(),
                 node: NodeService::new(components.node_finder.clone()),
-                publications: PublicationService::new(components.file_exchanger.clone()),
+                publications: PublicationService::new(components.file_exchanger.clone(), components.library.clone()),
                 subscriptions: SubscriptionService::new(components.file_exchanger.clone()),
                 profiles: ProfileService::new(components.profile_store.clone(), components.profile_exchanger.clone()),
                 #[cfg(test)]
@@ -203,6 +208,9 @@ impl Engine {
         let clock = deps.clock.clone();
         let sleeper = deps.sleeper.clone();
         let rng = deps.rng.clone();
+
+        // A root that cannot be opened fails the start before any state is created.
+        let library = LibraryService::open(&option.library_roots).await?;
 
         // The stores come first so that they close last.
         let auth = AuthService::open(&state_dir.join("owner"), clock.clone()).await?;
@@ -321,6 +329,7 @@ impl Engine {
 
         Ok(Components {
             auth,
+            library,
             node_finder,
             file_exchanger,
             profile_store,
@@ -360,6 +369,11 @@ impl Engine {
     /// The owner's registration and sessions.
     pub fn auth(&self) -> &AuthService {
         &self.auth
+    }
+
+    /// The configured Library roots and the files under them.
+    pub fn library(&self) -> &LibraryService {
+        &self.library
     }
 
     /// The local node's identity as other nodes see it.

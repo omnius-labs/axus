@@ -6,12 +6,11 @@ use omnius_axus_engine::{
 };
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
-use crate::{config::DaemonConfig, library::LibraryRoots, prelude::*};
+use crate::{config::DaemonConfig, prelude::*};
 
 pub struct DaemonState {
     pub conf: DaemonConfig,
     engine: Engine,
-    library: LibraryRoots,
 }
 
 impl DaemonState {
@@ -42,16 +41,17 @@ impl DaemonState {
         Self::build(conf, option).await
     }
 
-    async fn build(conf: DaemonConfig, option: EngineOption) -> Result<Self> {
+    async fn build(conf: DaemonConfig, mut option: EngineOption) -> Result<Self> {
+        // The daemon's configuration decides which directories a publication may read.
+        option.library_roots = conf.storage.library_roots.clone();
         let state_dir = conf.core.state_dir.clone();
         tokio::fs::create_dir_all(&state_dir).await?;
         tokio::fs::create_dir_all(state_dir.join("uploads")).await?;
         tokio::fs::create_dir_all(&conf.storage.download_dir).await?;
 
-        let library = LibraryRoots::open(&conf.storage.library_roots).await?;
         let engine = Engine::start(&state_dir, &conf.p2p.listen_addr, option).await?;
 
-        Ok(Self { conf, engine, library })
+        Ok(Self { conf, engine })
     }
 
     pub async fn shutdown(&self) {
@@ -60,10 +60,6 @@ impl DaemonState {
 
     pub fn engine(&self) -> &Engine {
         &self.engine
-    }
-
-    pub fn library(&self) -> &LibraryRoots {
-        &self.library
     }
 
     pub fn uploads_dir(&self) -> std::path::PathBuf {

@@ -105,7 +105,8 @@ impl Harness {
     }
 }
 
-const ALL_STAGES: [StartupStage; 5] = [
+const ALL_STAGES: [StartupStage; 6] = [
+    StartupStage::AuthStore,
     StartupStage::ProfileStore,
     StartupStage::Listener,
     StartupStage::NodeFinder,
@@ -190,7 +191,15 @@ async fn the_stores_close_after_the_workers_that_use_them() -> TestResult {
     let engine = Engine::start(dir.path().join("node"), "127.0.0.1:0", EngineOption::default()).await?;
     assert_eq!(
         engine.stop_order(),
-        ["profile_exchanger", "file_exchanger", "node_finder", "session_accepter", "listener", "profile_store"]
+        [
+            "profile_exchanger",
+            "file_exchanger",
+            "node_finder",
+            "session_accepter",
+            "listener",
+            "profile_store",
+            "auth_store"
+        ]
     );
     engine.shutdown().await;
     Ok(())

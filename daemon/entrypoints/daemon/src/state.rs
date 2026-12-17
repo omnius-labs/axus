@@ -6,12 +6,11 @@ use omnius_axus_engine::{
 };
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
-use crate::{config::DaemonConfig, library::LibraryRoots, owner::OwnerStore, prelude::*};
+use crate::{config::DaemonConfig, library::LibraryRoots, prelude::*};
 
 pub struct DaemonState {
     pub conf: DaemonConfig,
     engine: Engine,
-    owner: OwnerStore,
     library: LibraryRoots,
 }
 
@@ -49,11 +48,10 @@ impl DaemonState {
         tokio::fs::create_dir_all(state_dir.join("uploads")).await?;
         tokio::fs::create_dir_all(&conf.storage.download_dir).await?;
 
-        let owner = OwnerStore::open(&state_dir.join("owner")).await?;
         let library = LibraryRoots::open(&conf.storage.library_roots).await?;
         let engine = Engine::start(&state_dir, &conf.p2p.listen_addr, option).await?;
 
-        Ok(Self { conf, engine, owner, library })
+        Ok(Self { conf, engine, library })
     }
 
     pub async fn shutdown(&self) {
@@ -62,10 +60,6 @@ impl DaemonState {
 
     pub fn engine(&self) -> &Engine {
         &self.engine
-    }
-
-    pub fn owner(&self) -> &OwnerStore {
-        &self.owner
     }
 
     pub fn library(&self) -> &LibraryRoots {

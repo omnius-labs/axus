@@ -60,7 +60,7 @@ Move authentication dependencies and tests between crates. Preserve the owner da
 
 | No. | Content | Depends on | Status |
 | --- | --- | --- | --- |
-| [1](#s-1) | Move owner authentication |  | not started |
+| [1](#s-1) | Move owner authentication |  | done |
 | [2](#s-2) | Move Library resolution |  | not started |
 | [3](#s-3) | Constrain publication and subscription inputs | 2 | not started |
 | [4](#s-4) | Exercise the daemon with existing state | 1, 3 | not started |

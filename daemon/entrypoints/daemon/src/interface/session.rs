@@ -27,25 +27,21 @@ impl SessionRoutes {
     const COOKIE_MAX_AGE: u32 = 2_592_000;
 
     pub async fn setup_status(State(state): State<Arc<DaemonState>>) -> Response {
-        match state.owner().initialized().await {
+        match state.engine().auth().initialized().await {
             Ok(initialized) => Json(json!({ "initialized": initialized })).into_response(),
             Err(error) => ApiError::internal(&error).into_response(),
         }
     }
 
     pub async fn setup(State(state): State<Arc<DaemonState>>, Json(body): Json<LoginBody>) -> Response {
-        if body.name.is_empty() || body.password.len() < 8 {
-            return ApiError::invalid_request("the owner name must not be empty and the password must have at least 8 bytes").into_response();
-        }
-        match state.owner().setup(&body.name, &body.password).await {
-            Ok(true) => StatusCode::NO_CONTENT.into_response(),
-            Ok(false) => ApiError::conflict("the owner is already registered").into_response(),
-            Err(error) => ApiError::internal(&error).into_response(),
+        match state.engine().auth().setup(&body.name, &body.password).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(error) => ApiError::from(error).into_response(),
         }
     }
 
     pub async fn login(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Json(body): Json<LoginBody>) -> Response {
-        let token = match state.owner().login(&body.name, &body.password).await {
+        let token = match state.engine().auth().login(&body.name, &body.password).await {
             Ok(Some(token)) => token,
             Ok(None) => return ApiError::unauthorized("the name or password is wrong").into_response(),
             Err(error) => return ApiError::internal(&error).into_response(),
@@ -71,7 +67,7 @@ impl SessionRoutes {
 
     pub async fn logout(State(state): State<Arc<DaemonState>>, cookies: CookieJar, headers: HeaderMap) -> Response {
         if let Some(credentials) = Credentials::from_request(&headers, &cookies)
-            && let Err(error) = state.owner().logout(&credentials.token).await
+            && let Err(error) = state.engine().auth().logout(&credentials.token).await
         {
             return ApiError::internal(&error).into_response();
         }

@@ -30,7 +30,7 @@ impl AuthMiddleware {
         let Some(credentials) = Credentials::from_request(request.headers(), &cookies) else {
             return Self::unauthorized();
         };
-        match state.owner().authenticate(&credentials.token).await {
+        match state.engine().auth().authenticate(&credentials.token).await {
             Ok(true) => {}
             Ok(false) => return Self::unauthorized(),
             Err(error) => return ApiError::internal(&error).into_response(),

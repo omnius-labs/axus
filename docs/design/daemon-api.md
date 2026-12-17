@@ -218,6 +218,7 @@ The daemon starts with no owner.
 `GET /setup/status` reports whether one exists, and `POST /setup` registers it; after that, `POST /setup` returns `409`.
 The existence check and the insert are one conditional statement, so two concurrent requests cannot create two owners.
 The password is stored as an argon2id hash.
+The engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs) owns the registration, the password check and the sessions, so a caller without a router follows the same rules; the daemon only translates its results into responses.
 
 The first registration is accepted from any host that reaches the API.
 An operator who exposes the port before registering lets the first visitor become the owner, and this is the one window the design accepts.
@@ -524,7 +525,7 @@ Executor assembles the config, file lock, signal handling, and HTTP server, and 
 [ApiServer](../../daemon/entrypoints/daemon/src/interface/server.rs) assembles the router, and its handlers live by API tag under [interface/features](../../daemon/entrypoints/daemon/src/interface/features.rs) with the error, credential, session and web asset adapters beside them.
 Path selection and output deletion are daemon [use cases](../../daemon/entrypoints/daemon/src/usecase.rs) until the engine services take them over.
 `cargo make lint` runs a dependency check that confines the generated crate to the interface and rejects use cases that depend on the interface and engine dependencies on either entrypoint.
-[OwnerStore](../../daemon/entrypoints/daemon/src/owner.rs) and [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) live in the daemon.
+[LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) lives in the daemon until the engine takes it over; the owner and sessions are already the engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs).
 The API and P2P have separate listen addresses.
 The publication and subscription resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.

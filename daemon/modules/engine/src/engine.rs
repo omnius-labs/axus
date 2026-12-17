@@ -40,7 +40,7 @@ use crate::{
     },
     model::{NodeFinderIntervals, NodeProfile},
     prelude::*,
-    service::{node::NodeService, profile::ProfileService, publication::PublicationService, subscription::SubscriptionService},
+    service::{auth::AuthService, node::NodeService, profile::ProfileService, publication::PublicationService, subscription::SubscriptionService},
 };
 
 /// What a caller chooses when it starts an [`Engine`]. The listener, state directory and the node identity are not options.
@@ -92,6 +92,7 @@ impl EngineDependencies {
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StartupStage {
+    AuthStore,
     ProfileStore,
     Listener,
     NodeFinder,
@@ -149,6 +150,7 @@ pub struct Engine {
     pub(crate) node_finder: Arc<NodeFinder>,
     #[cfg(test)]
     pub(crate) profile_store: Arc<ProfileStore>,
+    auth: AuthService,
     node: NodeService,
     publications: PublicationService,
     subscriptions: SubscriptionService,
@@ -159,6 +161,7 @@ pub struct Engine {
 
 /// The components of a started engine, before they are bound to their stop order.
 struct Components {
+    auth: AuthService,
     node_finder: Arc<NodeFinder>,
     file_exchanger: Arc<FileExchanger>,
     profile_store: Arc<ProfileStore>,
@@ -175,6 +178,7 @@ impl Engine {
         let mut sequence = ShutdownSequence::default();
         match Self::assemble(state_dir, listen_addr, option, &deps, &mut sequence).await {
             Ok(components) => Ok(Self {
+                auth: components.auth,
                 node: NodeService::new(components.node_finder.clone()),
                 publications: PublicationService::new(components.file_exchanger.clone()),
                 subscriptions: SubscriptionService::new(components.file_exchanger.clone()),
@@ -201,6 +205,10 @@ impl Engine {
         let rng = deps.rng.clone();
 
         // The stores come first so that they close last.
+        let auth = AuthService::open(&state_dir.join("owner"), clock.clone()).await?;
+        sequence.register("auth_store", auth.closer());
+        #[cfg(test)]
+        Self::inject_failure(deps, StartupStage::AuthStore)?;
         let profile_store = Arc::new(ProfileStore::open(&state_dir.join("profile"), clock.clone()).await?);
         sequence.register("profile_store", profile_store.clone());
         #[cfg(test)]
@@ -312,6 +320,7 @@ impl Engine {
         Self::inject_failure(deps, StartupStage::ProfileExchanger)?;
 
         Ok(Components {
+            auth,
             node_finder,
             file_exchanger,
             profile_store,
@@ -346,6 +355,11 @@ impl Engine {
             return Err(Error::new(ErrorKind::UnexpectedError).with_message(format!("injected failure after {stage:?}")));
         }
         Ok(())
+    }
+
+    /// The owner's registration and sessions.
+    pub fn auth(&self) -> &AuthService {
+        &self.auth
     }
 
     /// The local node's identity as other nodes see it.

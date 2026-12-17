@@ -7,7 +7,6 @@ mod error;
 mod executor;
 mod interface;
 mod library;
-mod owner;
 mod prelude;
 mod result;
 mod state;

@@ -40,7 +40,6 @@ axum-extra = { workspace = true }
 omnius-core-migration = { workspace = true }
 rand = { workspace = true }
 sha3 = { workspace = true }
-argon2 = { workspace = true }
 futures-util = { workspace = true }
 tower = { workspace = true }
 

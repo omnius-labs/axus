@@ -48,3 +48,5 @@ tower = { workspace = true }
 testresult = { workspace = true }
 serde_json = "1"
 chrono = { workspace = true }
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = "1"

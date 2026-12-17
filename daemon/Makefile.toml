@@ -15,9 +15,15 @@ workspace = false
 command = "cargo"
 args = ["run", "--quiet", "--package", "omnius-core-lint-style"]
 
+# Checks the dependency directions between the daemon interface, use cases, the generated crate and the engine.
+[tasks.lint-deps]
+workspace = false
+command = "cargo"
+args = ["test", "--package", "omnius-axus-daemon", "--test", "dependency_rules", "--quiet"]
+
 [tasks.lint]
 workspace = false
-dependencies = ["fmt-check", "clippy", "lint-style"]
+dependencies = ["fmt-check", "clippy", "lint-style", "lint-deps"]
 
 [tasks.test]
 workspace = false

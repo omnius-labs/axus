@@ -25,10 +25,6 @@ use crate::{
         server::ApiServer,
     },
     state::DaemonState,
-    usecase::{
-        create_publication::{CreatePublication, PublicationSource},
-        error::UsecaseError,
-    },
 };
 
 impl_from_api_error!(publications_api::CreatePublicationResponse {
@@ -49,6 +45,14 @@ impl_from_api_error!(publications_api::DeletePublicationResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
     StatusCode::CONFLICT => Status409_TheRequestConflictsWithTheCurrentState,
 });
+/// Where the bytes of a new publication come from, as the request declares it.
+enum PublicationSource {
+    /// A declared upload that a client sends in chunks afterwards.
+    Upload { file_name: String, size: i64 },
+    /// A regular file under a configured Library root, read in place.
+    Library { root_id: String, path: String },
+}
+
 pub struct PublicationModel;
 
 impl PublicationModel {
@@ -76,10 +80,10 @@ impl PublicationModel {
     }
 
     /// A source that does not exist is a fault of the request body, and the operation has no 404 response.
-    fn creation_error(error: UsecaseError) -> ApiError {
-        match error {
-            UsecaseError::Engine(error) if matches!(error.kind(), EngineErrorKind::NotFound) => ApiError::invalid_request(error.message().unwrap_or("no such source").to_string()),
-            other => other.into(),
+    fn creation_error(error: omnius_axus_engine::Error) -> ApiError {
+        match error.kind() {
+            EngineErrorKind::NotFound => ApiError::invalid_request(error.message().unwrap_or("no such source").to_string()),
+            _ => error.into(),
         }
     }
 
@@ -116,10 +120,12 @@ impl publications_api::Publications for ApiServer {
         body: &models::CreatePublicationRequest,
     ) -> std::result::Result<publications_api::CreatePublicationResponse, ()> {
         let result: std::result::Result<models::Publication, ApiError> = async {
-            let publication = CreatePublication::new(&self.state)
-                .run(PublicationModel::source_of(body)?)
-                .await
-                .map_err(PublicationModel::creation_error)?;
+            let publications = self.state.engine().publications();
+            let publication = match PublicationModel::source_of(body)? {
+                PublicationSource::Library { root_id, path } => publications.create_from_library(&root_id, &path).await,
+                PublicationSource::Upload { file_name, size } => publications.create_upload(&file_name, size).await,
+            }
+            .map_err(PublicationModel::creation_error)?;
             Ok(PublicationModel::from_engine(publication))
         }
         .await;

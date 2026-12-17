@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use tokio_util::bytes::Bytes;
 
@@ -7,7 +7,7 @@ use crate::{
     generated::axus::file::MAX_BLOCK_LENGTH,
     model::{AppendContentResult, Publication, PublicationRemoveResult},
     prelude::*,
-    service::library::LibraryService,
+    service::{file_name::FileName, library::LibraryService},
 };
 
 /// Imports files to publish and reports their progress until they are committed.
@@ -15,18 +15,36 @@ use crate::{
 pub struct PublicationService {
     file_exchanger: Arc<FileExchanger>,
     library: LibraryService,
+    staging_dir: PathBuf,
+    max_upload_size: Option<u64>,
 }
 
 impl PublicationService {
-    pub(crate) fn new(file_exchanger: Arc<FileExchanger>, library: LibraryService) -> Self {
-        Self { file_exchanger, library }
+    pub(crate) fn new(file_exchanger: Arc<FileExchanger>, library: LibraryService, staging_dir: PathBuf, max_upload_size: Option<u64>) -> Self {
+        Self {
+            file_exchanger,
+            library,
+            staging_dir,
+            max_upload_size,
+        }
     }
 
-    pub async fn create(&self, staging_dir: &Path, file_name: &str, size: i64) -> Result<Publication> {
+    /// Declares an upload of `size` bytes named `file_name`. The content follows through [`Self::append_content`],
+    /// and the publication commits when the received size reaches the declared size.
+    ///
+    /// The bytes are staged under the engine's own directory. The name must be a single path component of at most 255 bytes
+    /// ([`ErrorKind::InvalidFormat`]), the size must not be negative ([`ErrorKind::InvalidFormat`]) and must not exceed
+    /// the configured upload limit ([`ErrorKind::TooLarge`]).
+    pub async fn create_upload(&self, file_name: &str, size: i64) -> Result<Publication> {
+        FileName::validate(file_name)?;
+        let declared = u64::try_from(size).map_err(|_| Error::new(ErrorKind::InvalidFormat).with_message("the declared size must not be negative"))?;
+        if self.max_upload_size.is_some_and(|limit| declared > limit) {
+            return Err(Error::new(ErrorKind::TooLarge).with_message("the declared size is over the upload limit"));
+        }
         let file = self
             .file_exchanger
             .file_publisher()
-            .create_publication(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
+            .create_publication(&self.staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
             .await?;
         Ok(Publication::from_uncommitted(file))
     }
@@ -84,3 +102,6 @@ impl PublicationService {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

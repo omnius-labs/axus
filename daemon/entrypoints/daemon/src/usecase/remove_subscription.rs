@@ -36,7 +36,7 @@ impl<'a> RemoveSubscription<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::usecase::{create_subscription::CreateSubscription, test_support::TestState};
+    use crate::usecase::test_support::TestState;
 
     use super::*;
 
@@ -46,7 +46,8 @@ mod tests {
             value: vec![7; 32],
         }
         .to_string();
-        let subscription = CreateSubscription::new(&test.state).run(&hash, name).await.unwrap();
+        let hash = hash.parse().unwrap();
+        let subscription = test.state.engine().subscriptions().subscribe(&hash, name).await.unwrap();
         test.state.engine().subscriptions().cancel(&subscription.id).await.unwrap();
         test.state.engine().subscriptions().find(&subscription.id).await.unwrap().unwrap()
     }
@@ -62,7 +63,8 @@ mod tests {
             value: vec![7; 32],
         }
         .to_string();
-        let active = CreateSubscription::new(&test.state).run(&hash, "active.bin").await.unwrap();
+        let hash = hash.parse().unwrap();
+        let active = test.state.engine().subscriptions().subscribe(&hash, "active.bin").await.unwrap();
         assert!(matches!(remove.run(&active.id, true).await, Err(UsecaseError::Conflict(_))));
         assert!(test.state.engine().subscriptions().find(&active.id).await.unwrap().is_some());
         test.close().await;

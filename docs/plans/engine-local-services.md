@@ -62,7 +62,7 @@ Move authentication dependencies and tests between crates. Preserve the owner da
 | --- | --- | --- | --- |
 | [1](#s-1) | Move owner authentication |  | done |
 | [2](#s-2) | Move Library resolution |  | done |
-| [3](#s-3) | Constrain publication and subscription inputs | 2 | not started |
+| [3](#s-3) | Constrain publication and subscription inputs | 2 | done |
 | [4](#s-4) | Exercise the daemon with existing state | 1, 3 | not started |
 
 Run `cargo make test` in `daemon/` after each step. Keep the build green and update design references when their targets move.

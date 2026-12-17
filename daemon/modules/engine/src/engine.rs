@@ -53,6 +53,10 @@ pub struct EngineOption {
     pub use_upnp: bool,
     /// The directories a publication may read from. A root that is not a directory fails the start.
     pub library_roots: Vec<PathBuf>,
+    /// Where subscription outputs are placed. Defaults to `downloads` under the state directory.
+    pub download_dir: Option<PathBuf>,
+    /// The most bytes one upload may declare. `None` means no limit.
+    pub max_upload_size: Option<u64>,
 }
 
 impl EngineOption {
@@ -166,6 +170,9 @@ pub struct Engine {
 struct Components {
     auth: AuthService,
     library: LibraryService,
+    staging_dir: PathBuf,
+    download_dir: PathBuf,
+    max_upload_size: Option<u64>,
     node_finder: Arc<NodeFinder>,
     file_exchanger: Arc<FileExchanger>,
     profile_store: Arc<ProfileStore>,
@@ -185,8 +192,13 @@ impl Engine {
                 auth: components.auth,
                 library: components.library.clone(),
                 node: NodeService::new(components.node_finder.clone()),
-                publications: PublicationService::new(components.file_exchanger.clone(), components.library.clone()),
-                subscriptions: SubscriptionService::new(components.file_exchanger.clone()),
+                publications: PublicationService::new(
+                    components.file_exchanger.clone(),
+                    components.library.clone(),
+                    components.staging_dir,
+                    components.max_upload_size,
+                ),
+                subscriptions: SubscriptionService::new(components.file_exchanger.clone(), components.download_dir),
                 profiles: ProfileService::new(components.profile_store.clone(), components.profile_exchanger.clone()),
                 #[cfg(test)]
                 node_finder: components.node_finder,
@@ -211,6 +223,11 @@ impl Engine {
 
         // A root that cannot be opened fails the start before any state is created.
         let library = LibraryService::open(&option.library_roots).await?;
+        // Callers choose neither directory per request: uploads stage under the state directory and outputs go to the download directory.
+        let staging_dir = state_dir.join("uploads");
+        let download_dir = option.download_dir.clone().unwrap_or_else(|| state_dir.join("downloads"));
+        tokio::fs::create_dir_all(&staging_dir).await?;
+        tokio::fs::create_dir_all(&download_dir).await?;
 
         // The stores come first so that they close last.
         let auth = AuthService::open(&state_dir.join("owner"), clock.clone()).await?;
@@ -330,6 +347,9 @@ impl Engine {
         Ok(Components {
             auth,
             library,
+            staging_dir,
+            download_dir,
+            max_upload_size: option.max_upload_size,
             node_finder,
             file_exchanger,
             profile_store,

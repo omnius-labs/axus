@@ -1,17 +1,20 @@
-use crate::usecase::error::UsecaseError;
+use crate::prelude::*;
 
-/// A name from a client, used as one path component under a directory the daemon chose.
-pub struct FileName;
+/// A name from a caller, used as one path component under a directory the engine chose.
+pub(crate) struct FileName;
 
 impl FileName {
+    /// The longest name that common file systems accept.
     pub const MAX_BYTES: usize = 255;
 
-    pub fn validate(name: &str) -> Result<(), UsecaseError> {
+    /// Accepts a single normal path component of at most [`Self::MAX_BYTES`] bytes.
+    /// A separator, a drive prefix, `.`, `..` and an empty name are rejected.
+    pub fn validate(name: &str) -> Result<()> {
         let forbidden = name.contains(['/', '\\', ':', '\0']);
         let mut components = std::path::Path::new(name).components();
         let one_component = matches!(components.next(), Some(std::path::Component::Normal(_))) && components.next().is_none();
         if forbidden || !one_component || name.len() > Self::MAX_BYTES {
-            return Err(UsecaseError::Invalid("a file name must be one path component of at most 255 bytes".to_string()));
+            return Err(Error::new(ErrorKind::InvalidFormat).with_message("a file name must be one path component of at most 255 bytes"));
         }
         Ok(())
     }

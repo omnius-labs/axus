@@ -42,12 +42,12 @@ impl DaemonState {
     }
 
     async fn build(conf: DaemonConfig, mut option: EngineOption) -> Result<Self> {
-        // The daemon's configuration decides which directories a publication may read.
+        // The daemon's configuration decides the directories and the size the engine accepts from a caller.
         option.library_roots = conf.storage.library_roots.clone();
+        option.download_dir = Some(conf.storage.download_dir.clone());
+        option.max_upload_size = u64::try_from(conf.api.max_upload_size).ok().filter(|limit| *limit > 0);
         let state_dir = conf.core.state_dir.clone();
         tokio::fs::create_dir_all(&state_dir).await?;
-        tokio::fs::create_dir_all(state_dir.join("uploads")).await?;
-        tokio::fs::create_dir_all(&conf.storage.download_dir).await?;
 
         let engine = Engine::start(&state_dir, &conf.p2p.listen_addr, option).await?;
 
@@ -60,10 +60,6 @@ impl DaemonState {
 
     pub fn engine(&self) -> &Engine {
         &self.engine
-    }
-
-    pub fn uploads_dir(&self) -> std::path::PathBuf {
-        self.conf.core.state_dir.join("uploads")
     }
 }
 

@@ -4,7 +4,6 @@ pub enum UsecaseError {
     Invalid(String),
     NotFound(String),
     Conflict(String),
-    TooLarge(String),
     Internal(String),
     Daemon(crate::error::Error),
     Engine(omnius_axus_engine::Error),

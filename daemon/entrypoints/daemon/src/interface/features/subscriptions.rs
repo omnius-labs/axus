@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::SystemTime};
+use std::{str::FromStr as _, sync::Arc, time::SystemTime};
 
 use async_trait::async_trait;
 use axum::{
@@ -14,6 +14,7 @@ use tokio_util::io::ReaderStream;
 
 use omnius_axus_engine::model::{Subscription, SubscriptionStatus};
 use omnius_axus_interface::{apis::subscriptions as subscriptions_api, models};
+use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     interface::{
@@ -21,7 +22,7 @@ use crate::{
         server::ApiServer,
     },
     state::DaemonState,
-    usecase::{create_subscription::CreateSubscription, remove_subscription::RemoveSubscription},
+    usecase::remove_subscription::RemoveSubscription,
 };
 
 impl_from_api_error!(subscriptions_api::CreateSubscriptionResponse {
@@ -80,7 +81,8 @@ impl subscriptions_api::Subscriptions for ApiServer {
         body: &models::CreateSubscriptionRequest,
     ) -> std::result::Result<subscriptions_api::CreateSubscriptionResponse, ()> {
         let result: std::result::Result<models::Subscription, ApiError> = async {
-            let subscription = CreateSubscription::new(&self.state).run(&body.root_hash, &body.file_name).await?;
+            let root_hash = OmniHash::from_str(&body.root_hash).map_err(|_| ApiError::invalid_request("the root hash is invalid"))?;
+            let subscription = self.state.engine().subscriptions().subscribe(&root_hash, &body.file_name).await?;
             Ok(SubscriptionModel::from_engine(subscription))
         }
         .await;

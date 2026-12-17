@@ -259,8 +259,7 @@ async fn two_engines_exchange_a_file_without_an_http_server() -> TestResult {
     let subscriber = Engine::start(dir.path().join("subscriber"), "127.0.0.1:0", Harness::fast_option(vec![publisher.node().my_node_profile()])).await?;
 
     let content: Vec<u8> = (0..300_000_u32).map(|i| (i % 253) as u8).collect();
-    let staging = dir.path().join("staging");
-    let publication = publisher.publications().create(&staging, "shared.bin", content.len() as i64).await?;
+    let publication = publisher.publications().create_upload("shared.bin", content.len() as i64).await?;
     let accepted = publisher.publications().append_content(&publication.id, 0, content.clone().into()).await?;
     assert_eq!(
         accepted,
@@ -285,10 +284,10 @@ async fn two_engines_exchange_a_file_without_an_http_server() -> TestResult {
     .await?;
     let root_hash = committed.lock().take().expect("a committed publication has a root hash");
 
-    let output_dir = dir.path().join("downloads");
-    std::fs::create_dir_all(&output_dir)?;
-    let output = output_dir.join("shared.bin");
-    let id = subscriber.subscriptions().subscribe(&root_hash, output.to_str().unwrap()).await?;
+    let subscribed = subscriber.subscriptions().subscribe(&root_hash, "shared.bin").await?;
+    let output = dir.path().join("subscriber/downloads/shared.bin");
+    assert_eq!(subscribed.output_path, output);
+    let id = subscribed.id;
     Watchdog::wait_for("the subscription completes", || {
         let (subscriptions, id) = (subscriber.subscriptions().clone(), id.clone());
         async move {

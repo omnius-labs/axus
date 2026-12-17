@@ -127,7 +127,8 @@ Deleting that entry removes the committed file and every ID of the pair.
 
 `POST /publications` declares a source (§5.3) and returns the publication in its initial state: `Receiving` for an upload of nonzero size, and `Pending` for a library file or an empty upload.
 An upload declares the file name and the final size; a library source declares a root and a relative path, and the daemon derives the name and size from the file.
-A declared size above `api.max_upload_size` returns `413` before any byte is sent.
+A declared size above `api.max_upload_size` returns `413` before any byte is sent; zero means no limit, and the limit itself is allowed.
+The engine's publication service applies this limit and the file name rule of §8.2, so a caller without a router meets the same checks.
 An empty upload therefore needs no content request.
 The daemon allocates the publication ID at this point and reuses it as the identity of the import, so the ID does not change when the file commits.
 
@@ -297,6 +298,7 @@ Credentials and content are visible to anything that can observe the LAN traffic
 | `storage.library_roots` | read | A root identifier and a relative path |
 | `web.dir` | read | A URL path, under the rules of §7.1 |
 
+The engine receives the download directory, the staging directory's parent (`core.state_dir`), the Library roots and the upload limit when it starts, and no operation takes a directory from a caller.
 A subscription's file name must be a single path component: no separator, no `.` or `..`, not an absolute path, not a reserved temporary-output name ([storage.md §4.5](./storage.md#45-output-finalization-and-recovery)), and within the filesystem's length limit.
 Case and Unicode-normalization conflicts between two names are detected when the output is placed, not at registration.
 
@@ -525,7 +527,7 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 
 Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns Engine and manages it until shutdown.
 [ApiServer](../../daemon/entrypoints/daemon/src/interface/server.rs) assembles the router, and its handlers live by API tag under [interface/features](../../daemon/entrypoints/daemon/src/interface/features.rs) with the error, credential, session and web asset adapters beside them.
-Path selection and output deletion are daemon [use cases](../../daemon/entrypoints/daemon/src/usecase.rs) until the engine services take them over.
+Output deletion is a daemon [use case](../../daemon/entrypoints/daemon/src/usecase.rs) until the engine's subscription service takes it over; path selection and the name and size checks are engine services.
 `cargo make lint` runs a dependency check that confines the generated crate to the interface and rejects use cases that depend on the interface and engine dependencies on either entrypoint.
 The owner and sessions are the engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs), and the Library roots are its [LibraryService](../../daemon/modules/engine/src/service/library.rs).
 The API and P2P have separate listen addresses.

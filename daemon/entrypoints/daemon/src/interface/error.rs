@@ -101,6 +101,7 @@ impl From<omnius_axus_engine::Error> for ApiError {
             EngineErrorKind::NotFound => Self::not_found(message),
             EngineErrorKind::AlreadyExists | EngineErrorKind::Reject => Self::conflict(message),
             EngineErrorKind::InvalidFormat => Self::invalid_request(message),
+            EngineErrorKind::TooLarge => Self::payload_too_large(message),
             _ => Self::internal(&error),
         }
     }
@@ -112,7 +113,6 @@ impl From<UsecaseError> for ApiError {
             UsecaseError::Invalid(message) => Self::invalid_request(message),
             UsecaseError::NotFound(message) => Self::not_found(message),
             UsecaseError::Conflict(message) => Self::conflict(message),
-            UsecaseError::TooLarge(message) => Self::payload_too_large(message),
             UsecaseError::Internal(message) => Self::internal(&message),
             UsecaseError::Daemon(error) => error.into(),
             UsecaseError::Engine(error) => error.into(),

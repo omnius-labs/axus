@@ -100,6 +100,11 @@ mod tests {
         }
 
         async fn start_with(bootstrap_nodes: Vec<NodeProfile>, web_dir: Option<&Path>, library_roots: Vec<std::path::PathBuf>) -> TestResult<Self> {
+            Self::start_limited(bootstrap_nodes, web_dir, library_roots, 0).await
+        }
+
+        /// Starts a daemon whose uploads may declare at most `max_upload_size` bytes. Zero means no limit.
+        async fn start_limited(bootstrap_nodes: Vec<NodeProfile>, web_dir: Option<&Path>, library_roots: Vec<std::path::PathBuf>, max_upload_size: i64) -> TestResult<Self> {
             let dir = tempfile::tempdir()?;
             let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
             let conf = DaemonConfig {
@@ -108,7 +113,7 @@ mod tests {
                 },
                 api: ApiConfig {
                     listen_addr: "127.0.0.1:0".to_string(),
-                    max_upload_size: 0,
+                    max_upload_size,
                 },
                 p2p: P2pConfig {
                     listen_addr: format!("127.0.0.1:{port}"),
@@ -896,6 +901,176 @@ mod tests {
         let id = list["publications"][0]["id"].as_str().unwrap();
         let committed = daemon.wait_status(&format!("/api/v1/publications/{id}"), "Committed").await?;
         assert!(committed["rootHash"].is_string());
+        daemon.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_library_source_that_escapes_its_root_is_rejected() -> TestResult {
+        let base = tempfile::tempdir()?;
+        let library = base.path().join("library");
+        std::fs::create_dir_all(library.join("sub"))?;
+        std::fs::write(library.join("inside.bin"), b"inside")?;
+        std::fs::write(base.path().join("secret.bin"), b"secret")?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.path().join("secret.bin"), library.join("link-out.bin"))?;
+            std::os::unix::fs::symlink(library.join("inside.bin"), library.join("link-in.bin"))?;
+        }
+        let daemon = TestDaemon::start_with(vec![], None, vec![library.clone()]).await?;
+        let (_, roots) = daemon.get_json("/api/v1/library/roots").await?;
+        let root_id = roots["roots"][0]["id"].as_str().unwrap().to_string();
+        assert!(!roots.to_string().contains(base.path().to_str().unwrap()), "a root never carries its host path");
+
+        let absolute = base.path().join("secret.bin").to_string_lossy().to_string();
+        let mut escapes = vec![absolute.as_str(), "../secret.bin", "sub/../../secret.bin", "sub", "missing.bin"];
+        if cfg!(unix) {
+            escapes.push("link-out.bin");
+        }
+        for path in escapes {
+            let (status, _) = daemon
+                .request_json("POST", "/api/v1/publications", &json!({"source": {"kind": "library", "rootId": root_id, "path": path}}))
+                .await?;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+            // `sub` is a real directory, so only its use as a publication source is an error.
+            if path != "sub" {
+                let (status, _) = daemon
+                    .get_json(&format!("/api/v1/library/roots/{root_id}/entries?path={}", path.replace('/', "%2F")))
+                    .await?;
+                assert!(status == StatusCode::BAD_REQUEST || status == StatusCode::NOT_FOUND, "{path}: {status}");
+            }
+        }
+        let (status, _) = daemon
+            .request_json(
+                "POST",
+                "/api/v1/publications",
+                &json!({"source": {"kind": "library", "rootId": "unknown", "path": "inside.bin"}}),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (_, list) = daemon.get_json("/api/v1/publications").await?;
+        assert!(list["publications"].as_array().unwrap().is_empty(), "no rejected request created a publication");
+
+        // A link that stays inside the root is listed and published as the file it points to.
+        #[cfg(unix)]
+        {
+            let (_, entries) = daemon.get_json(&format!("/api/v1/library/roots/{root_id}/entries")).await?;
+            let names: Vec<&str> = entries["entries"].as_array().unwrap().iter().map(|entry| entry["name"].as_str().unwrap()).collect();
+            assert_eq!(names, ["inside.bin", "link-in.bin", "sub"], "the link out of the root is not offered");
+            let (status, publication) = daemon
+                .request_json(
+                    "POST",
+                    "/api/v1/publications",
+                    &json!({"source": {"kind": "library", "rootId": root_id, "path": "link-in.bin"}}),
+                )
+                .await?;
+            assert_eq!(status, StatusCode::ACCEPTED);
+            assert_eq!(publication["fileName"], "inside.bin");
+        }
+        daemon.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_upload_declaration_over_the_configured_limit_is_rejected() -> TestResult {
+        let daemon = TestDaemon::start_limited(vec![], None, vec![], 10).await?;
+
+        let (status, body) = daemon.request_json("POST", "/api/v1/publications", &json!({"fileName": "over.bin", "size": 11})).await?;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body["kind"], "PayloadTooLarge");
+        let (status, _) = daemon
+            .request_json("POST", "/api/v1/publications", &json!({"fileName": "at-limit.bin", "size": 10}))
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let (status, _) = daemon
+            .request_json("POST", "/api/v1/publications", &json!({"fileName": "negative.bin", "size": -1}))
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (_, list) = daemon.get_json("/api/v1/publications").await?;
+        assert_eq!(list["publications"].as_array().unwrap().len(), 1);
+        daemon.stop().await;
+
+        let unlimited = TestDaemon::start().await?;
+        let (status, _) = unlimited
+            .request_json("POST", "/api/v1/publications", &json!({"fileName": "huge.bin", "size": i64::MAX}))
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        unlimited.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn file_names_are_checked_by_the_engine_and_never_choose_a_directory() -> TestResult {
+        let daemon = TestDaemon::start().await?;
+        let hash = &omnius_core_omnikit::generated::omni_hash::OmniHash {
+            typ: omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType::Sha3_256,
+            value: vec![7; 32],
+        }
+        .to_string();
+        let too_long = "a".repeat(256);
+
+        for name in ["", "..", "../evil.bin", "a/b.bin", "/tmp/evil.bin", "a\\b.bin", too_long.as_str()] {
+            let (status, _) = daemon.request_json("POST", "/api/v1/publications", &json!({"fileName": name, "size": 1})).await?;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "publication {name:?}");
+            let (status, _) = daemon.request_json("POST", "/api/v1/subscriptions", &json!({"rootHash": hash, "fileName": name})).await?;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "subscription {name:?}");
+        }
+        let (status, _) = daemon
+            .request_json("POST", "/api/v1/subscriptions", &json!({"rootHash": "not-a-hash", "fileName": "ok.bin"}))
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (_, publications) = daemon.get_json("/api/v1/publications").await?;
+        let (_, subscriptions) = daemon.get_json("/api/v1/subscriptions").await?;
+        assert!(publications["publications"].as_array().unwrap().is_empty());
+        assert!(subscriptions["subscriptions"].as_array().unwrap().is_empty());
+
+        let (status, body) = daemon
+            .request_json("POST", "/api/v1/subscriptions", &json!({"rootHash": hash, "fileName": "a".repeat(255)}))
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "255 bytes pass: {body}");
+        daemon.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fields_that_try_to_choose_a_location_do_not_move_the_staging_or_output_directory() -> TestResult {
+        let daemon = TestDaemon::start().await?;
+        let hash = &omnius_core_omnikit::generated::omni_hash::OmniHash {
+            typ: omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType::Sha3_256,
+            value: vec![7; 32],
+        }
+        .to_string();
+        let evil = daemon._dir.path().join("evil");
+        let evil_text = evil.to_string_lossy().to_string();
+
+        let (status, _) = daemon
+            .request_json(
+                "POST",
+                "/api/v1/subscriptions",
+                &json!({"rootHash": hash, "fileName": "out.bin", "outputPath": evil_text, "downloadDir": evil_text}),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "fields the contract does not define are ignored");
+        let subscriptions = daemon.state.engine().subscriptions().list().await?;
+        assert_eq!(subscriptions.len(), 1);
+        assert_eq!(subscriptions[0].output_path, daemon.state.conf.storage.download_dir.join("out.bin"));
+
+        let (status, publication) = daemon
+            .request_json(
+                "POST",
+                "/api/v1/publications",
+                &json!({"fileName": "up.bin", "size": 4, "stagingDir": evil_text, "path": evil_text}),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let id = publication["id"].as_str().unwrap().to_string();
+        let response = daemon.put_chunk(&id, 0, &[1, 2], 4).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let staged = std::fs::read_dir(daemon.state.conf.core.state_dir.join("uploads"))?.count();
+        assert_eq!(staged, 1, "the upload is staged under the state directory");
+        assert!(!evil.exists(), "nothing was created at the location a caller named");
         daemon.stop().await;
         Ok(())
     }

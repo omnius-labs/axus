@@ -30,8 +30,9 @@ impl<'a> CreatePublication<'a> {
                     .ok_or_else(|| UsecaseError::Invalid("the library file name is not UTF-8".to_string()))?;
                 Ok(self
                     .state
-                    .service()
-                    .create_library_publication(&path.to_string_lossy(), file_name, size, modified_at)
+                    .engine()
+                    .publications()
+                    .create_from_library(&path.to_string_lossy(), file_name, size, modified_at)
                     .await?)
             }
             PublicationSource::Upload { file_name, size } => {
@@ -42,7 +43,7 @@ impl<'a> CreatePublication<'a> {
                 if self.state.conf.api.max_upload_size > 0 && size > self.state.conf.api.max_upload_size {
                     return Err(UsecaseError::TooLarge("the declared size is over api.max_upload_size".to_string()));
                 }
-                Ok(self.state.service().create_publication(&self.state.uploads_dir(), &file_name, size).await?)
+                Ok(self.state.engine().publications().create(&self.state.uploads_dir(), &file_name, size).await?)
             }
         }
     }
@@ -82,7 +83,7 @@ mod tests {
         assert!(matches!(create.run(upload("a.bin", -1)).await, Err(UsecaseError::Invalid(_))));
         assert!(matches!(create.run(upload("a.bin", 11)).await, Err(UsecaseError::TooLarge(_))));
         assert!(create.run(upload("a.bin", 10)).await.is_ok(), "the limit itself is allowed");
-        assert_eq!(test.state.service().list_publications().await.unwrap().len(), 1);
+        assert_eq!(test.state.engine().publications().list().await.unwrap().len(), 1);
         test.close().await;
     }
 
@@ -131,7 +132,7 @@ mod tests {
             Err(UsecaseError::Daemon(error)) => assert_eq!(*error.kind(), ErrorKind::NotFound),
             other => panic!("unexpected {:?}", other.map(|_| ())),
         }
-        assert_eq!(test.state.service().list_publications().await.unwrap().len(), 1);
+        assert_eq!(test.state.engine().publications().list().await.unwrap().len(), 1);
         test.close().await;
     }
 }

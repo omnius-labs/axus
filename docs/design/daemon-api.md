@@ -45,7 +45,7 @@ SIGINT and SIGTERM are converted to a common cancellation token, and the HTTP se
 
 DaemonState assembles the engine and any use cases from validated configuration. It holds no business rules.
 After HTTP stops accepting work, the daemon requests engine shutdown.
-The engine stops ProfileExchanger and FileExchanger before NodeFinder, then closes the Profile store.
+The engine stops ProfileExchanger and FileExchanger before NodeFinder, then the Session accepter and the listener, and closes the Profile store last.
 If startup fails, it releases the resources it acquired and joins workers before returning the error.
 Keeping ownership and stop order in the same hierarchy prevents background tasks from being left behind.
 
@@ -520,7 +520,7 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 
 ## 10. Current status and remaining work
 
-Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns AxusService and manages it until shutdown.
+Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns Engine and manages it until shutdown.
 [ApiServer](../../daemon/entrypoints/daemon/src/interface/server.rs) assembles the router, and its handlers live by API tag under [interface/features](../../daemon/entrypoints/daemon/src/interface/features.rs) with the error, credential, session and web asset adapters beside them.
 Path selection and output deletion are daemon [use cases](../../daemon/entrypoints/daemon/src/usecase.rs) until the engine services take them over.
 `cargo make lint` runs a dependency check that confines the generated crate to the interface and rejects use cases that depend on the interface and engine dependencies on either entrypoint.

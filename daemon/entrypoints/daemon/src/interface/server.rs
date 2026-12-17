@@ -73,8 +73,8 @@ mod tests {
     use bytes::Bytes;
     use http::{Request, StatusCode, header::CONTENT_TYPE};
     use omnius_axus_engine::{
+        engine::EngineOption,
         model::{NodeFinderIntervals, NodeProfile},
-        service::AxusServiceOption,
     };
     use serde_json::{Value, json};
     use tempfile::TempDir;
@@ -129,7 +129,7 @@ mod tests {
                     insecure_cookie: true,
                 },
             };
-            let option = AxusServiceOption {
+            let option = EngineOption {
                 node_finder_intervals: NodeFinderIntervals {
                     connect: Duration::from_millis(100),
                     compute: Duration::from_millis(100),
@@ -166,7 +166,7 @@ mod tests {
         }
 
         async fn restart(dir: TempDir, conf: DaemonConfig, cookie: Option<String>) -> TestResult<Self> {
-            let state = Arc::new(DaemonState::for_test(conf, AxusServiceOption::default()).await?);
+            let state = Arc::new(DaemonState::for_test(conf, EngineOption::default()).await?);
             let router = ApiServer::router(state.clone());
             Ok(Self { _dir: dir, state, router, cookie })
         }
@@ -198,7 +198,7 @@ mod tests {
                 },
                 web: WebConfig { dir: None, insecure_cookie: true },
             };
-            let state = Arc::new(DaemonState::for_test(conf, AxusServiceOption::default()).await?);
+            let state = Arc::new(DaemonState::for_test(conf, EngineOption::default()).await?);
             let router = ApiServer::router(state.clone());
             Ok(Self {
                 _dir: dir,
@@ -365,7 +365,7 @@ mod tests {
     #[tokio::test]
     async fn two_daemons_transfer_a_file_through_the_api() -> TestResult {
         let publisher = TestDaemon::start().await?;
-        let subscriber = TestDaemon::start_with(vec![publisher.state.service().my_node_profile().clone()], None, vec![]).await?;
+        let subscriber = TestDaemon::start_with(vec![publisher.state.engine().node().my_node_profile().clone()], None, vec![]).await?;
         let content: Vec<u8> = (0..3 * 1024 * 1024 + 17).map(|i: u32| (i % 251) as u8).collect();
 
         let publication = publisher.create_publication("movie.bin", content.len()).await?;
@@ -620,7 +620,7 @@ mod tests {
     /// Publishes `content` on one daemon and downloads it through another, returning both with the completed subscription ID.
     async fn completed_transfer(name: &str, content: &[u8]) -> TestResult<(TestDaemon, TestDaemon, String)> {
         let publisher = TestDaemon::start().await?;
-        let subscriber = TestDaemon::start_with(vec![publisher.state.service().my_node_profile().clone()], None, vec![]).await?;
+        let subscriber = TestDaemon::start_with(vec![publisher.state.engine().node().my_node_profile().clone()], None, vec![]).await?;
         let publication = publisher.create_publication(name, content.len()).await?;
         let id = publication["id"].as_str().unwrap();
         assert_eq!(publisher.put_chunk(id, 0, content, content.len()).await?.status(), StatusCode::OK);

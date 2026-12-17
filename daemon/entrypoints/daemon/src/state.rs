@@ -1,10 +1,8 @@
-use tempfile::TempDir;
-
 use std::str::FromStr as _;
 
 use omnius_axus_engine::{
+    engine::{Engine, EngineOption},
     model::NodeProfile,
-    service::{AxusService, AxusServiceOption},
 };
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
@@ -12,11 +10,9 @@ use crate::{config::DaemonConfig, library::LibraryRoots, owner::OwnerStore, prel
 
 pub struct DaemonState {
     pub conf: DaemonConfig,
-    axus_service: AxusService,
+    engine: Engine,
     owner: OwnerStore,
     library: LibraryRoots,
-    #[allow(unused)]
-    temp_dir: TempDir,
 }
 
 impl DaemonState {
@@ -33,7 +29,7 @@ impl DaemonState {
             .iter()
             .map(|uri| NodeProfile::from_str(uri))
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let option = AxusServiceOption {
+        let option = EngineOption {
             bootstrap_node_profiles,
             advertise_addrs,
             use_upnp: conf.p2p.use_upnp,
@@ -43,36 +39,29 @@ impl DaemonState {
     }
 
     #[cfg(test)]
-    pub async fn for_test(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
+    pub async fn for_test(conf: DaemonConfig, option: EngineOption) -> Result<Self> {
         Self::build(conf, option).await
     }
 
-    async fn build(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
+    async fn build(conf: DaemonConfig, option: EngineOption) -> Result<Self> {
         let state_dir = conf.core.state_dir.clone();
         tokio::fs::create_dir_all(&state_dir).await?;
         tokio::fs::create_dir_all(state_dir.join("uploads")).await?;
         tokio::fs::create_dir_all(&conf.storage.download_dir).await?;
 
-        let temp_dir = TempDir::new()?;
         let owner = OwnerStore::open(&state_dir.join("owner")).await?;
         let library = LibraryRoots::open(&conf.storage.library_roots).await?;
-        let axus_service = AxusService::new(&state_dir, &conf.p2p.listen_addr, temp_dir.path(), option).await?;
+        let engine = Engine::start(&state_dir, &conf.p2p.listen_addr, option).await?;
 
-        Ok(Self {
-            conf,
-            axus_service,
-            owner,
-            library,
-            temp_dir,
-        })
+        Ok(Self { conf, engine, owner, library })
     }
 
     pub async fn shutdown(&self) {
-        self.axus_service.shutdown().await;
+        self.engine.shutdown().await;
     }
 
-    pub fn service(&self) -> &AxusService {
-        &self.axus_service
+    pub fn engine(&self) -> &Engine {
+        &self.engine
     }
 
     pub fn owner(&self) -> &OwnerStore {

@@ -810,7 +810,7 @@ Sending status only when the value changes and letting the requester close a Ses
 
 **Decision**
 The cycles and deadlines of §5.8 are held in `FileExchangerIntervals`, whose default is the table values, and tests replace them with short values.
-`AxusServiceOption` does not expose it and always uses the default.
+`EngineOption` does not expose it and always uses the default.
 The element counts and lengths that must agree with the peer are constants of `file.rpf` and cannot be replaced.
 
 **Rationale**
@@ -865,7 +865,7 @@ The subscriber side also reclaims unreferenced-root blocks and the temporary out
 TaskDecoder retries Finalizing placement and sweep failures with increasing intervals.
 The remaining persistence work is consolidated in [storage.md §6](./storage.md#6-current-status-and-remaining-work).
 
-The §5 block exchange is implemented apart from the fetch-side mechanisms named at the end of this section, and AxusService starts and stops FileExchanger.
+The §5 block exchange is implemented apart from the fetch-side mechanisms named at the end of this section, and Engine starts and stops FileExchanger.
 `FileSubscriber::write_block` hashes the received content with the algorithm of the expected hash before saving and returns stored, unneeded, or hash mismatch; a hash without an algorithm never matches.
 Tests confirm that a mismatched block leaves neither a block row nor a body.
 import rejects a block size over 1 MiB, and FileExchanger's frame limit is 1 MiB plus 256 bytes.

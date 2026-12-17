@@ -23,10 +23,11 @@ impl<'a> CreateSubscription<'a> {
         let root_hash = OmniHash::from_str(root_hash).map_err(|_| UsecaseError::Invalid("the root hash is invalid".to_string()))?;
         let output_path = self.state.conf.storage.download_dir.join(file_name);
         let output_path = output_path.to_str().ok_or_else(|| UsecaseError::Invalid("the file name is not valid UTF-8".to_string()))?;
-        let id = self.state.service().subscribe(&root_hash, output_path).await?;
+        let id = self.state.engine().subscriptions().subscribe(&root_hash, output_path).await?;
         self.state
-            .service()
-            .find_subscription(&id)
+            .engine()
+            .subscriptions()
+            .find(&id)
             .await?
             .ok_or_else(|| UsecaseError::Internal("the subscription disappeared".to_string()))
     }
@@ -62,7 +63,7 @@ mod tests {
         let create = CreateSubscription::new(&test.state);
         assert!(matches!(create.run(ROOT_HASH, "../out.bin").await, Err(UsecaseError::Invalid(_))));
         assert!(matches!(create.run("not-a-hash", "out.bin").await, Err(UsecaseError::Invalid(_))));
-        assert!(test.state.service().list_subscriptions().await.unwrap().is_empty());
+        assert!(test.state.engine().subscriptions().list().await.unwrap().is_empty());
         test.close().await;
     }
 }

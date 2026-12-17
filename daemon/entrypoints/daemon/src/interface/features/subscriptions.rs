@@ -91,7 +91,7 @@ impl subscriptions_api::Subscriptions for ApiServer {
     }
 
     async fn list_subscriptions(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<subscriptions_api::ListSubscriptionsResponse, ()> {
-        match self.state.service().list_subscriptions().await {
+        match self.state.engine().subscriptions().list().await {
             Ok(subscriptions) => Ok(subscriptions_api::ListSubscriptionsResponse::Status200_KnownSubscriptions(models::SubscriptionList::new(
                 subscriptions.into_iter().map(SubscriptionModel::from_engine).collect(),
             ))),
@@ -106,7 +106,7 @@ impl subscriptions_api::Subscriptions for ApiServer {
         cookies: &CookieJar,
         path_params: &models::GetSubscriptionPathParams,
     ) -> std::result::Result<subscriptions_api::GetSubscriptionResponse, ()> {
-        match self.state.service().find_subscription(&path_params.subscription_id).await {
+        match self.state.engine().subscriptions().find(&path_params.subscription_id).await {
             Ok(Some(subscription)) => Ok(subscriptions_api::GetSubscriptionResponse::Status200_SubscriptionState(SubscriptionModel::from_engine(
                 subscription,
             ))),
@@ -124,14 +124,14 @@ impl subscriptions_api::Subscriptions for ApiServer {
     ) -> std::result::Result<subscriptions_api::CancelSubscriptionResponse, ()> {
         let id = &path_params.subscription_id;
         let result = async {
-            let Some(current) = self.state.service().find_subscription(id).await? else {
+            let Some(current) = self.state.engine().subscriptions().find(id).await? else {
                 return Err(ApiError::not_found("no such subscription"));
             };
             if matches!(current.status, SubscriptionStatus::Finalizing) {
                 return Err(ApiError::conflict("the subscription is finalizing"));
             }
-            self.state.service().cancel_subscription(id).await?;
-            let updated = self.state.service().find_subscription(id).await?.unwrap_or(current);
+            self.state.engine().subscriptions().cancel(id).await?;
+            let updated = self.state.engine().subscriptions().find(id).await?.unwrap_or(current);
             Ok(SubscriptionModel::from_engine(updated))
         }
         .await;
@@ -182,7 +182,7 @@ impl SubscriptionContent {
     }
 
     async fn get_inner(state: &DaemonState, id: &str, headers: &HeaderMap) -> std::result::Result<Response, ApiError> {
-        let Some(subscription) = state.service().find_subscription(id).await? else {
+        let Some(subscription) = state.engine().subscriptions().find(id).await? else {
             return Err(ApiError::not_found("no such subscription"));
         };
         if subscription.status != SubscriptionStatus::Completed {

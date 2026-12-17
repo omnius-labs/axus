@@ -13,7 +13,7 @@ pub mod remove_subscription;
 pub mod test_support {
     use std::path::PathBuf;
 
-    use omnius_axus_engine::service::AxusServiceOption;
+    use omnius_axus_engine::engine::EngineOption;
     use tempfile::TempDir;
 
     use crate::{config::DaemonConfig, state::DaemonState};
@@ -28,7 +28,7 @@ pub mod test_support {
         pub async fn open(library_roots: Vec<PathBuf>, max_upload_size: i64) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let conf = DaemonConfig::for_test(dir.path(), library_roots, max_upload_size);
-            let state = DaemonState::for_test(conf, AxusServiceOption::default()).await.unwrap();
+            let state = DaemonState::for_test(conf, EngineOption::default()).await.unwrap();
             Self { dir, state }
         }
 

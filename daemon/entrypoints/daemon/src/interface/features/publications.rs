@@ -112,7 +112,7 @@ impl publications_api::Publications for ApiServer {
     }
 
     async fn list_publications(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<publications_api::ListPublicationsResponse, ()> {
-        match self.state.service().list_publications().await {
+        match self.state.engine().publications().list().await {
             Ok(publications) => Ok(publications_api::ListPublicationsResponse::Status200_KnownPublications(models::PublicationList::new(
                 publications.into_iter().map(PublicationModel::from_engine).collect(),
             ))),
@@ -127,7 +127,7 @@ impl publications_api::Publications for ApiServer {
         cookies: &CookieJar,
         path_params: &models::GetPublicationPathParams,
     ) -> std::result::Result<publications_api::GetPublicationResponse, ()> {
-        match self.state.service().get_publication(&path_params.publication_id).await {
+        match self.state.engine().publications().get(&path_params.publication_id).await {
             Ok(Some(publication)) => Ok(publications_api::GetPublicationResponse::Status200_PublicationState(PublicationModel::from_engine(
                 publication,
             ))),
@@ -145,14 +145,14 @@ impl publications_api::Publications for ApiServer {
     ) -> std::result::Result<publications_api::CancelPublicationResponse, ()> {
         let id = &path_params.publication_id;
         let result = async {
-            let Some(current) = self.state.service().get_publication(id).await? else {
+            let Some(current) = self.state.engine().publications().get(id).await? else {
                 return Err(ApiError::not_found("no such publication"));
             };
             if matches!(current.status, PublicationStatus::Committed) {
                 return Err(ApiError::conflict("the publication is already committed"));
             }
-            self.state.service().cancel_publication(id).await?;
-            let updated = self.state.service().get_publication(id).await?.unwrap_or(current);
+            self.state.engine().publications().cancel(id).await?;
+            let updated = self.state.engine().publications().get(id).await?.unwrap_or(current);
             Ok(PublicationModel::from_engine(updated))
         }
         .await;
@@ -169,7 +169,7 @@ impl publications_api::Publications for ApiServer {
         cookies: &CookieJar,
         path_params: &models::DeletePublicationPathParams,
     ) -> std::result::Result<publications_api::DeletePublicationResponse, ()> {
-        match self.state.service().remove_publication(&path_params.publication_id).await {
+        match self.state.engine().publications().remove(&path_params.publication_id).await {
             Ok(PublicationRemoveResult::Removed) => Ok(publications_api::DeletePublicationResponse::Status204_ThePublicationIsGone),
             Ok(PublicationRemoveResult::Active) => Ok(ApiError::conflict("cancel the publication first").into()),
             Ok(PublicationRemoveResult::NotFound) => Ok(ApiError::not_found("no such publication").into()),
@@ -230,7 +230,7 @@ impl PublicationContent {
             .and_then(|value| value.to_str().ok())
             .ok_or_else(|| ApiError::invalid_request("Content-Range is required"))?;
         let range = ContentRange::parse(range)?;
-        let Some(current) = state.service().get_publication(id).await? else {
+        let Some(current) = state.engine().publications().get(id).await? else {
             return Err(ApiError::not_found("no such publication"));
         };
         if current.status != PublicationStatus::Receiving {
@@ -249,7 +249,7 @@ impl PublicationContent {
             if total > range.end - range.start + 1 {
                 return Err(ApiError::payload_too_large("the body is longer than Content-Range"));
             }
-            let result = state.service().append_publication_content(id, offset, chunk).await?;
+            let result = state.engine().publications().append_content(id, offset, chunk).await?;
             match result {
                 AppendContentResult::Accepted { received_bytes } => offset = received_bytes,
                 AppendContentResult::OffsetMismatch { received_bytes } => {
@@ -266,7 +266,7 @@ impl PublicationContent {
         if total != range.end - range.start + 1 {
             return Err(ApiError::invalid_request("the body is shorter than Content-Range"));
         }
-        let Some(publication) = state.service().get_publication(id).await? else {
+        let Some(publication) = state.engine().publications().get(id).await? else {
             return Err(ApiError::not_found("no such publication"));
         };
         Ok(publication)

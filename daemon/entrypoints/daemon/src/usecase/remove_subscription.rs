@@ -13,7 +13,7 @@ impl<'a> RemoveSubscription<'a> {
     }
 
     pub async fn run(&self, id: &str, delete_output: bool) -> Result<(), UsecaseError> {
-        let Some(current) = self.state.service().find_subscription(id).await? else {
+        let Some(current) = self.state.engine().subscriptions().find(id).await? else {
             return Err(UsecaseError::NotFound("no such subscription".to_string()));
         };
         if matches!(
@@ -29,7 +29,7 @@ impl<'a> RemoveSubscription<'a> {
                 Err(error) => return Err(error.into()),
             }
         }
-        self.state.service().remove_subscription(id).await?;
+        self.state.engine().subscriptions().remove(id).await?;
         Ok(())
     }
 }
@@ -47,8 +47,8 @@ mod tests {
         }
         .to_string();
         let subscription = CreateSubscription::new(&test.state).run(&hash, name).await.unwrap();
-        test.state.service().cancel_subscription(&subscription.id).await.unwrap();
-        test.state.service().find_subscription(&subscription.id).await.unwrap().unwrap()
+        test.state.engine().subscriptions().cancel(&subscription.id).await.unwrap();
+        test.state.engine().subscriptions().find(&subscription.id).await.unwrap().unwrap()
     }
 
     #[tokio::test]
@@ -64,7 +64,7 @@ mod tests {
         .to_string();
         let active = CreateSubscription::new(&test.state).run(&hash, "active.bin").await.unwrap();
         assert!(matches!(remove.run(&active.id, true).await, Err(UsecaseError::Conflict(_))));
-        assert!(test.state.service().find_subscription(&active.id).await.unwrap().is_some());
+        assert!(test.state.engine().subscriptions().find(&active.id).await.unwrap().is_some());
         test.close().await;
     }
 
@@ -76,13 +76,13 @@ mod tests {
         let kept = canceled_subscription(&test, "kept.bin").await;
         std::fs::write(&kept.output_path, b"kept").unwrap();
         remove.run(&kept.id, false).await.unwrap();
-        assert!(test.state.service().find_subscription(&kept.id).await.unwrap().is_none());
+        assert!(test.state.engine().subscriptions().find(&kept.id).await.unwrap().is_none());
         assert_eq!(std::fs::read(&kept.output_path).unwrap(), b"kept");
 
         let dropped = canceled_subscription(&test, "dropped.bin").await;
         std::fs::write(&dropped.output_path, b"dropped").unwrap();
         remove.run(&dropped.id, true).await.unwrap();
-        assert!(test.state.service().find_subscription(&dropped.id).await.unwrap().is_none());
+        assert!(test.state.engine().subscriptions().find(&dropped.id).await.unwrap().is_none());
         assert!(!dropped.output_path.exists());
 
         let absent = canceled_subscription(&test, "absent.bin").await;
@@ -98,7 +98,7 @@ mod tests {
         // A directory at the output path makes the file removal fail with something other than a missing file.
         std::fs::create_dir(&blocked.output_path).unwrap();
         assert!(matches!(remove.run(&blocked.id, true).await, Err(UsecaseError::Io(_))));
-        assert!(test.state.service().find_subscription(&blocked.id).await.unwrap().is_some());
+        assert!(test.state.engine().subscriptions().find(&blocked.id).await.unwrap().is_some());
         test.close().await;
     }
 }

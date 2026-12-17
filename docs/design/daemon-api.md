@@ -45,7 +45,7 @@ SIGINT and SIGTERM are converted to a common cancellation token, and the HTTP se
 
 DaemonState assembles the engine and any use cases from validated configuration. It holds no business rules.
 After HTTP stops accepting work, the daemon requests engine shutdown.
-The engine stops ProfileExchanger and FileExchanger before NodeFinder, then closes the Profile store.
+The engine stops ProfileExchanger and FileExchanger before NodeFinder, then the Session accepter and the listener, and closes the Profile store last.
 If startup fails, it releases the resources it acquired and joins workers before returning the error.
 Keeping ownership and stop order in the same hierarchy prevents background tasks from being left behind.
 
@@ -127,7 +127,8 @@ Deleting that entry removes the committed file and every ID of the pair.
 
 `POST /publications` declares a source (§5.3) and returns the publication in its initial state: `Receiving` for an upload of nonzero size, and `Pending` for a library file or an empty upload.
 An upload declares the file name and the final size; a library source declares a root and a relative path, and the daemon derives the name and size from the file.
-A declared size above `api.max_upload_size` returns `413` before any byte is sent.
+A declared size above `api.max_upload_size` returns `413` before any byte is sent; zero means no limit, and the limit itself is allowed.
+The engine's publication service applies this limit and the file name rule of §8.2, so a caller without a router meets the same checks.
 An empty upload therefore needs no content request.
 The daemon allocates the publication ID at this point and reuses it as the identity of the import, so the ID does not change when the file commits.
 
@@ -218,6 +219,7 @@ The daemon starts with no owner.
 `GET /setup/status` reports whether one exists, and `POST /setup` registers it; after that, `POST /setup` returns `409`.
 The existence check and the insert are one conditional statement, so two concurrent requests cannot create two owners.
 The password is stored as an argon2id hash.
+The engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs) owns the registration, the password check and the sessions, so a caller without a router follows the same rules; the daemon only translates its results into responses.
 
 The first registration is accepted from any host that reaches the API.
 An operator who exposes the port before registering lets the first visitor become the owner, and this is the one window the design accepts.
@@ -296,13 +298,16 @@ Credentials and content are visible to anything that can observe the LAN traffic
 | `storage.library_roots` | read | A root identifier and a relative path |
 | `web.dir` | read | A URL path, under the rules of §7.1 |
 
+The engine receives the download directory, the staging directory's parent (`core.state_dir`), the Library roots and the upload limit when it starts, and no operation takes a directory from a caller.
 A subscription's file name must be a single path component: no separator, no `.` or `..`, not an absolute path, not a reserved temporary-output name ([storage.md §4.5](./storage.md#45-output-finalization-and-recovery)), and within the filesystem's length limit.
 Case and Unicode-normalization conflicts between two names are detected when the output is placed, not at registration.
 
 A library path must name a configured root and a relative path inside it.
-The Library service rejects an absolute path and a `..` component, resolves the path, and rejects it when the result leaves the root.
+The engine's Library service canonicalizes each configured root at startup and derives the root identifier from the canonical path, so a root keeps its identifier across restarts.
+It rejects an absolute path and a `..` component, resolves the path, and rejects it when the result leaves the root; listing and source selection share this check, and neither returns a host path.
 A symbolic link is followed only when its target stays inside the root; a link that leaves it is rejected, and a target outside the root must be configured as its own root.
-The file must be a regular file.
+A listing leaves out a link that leaves the root.
+A publication source must be a regular file.
 
 The validation and the open are separate, so a file can be replaced between them.
 The operator controls the directories and is the only account, so this race is between the operator and themselves; the checks exist to contain mistakes, not to defend against another account.
@@ -520,11 +525,14 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 
 ## 10. Current status and remaining work
 
-Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns AxusService and manages it until shutdown.
-[ApiServer](../../daemon/entrypoints/daemon/src/server.rs) still combines routing with path selection, transfer checks and output deletion.
-[OwnerStore](../../daemon/entrypoints/daemon/src/owner.rs) and [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) live in the daemon.
+Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns Engine and manages it until shutdown.
+[ApiServer](../../daemon/entrypoints/daemon/src/interface/server.rs) assembles the router, and its handlers live by API tag under [interface/features](../../daemon/entrypoints/daemon/src/interface/features.rs) with the error, credential, session and web asset adapters beside them.
+The engine's [SubscriptionService](../../daemon/modules/engine/src/service/subscription.rs) owns cancellation, output deletion and the open reader that range handling streams, so the router never sees or opens an output path; path selection and the name and size checks are engine services. No workflow spans services, so the daemon has no use case module.
+`cargo make lint` runs a dependency check that confines the generated crate to the interface and rejects use cases that depend on the interface and engine dependencies on either entrypoint.
+The owner and sessions are the engine's [AuthService](../../daemon/modules/engine/src/service/auth.rs), and the Library roots are its [LibraryService](../../daemon/modules/engine/src/service/library.rs).
 The API and P2P have separate listen addresses.
 The publication and subscription resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
+The router tests also open an owner and session that the daemon wrote before the owner store moved into the engine ([fixture](../../daemon/entrypoints/daemon/tests/fixtures/pre-migration/README.md)), resume a partial upload after a restart and publish a Library file with no upload.
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.
 A publication can also read a configured library root, and the daemon lists the roots and their entries.
 The browser client in `ui-web/` is built against this API; a Playwright flow drives it against two daemons.

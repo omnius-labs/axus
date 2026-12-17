@@ -5,11 +5,9 @@ use crate::{executor::Executor, prelude::*};
 mod config;
 mod error;
 mod executor;
-mod library;
-mod owner;
+mod interface;
 mod prelude;
 mod result;
-mod server;
 mod state;
 
 pub use error::*;

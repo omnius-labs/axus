@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use enumflags2::BitFlags;
 
 use crate::{
-    core::negotiator::node::{AnnounceLocation, MAX_HOPS, NodeFinderVersion, NodeMessage},
+    core::node_finder::{AnnounceLocation, MAX_HOPS, NodeFinderVersion, NodeMessage},
     generated::axus::model::NodeProfile as WireNodeProfile,
     generated::axus::node as wire,
     model::NodeProfile,

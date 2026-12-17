@@ -16,7 +16,7 @@ This document assumes the vocabulary of [terms.md](../terms.md#2-terminology) an
 | [file-transfer.md](./file-transfer.md#2-responsibilities-and-boundaries) | File state transitions, output reservation, block verification, Store and Task responsibilities |
 | [knowledge.md](../knowledge.md) | Evidence on the external specifications of RocksDB, SQLite, and filesystem syncing and placement |
 | [base/storage](../../daemon/modules/engine/src/base/storage) | Block storage implementation |
-| [core/negotiator](../../daemon/modules/engine/src/core/negotiator) | SQLite repository and migration implementation |
+| [core/node_finder](../../daemon/modules/engine/src/core/node_finder) | Known-node SQLite repository and migration implementation |
 
 ### 1.2 Tenses used in this document
 
@@ -219,7 +219,7 @@ Both the processing order and the syncing prevent finalized metadata from refere
 
 ### 4.7 Migration
 
-[repo.rs (publisher)](../../daemon/modules/engine/src/core/negotiator/file/file_publisher/repo.rs), [repo.rs (subscriber)](../../daemon/modules/engine/src/core/negotiator/file/file_subscriber/repo.rs), [repo.rs (profile)](../../daemon/modules/engine/src/core/negotiator/profile/profile_store/repo.rs), and [node_finder_repo.rs](../../daemon/modules/engine/src/core/negotiator/node/node_finder_repo.rs) apply named MigrationRequest objects in order.
+[repo.rs (publisher)](../../daemon/modules/engine/src/service/publication/repo.rs), [repo.rs (subscriber)](../../daemon/modules/engine/src/service/subscription/repo.rs), [repo.rs (profile)](../../daemon/modules/engine/src/service/profile/repo.rs), and [node_finder_repo.rs](../../daemon/modules/engine/src/core/node_finder/node_finder_repo.rs) apply named MigrationRequest objects in order.
 A migration whose name was already applied is not run again.
 
 A migration that may be applied to a distributed state is not rewritten; progress is made with a new-named migration.

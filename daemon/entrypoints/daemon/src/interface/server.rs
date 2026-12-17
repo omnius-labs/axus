@@ -1,4 +1,4 @@
-use std::{path::PathBuf, str::FromStr as _, sync::Arc, time::SystemTime};
+use std::{str::FromStr as _, sync::Arc, time::SystemTime};
 
 use async_trait::async_trait;
 use axum::{
@@ -12,15 +12,10 @@ use axum_extra::extract::CookieJar;
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use headers::Host;
-use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
-use tower::ServiceExt as _;
 
-use omnius_axus_engine::{
-    ErrorKind as EngineErrorKind,
-    model::{AppendContentResult, Publication, PublicationRemoveResult, PublicationStatus, SubscribedFile, SubscribedFileStatus},
-};
+use omnius_axus_engine::model::{AppendContentResult, Publication, PublicationRemoveResult, PublicationStatus, SubscribedFile, SubscribedFileStatus};
 use omnius_axus_interface::{
     apis::{
         authentication as authentication_api,
@@ -31,15 +26,18 @@ use omnius_axus_interface::{
 };
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{prelude::*, state::DaemonState};
+use crate::{
+    interface::{
+        error::{ApiError, impl_from_api_error},
+        middleware::auth::AuthMiddleware,
+        session::SessionRoutes,
+        web::WebAssets,
+    },
+    prelude::*,
+    state::DaemonState,
+};
 
 const CONTENT_PATH: &str = "/api/v1";
-
-#[derive(serde::Deserialize)]
-struct LoginBody {
-    name: String,
-    password: String,
-}
 const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct ApiServer {
@@ -54,101 +52,6 @@ impl Health for ApiServer {
     async fn get_health(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<GetHealthResponse, ()> {
         Ok(GetHealthResponse::Status200_TheDaemonIsRunning(models::HealthResponse::new(true)))
     }
-}
-
-/// What a request failed with, in the terms of the REST contract.
-pub struct ApiError {
-    status: StatusCode,
-    body: models::ErrorResponse,
-}
-
-impl ApiError {
-    fn new(status: StatusCode, kind: models::ErrorKind, message: impl Into<String>) -> Self {
-        let mut body = models::ErrorResponse::new(kind);
-        body.message = Some(message.into());
-        Self { status, body }
-    }
-
-    fn invalid_request(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, models::ErrorKind::InvalidRequest, message)
-    }
-
-    fn not_found(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::NOT_FOUND, models::ErrorKind::NotFound, message)
-    }
-
-    fn conflict(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::CONFLICT, models::ErrorKind::Conflict, message)
-    }
-
-    fn payload_too_large(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::PAYLOAD_TOO_LARGE, models::ErrorKind::PayloadTooLarge, message)
-    }
-
-    fn range_not_satisfiable(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::RANGE_NOT_SATISFIABLE, models::ErrorKind::InvalidRequest, message)
-    }
-
-    fn internal(error: &dyn std::fmt::Debug) -> Self {
-        error!(?error, "request failed");
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, models::ErrorKind::InternalServerError, "unexpected server error")
-    }
-
-    fn with_received_bytes(mut self, received: i64) -> Self {
-        self.body.received_bytes = Some(received);
-        self
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.status, Json(self.body)).into_response()
-    }
-}
-
-impl From<std::io::Error> for ApiError {
-    fn from(error: std::io::Error) -> Self {
-        if error.kind() == std::io::ErrorKind::StorageFull {
-            return Self::new(StatusCode::INSUFFICIENT_STORAGE, models::ErrorKind::InsufficientStorage, "no space left on the volume");
-        }
-        Self::internal(&error)
-    }
-}
-
-impl From<crate::error::Error> for ApiError {
-    fn from(error: crate::error::Error) -> Self {
-        let message = omnius_core_base::error::OmniError::message(&error).unwrap_or("rejected").to_string();
-        match omnius_core_base::error::OmniError::kind(&error) {
-            crate::error::ErrorKind::NotFound => Self::not_found(message),
-            _ => Self::invalid_request(message),
-        }
-    }
-}
-
-impl From<omnius_axus_engine::Error> for ApiError {
-    fn from(error: omnius_axus_engine::Error) -> Self {
-        let message = error.message().unwrap_or("rejected").to_string();
-        match error.kind() {
-            EngineErrorKind::NotFound => Self::not_found(message),
-            EngineErrorKind::AlreadyExists | EngineErrorKind::Reject => Self::conflict(message),
-            EngineErrorKind::InvalidFormat => Self::invalid_request(message),
-            _ => Self::internal(&error),
-        }
-    }
-}
-
-/// Maps an [`ApiError`] onto the generated response enum of one operation.
-macro_rules! impl_from_api_error {
-    ($response:ty { $($status:path => $variant:ident),* $(,)? }) => {
-        impl From<ApiError> for $response {
-            fn from(error: ApiError) -> Self {
-                match error.status {
-                    $($status => Self::$variant(error.body),)*
-                    _ => Self::Status500_InternalServerError(error.body),
-                }
-            }
-        }
-    };
 }
 
 impl_from_api_error!(publications_api::CreatePublicationResponse {
@@ -631,9 +534,9 @@ impl ApiServer {
     fn router(state: Arc<DaemonState>) -> axum::Router {
         let generated = omnius_axus_interface::server::new(Arc::new(Self { state: state.clone() })).fallback(Self::no_route);
         let api = axum::Router::new()
-            .route("/api/v1/setup/status", axum::routing::get(Self::setup_status))
-            .route("/api/v1/setup", axum::routing::post(Self::setup))
-            .route("/api/v1/auth/session", axum::routing::post(Self::login).delete(Self::logout))
+            .route("/api/v1/setup/status", axum::routing::get(SessionRoutes::setup_status))
+            .route("/api/v1/setup", axum::routing::post(SessionRoutes::setup))
+            .route("/api/v1/auth/session", axum::routing::post(SessionRoutes::login).delete(SessionRoutes::logout))
             .route(
                 &format!("{CONTENT_PATH}/publications/{{publicationId}}/content"),
                 axum::routing::put(Self::put_publication_content).fallback_service(generated.clone()),
@@ -644,9 +547,9 @@ impl ApiServer {
             )
             .with_state(state.clone())
             .fallback_service(generated)
-            .layer(axum::middleware::from_fn_with_state(state.clone(), Self::auth_middleware));
+            .layer(axum::middleware::from_fn_with_state(state.clone(), AuthMiddleware::handle));
         match &state.conf.web.dir {
-            Some(dir) => Self::static_router(dir.clone(), api),
+            Some(dir) => WebAssets::router(dir.clone(), api),
             None => api,
         }
     }
@@ -660,104 +563,6 @@ impl ApiServer {
         info!(addr = state.conf.api.listen_addr, "listen start");
         axum::serve(listener, app).with_graceful_shutdown(token.cancelled_owned()).await?;
         Ok(())
-    }
-
-    async fn auth_middleware(State(state): State<Arc<DaemonState>>, cookies: CookieJar, request: Request, next: axum::middleware::Next) -> Response {
-        let path = request.uri().path();
-        let method = request.method().clone();
-        let public = path == "/api/v1/health" || path == "/api/v1/setup" || path == "/api/v1/setup/status" || (method == Method::POST && path == "/api/v1/auth/session");
-        if public {
-            return next.run(request).await;
-        }
-
-        let bearer = request
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .map(str::to_string);
-        let cookie = cookies
-            .get("__Host-axus_session")
-            .or_else(|| cookies.get("axus_session"))
-            .map(|cookie| cookie.value().to_string());
-        let Some(token) = bearer.clone().or_else(|| cookie.clone()) else {
-            return Self::unauthorized();
-        };
-        match state.owner().authenticate(&token).await {
-            Ok(true) => {}
-            Ok(false) => return Self::unauthorized(),
-            Err(error) => return ApiError::internal(&error).into_response(),
-        }
-        if bearer.is_none() && !matches!(method, Method::GET | Method::HEAD) {
-            let host = request.headers().get(header::HOST).and_then(|value| value.to_str().ok()).unwrap_or_default();
-            let origin = request.headers().get(header::ORIGIN).and_then(|value| value.to_str().ok());
-            if origin != Some(format!("http://{host}").as_str()) {
-                return ApiError::new(StatusCode::FORBIDDEN, models::ErrorKind::Forbidden, "the origin of the request is not the daemon").into_response();
-            }
-        }
-        next.run(request).await
-    }
-
-    async fn setup_status(State(state): State<Arc<DaemonState>>) -> Response {
-        match state.owner().initialized().await {
-            Ok(initialized) => Json(json!({ "initialized": initialized })).into_response(),
-            Err(error) => ApiError::internal(&error).into_response(),
-        }
-    }
-
-    async fn setup(State(state): State<Arc<DaemonState>>, Json(body): Json<LoginBody>) -> Response {
-        if body.name.is_empty() || body.password.len() < 8 {
-            return ApiError::invalid_request("the owner name must not be empty and the password must have at least 8 bytes").into_response();
-        }
-        match state.owner().setup(&body.name, &body.password).await {
-            Ok(true) => StatusCode::NO_CONTENT.into_response(),
-            Ok(false) => ApiError::conflict("the owner is already registered").into_response(),
-            Err(error) => ApiError::internal(&error).into_response(),
-        }
-    }
-
-    async fn login(State(state): State<Arc<DaemonState>>, headers: HeaderMap, Json(body): Json<LoginBody>) -> Response {
-        let token = match state.owner().login(&body.name, &body.password).await {
-            Ok(Some(token)) => token,
-            Ok(None) => return ApiError::new(StatusCode::UNAUTHORIZED, models::ErrorKind::Unauthorized, "the name or password is wrong").into_response(),
-            Err(error) => return ApiError::internal(&error).into_response(),
-        };
-        if headers.get("x-axus-transport").and_then(|value| value.to_str().ok()) == Some("bearer") {
-            return Json(json!({ "token": token })).into_response();
-        }
-        let cookie = if state.conf.web.insecure_cookie {
-            format!("axus_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000")
-        } else {
-            format!("__Host-axus_session={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000")
-        };
-        (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
-    }
-
-    async fn logout(State(state): State<Arc<DaemonState>>, cookies: CookieJar, headers: HeaderMap) -> Response {
-        let bearer = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .map(str::to_string);
-        let cookie = cookies
-            .get("__Host-axus_session")
-            .or_else(|| cookies.get("axus_session"))
-            .map(|cookie| cookie.value().to_string());
-        if let Some(token) = bearer.or(cookie)
-            && let Err(error) = state.owner().logout(&token).await
-        {
-            return ApiError::internal(&error).into_response();
-        }
-        let cookie = if state.conf.web.insecure_cookie {
-            "axus_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
-        } else {
-            "__Host-axus_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
-        };
-        (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
-    }
-
-    fn unauthorized() -> Response {
-        ApiError::new(StatusCode::UNAUTHORIZED, models::ErrorKind::Unauthorized, "a session is required").into_response()
     }
 
     async fn no_route() -> ApiError {
@@ -892,55 +697,6 @@ impl ApiServer {
         }
         Ok((start, end.min(size - 1)))
     }
-
-    fn static_router(dir: PathBuf, api: axum::Router) -> axum::Router {
-        let api = Arc::new(api);
-        let files = Arc::new(dir);
-        axum::Router::new().fallback(move |request: Request| {
-            let api = api.clone();
-            let files = files.clone();
-            async move {
-                if request.uri().path().starts_with("/api") {
-                    return api
-                        .as_ref()
-                        .clone()
-                        .oneshot(request)
-                        .await
-                        .unwrap_or_else(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response());
-                }
-                let relative = request.uri().path().trim_start_matches('/');
-                let mut resolved = files.as_ref().clone();
-                for component in std::path::Path::new(relative).components() {
-                    if let std::path::Component::Normal(part) = component {
-                        resolved.push(part);
-                    }
-                }
-                let target = if resolved.is_file() { resolved } else { files.join("index.html") };
-                match tokio::fs::read(&target).await {
-                    Ok(bytes) => ([(header::CONTENT_TYPE, Self::content_type(&target))], bytes).into_response(),
-                    Err(error) => (StatusCode::NOT_FOUND, error.to_string()).into_response(),
-                }
-            }
-        })
-    }
-
-    fn content_type(path: &std::path::Path) -> &'static str {
-        match path.extension().and_then(|extension| extension.to_str()).unwrap_or_default() {
-            "html" => "text/html; charset=utf-8",
-            "js" => "text/javascript; charset=utf-8",
-            "mjs" => "text/javascript; charset=utf-8",
-            "css" => "text/css; charset=utf-8",
-            "json" => "application/json",
-            "svg" => "image/svg+xml",
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "ico" => "image/x-icon",
-            "woff" => "font/woff",
-            "woff2" => "font/woff2",
-            "map" => "application/json",
-            _ => "application/octet-stream",
-        }
-    }
 }
 
 #[cfg(test)]
@@ -956,6 +712,7 @@ mod tests {
     use serde_json::{Value, json};
     use tempfile::TempDir;
     use testresult::TestResult;
+    use tower::ServiceExt as _;
 
     use crate::config::{ApiConfig, CoreConfig, DaemonConfig, LoggingConfig, P2pConfig, StorageConfig, WebConfig};
 
@@ -1407,6 +1164,63 @@ mod tests {
             .header(http::header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::empty())?;
         assert_eq!(daemon.send_raw(request).await?.status(), StatusCode::OK);
+        daemon.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_bearer_logout_revokes_the_token() -> TestResult {
+        let daemon = TestDaemon::start().await?;
+        let response = daemon
+            .send_raw(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/session")
+                    .header("host", "localhost")
+                    .header(CONTENT_TYPE, "application/json")
+                    .header("x-axus-transport", "bearer")
+                    .body(Body::from(serde_json::to_vec(&json!({"name": "owner", "password": "password123"}))?))?,
+            )
+            .await?;
+        let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
+        let token = value["token"].as_str().unwrap().to_string();
+        let bearer = |method: &str, uri: &str| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("host", "localhost")
+                .header(http::header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(daemon.send_raw(bearer("GET", "/api/v1/publications")).await?.status(), StatusCode::OK);
+        let logout = daemon.send_raw(bearer("DELETE", "/api/v1/auth/session")).await?;
+        assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+        assert!(logout.headers()[http::header::SET_COOKIE].to_str()?.contains("Max-Age=0"));
+        assert_eq!(daemon.send_raw(bearer("GET", "/api/v1/publications")).await?.status(), StatusCode::UNAUTHORIZED);
+        // The cookie session of `setup_and_login` is a different session and stays valid.
+        let (status, _) = daemon.get_json("/api/v1/publications").await?;
+        assert_eq!(status, StatusCode::OK);
+        daemon.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn requests_without_a_session_are_unauthorized_on_every_protected_route() -> TestResult {
+        let daemon = TestDaemon::start_bare().await?;
+        for (method, uri) in [
+            ("GET", "/api/v1/publications"),
+            ("POST", "/api/v1/publications"),
+            ("GET", "/api/v1/subscriptions"),
+            ("GET", "/api/v1/library/roots"),
+            ("PUT", "/api/v1/publications/x/content"),
+            ("GET", "/api/v1/subscriptions/x/content"),
+            ("GET", "/api/v1/unknown"),
+        ] {
+            let (status, value) = daemon.request_raw_json(method, uri, &json!({})).await?;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
+            assert_eq!(value["kind"], "Unauthorized");
+        }
         daemon.stop().await;
         Ok(())
     }

@@ -4,7 +4,7 @@ use testresult::TestResult;
 
 use crate::{
     engine::{Engine, EngineOption},
-    model::{AppendContentResult, PublicationStatus},
+    model::{AppendContentResult, PublicationRemoveResult, PublicationStatus},
     test_support::Watchdog,
 };
 
@@ -200,6 +200,52 @@ async fn a_library_source_that_escapes_or_is_not_a_regular_file_creates_nothing(
     let unknown = harness.publications().create_from_library("unknown", "a.bin").await.unwrap_err();
     assert_eq!(unknown.kind(), &ErrorKind::NotFound);
     assert_eq!(harness.count().await?, 0);
+    harness.engine.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_and_a_removal_are_reported_through_the_service() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let harness = Harness::start(dir.path(), Harness::limited(None)).await?;
+
+    let publication = harness.publications().create_upload("a.bin", 3).await?;
+    assert_eq!(publication.status, PublicationStatus::Receiving);
+    assert!(publication.root_hash.is_none(), "nothing is committed before the content arrives");
+    assert_eq!(
+        harness.publications().append_content(&publication.id, 0, Bytes::from_static(b"abc")).await?,
+        AppendContentResult::Accepted { received_bytes: 3 }
+    );
+    harness.wait_committed(&publication.id).await?;
+    let committed = harness.publications().get(&publication.id).await?.expect("the publication exists");
+    assert!(committed.root_hash.is_some(), "a commit is observable as the root hash of a committed publication");
+
+    assert_eq!(harness.publications().remove(&publication.id).await?, PublicationRemoveResult::Removed);
+    assert!(
+        harness.publications().get(&publication.id).await?.is_none(),
+        "a removal is observable as the absence of the publication"
+    );
+    assert_eq!(harness.publications().remove(&publication.id).await?, PublicationRemoveResult::NotFound);
+    harness.engine.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_canceled_upload_leaves_no_committed_publication() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let harness = Harness::start(dir.path(), Harness::limited(None)).await?;
+
+    let publication = harness.publications().create_upload("a.bin", 6).await?;
+    harness.publications().append_content(&publication.id, 0, Bytes::from_static(b"abc")).await?;
+    assert!(harness.publications().cancel(&publication.id).await?);
+    assert!(
+        harness.publications().list().await?.iter().all(|p| p.status != PublicationStatus::Committed),
+        "no publication is committed"
+    );
+    assert_eq!(
+        harness.publications().append_content(&publication.id, 3, Bytes::from_static(b"def")).await?,
+        AppendContentResult::NotReceiving
+    );
     harness.engine.shutdown().await;
     Ok(())
 }

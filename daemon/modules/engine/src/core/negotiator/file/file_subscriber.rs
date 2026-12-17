@@ -136,7 +136,7 @@ mod tests {
         tsid::{TsidProvider, TsidProviderImpl},
     };
 
-    use crate::{base::runtime::Shutdown as _, core::negotiator::file::FilePublisher, prelude::*, test_support::TEST_WATCHDOG};
+    use crate::{base::runtime::Shutdown as _, prelude::*, service::publication::TestFilePublisher as FilePublisher, test_support::TEST_WATCHDOG};
 
     use super::{FileSubscriber, SubscribedFile, SubscribedFileStatus};
 

@@ -30,9 +30,8 @@ use crate::{
     core::{
         identity::NodeIdentity,
         negotiator::{
-            FileExchanger, FileExchangerIntervals, FileExchangerOption, FilePublisher, FileSubscriber, NodeFinder, NodeFinderLocationFinder, NodeFinderOption,
-            NodeFinderProfileLocationFinder, NodeFinderRepo, NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore,
-            ProvidedBlockSet,
+            FileExchanger, FileExchangerIntervals, FileExchangerOption, FileSubscriber, NodeFinder, NodeFinderLocationFinder, NodeFinderOption, NodeFinderProfileLocationFinder,
+            NodeFinderRepo, NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore, ProvidedBlockSet,
         },
         session::{
             SessionAccepter, SessionConnector,
@@ -173,11 +172,9 @@ pub struct Engine {
 struct Components {
     auth: AuthService,
     library: LibraryService,
-    file_publisher: Arc<FilePublisher>,
+    publications: PublicationService,
     file_subscriber: Arc<FileSubscriber>,
-    staging_dir: PathBuf,
     download_dir: PathBuf,
-    max_upload_size: Option<u64>,
     node_finder: Arc<NodeFinder>,
     profile_store: Arc<ProfileStore>,
     profile_exchanger: Arc<ProfileExchanger>,
@@ -196,7 +193,7 @@ impl Engine {
                 auth: components.auth,
                 library: components.library.clone(),
                 node: NodeService::new(components.node_finder.clone()),
-                publications: PublicationService::new(components.file_publisher, components.library.clone(), components.staging_dir, components.max_upload_size),
+                publications: components.publications,
                 subscriptions: SubscriptionService::new(components.file_subscriber, components.download_dir),
                 profiles: ProfileService::new(components.profile_store.clone(), components.profile_exchanger.clone()),
                 #[cfg(test)]
@@ -311,8 +308,17 @@ impl Engine {
         let tsid_provider = Arc::new(Mutex::new(TsidProviderImpl::new(SharedClock(clock.clone()), ChaCha20Rng::from_rng(&mut *rng.lock()), 8)));
         // The feature state opens before the exchanger that serves it and closes after it.
         let file_dir = state_dir.join("file_exchanger");
-        let file_publisher = FilePublisher::new(&file_dir.join("file_publisher"), tsid_provider.clone(), clock.clone(), sleeper.clone()).await?;
-        sequence.register("publication", file_publisher.clone());
+        let publications = PublicationService::open(
+            &file_dir.join("file_publisher"),
+            tsid_provider.clone(),
+            clock.clone(),
+            sleeper.clone(),
+            library.clone(),
+            staging_dir.clone(),
+            option.max_upload_size,
+        )
+        .await?;
+        sequence.register("publication", publications.closer());
         #[cfg(test)]
         Self::inject_failure(deps, StartupStage::Publication)?;
         let file_subscriber = FileSubscriber::new(&file_dir.join("file_subscriber"), tsid_provider, clock.clone(), sleeper.clone()).await?;
@@ -320,7 +326,7 @@ impl Engine {
         #[cfg(test)]
         Self::inject_failure(deps, StartupStage::Subscription)?;
 
-        let provided = Arc::new(ProvidedBlockSet::new(vec![file_publisher.clone(), file_subscriber.clone()]));
+        let provided = Arc::new(ProvidedBlockSet::new(vec![publications.provided_blocks(), file_subscriber.clone()]));
         let file_exchanger = Arc::new(
             FileExchanger::new(
                 session_connector.clone(),
@@ -358,11 +364,9 @@ impl Engine {
         Ok(Components {
             auth,
             library,
-            file_publisher,
+            publications,
             file_subscriber,
-            staging_dir,
             download_dir,
-            max_upload_size: option.max_upload_size,
             node_finder,
             profile_store,
             profile_exchanger,

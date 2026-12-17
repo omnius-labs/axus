@@ -24,9 +24,12 @@ use crate::{
     model::{AppendContentResult, PublicationRemoveResult},
 };
 
+use crate::prelude::*;
+
 use super::{
+    model::{PublishedCommittedBlock, PublishedCommittedFile, PublishedUncommittedBlock, PublishedUncommittedFile, PublishedUncommittedFileStatus},
     repo::{FilePublisherRepo, PublicationRecord},
-    *,
+    util,
 };
 
 pub enum PublicationView {
@@ -637,6 +640,9 @@ impl FilePublisherStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::runtime::Shutdown as _;
+    use crate::generated::axus::file::MerkleLayer;
+    use crate::service::publication::{publisher::FilePublisher, task_encoder::TaskEncoder};
     use chrono::Utc;
     use omnius_core_base::{
         clock::{Clock, ClockUtc},

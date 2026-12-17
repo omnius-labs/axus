@@ -145,6 +145,7 @@ mod tests {
         model::NodeProfile,
         prelude::*,
         protocol::file::ExchangeMessageCodec,
+        service::publication::TestFilePublisher as FilePublisher,
         test_support::{TEST_WATCHDOG, Watchdog},
     };
 

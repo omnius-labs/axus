@@ -1,9 +1,25 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
+mod model;
+mod publisher;
+mod repo;
+mod store;
+mod task_encoder;
+mod util;
+
+use chrono::Utc;
+use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 use tokio_util::bytes::Bytes;
 
+#[cfg(test)]
+pub(crate) use self::publisher::FilePublisher as TestFilePublisher;
+use self::{publisher::FilePublisher, store::PublicationView};
 use crate::{
-    core::negotiator::{FilePublisher, PublicationView},
+    base::runtime::Shutdown,
+    core::negotiator::ProvidedBlocks,
     generated::axus::file::MAX_BLOCK_LENGTH,
     model::{AppendContentResult, Publication, PublicationRemoveResult},
     prelude::*,
@@ -11,6 +27,10 @@ use crate::{
 };
 
 /// Imports files to publish and reports their progress until they are committed.
+///
+/// The service owns the encoding and the stored publications. Two outcomes are the ones a Profile update will follow: a commit
+/// is the moment [`Self::get`] and [`Self::list`] report a [`Publication`] with a root hash, and a removal is
+/// [`PublicationRemoveResult::Removed`]. A canceled import never reaches the first.
 #[derive(Clone)]
 pub struct PublicationService {
     file_publisher: Arc<FilePublisher>,
@@ -20,13 +40,33 @@ pub struct PublicationService {
 }
 
 impl PublicationService {
-    pub(crate) fn new(file_publisher: Arc<FilePublisher>, library: LibraryService, staging_dir: PathBuf, max_upload_size: Option<u64>) -> Self {
-        Self {
+    /// Opens the publication state under `state_dir` and starts encoding what it still holds.
+    pub(crate) async fn open(
+        state_dir: &Path,
+        tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
+        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        sleeper: Arc<dyn Sleeper + Send + Sync>,
+        library: LibraryService,
+        staging_dir: PathBuf,
+        max_upload_size: Option<u64>,
+    ) -> Result<Self> {
+        let file_publisher = FilePublisher::new(state_dir, tsid_provider, clock, sleeper).await?;
+        Ok(Self {
             file_publisher,
             library,
             staging_dir,
             max_upload_size,
-        }
+        })
+    }
+
+    /// The committed blocks this service holds, for the exchange workers that serve them.
+    pub(crate) fn provided_blocks(&self) -> Arc<dyn ProvidedBlocks> {
+        self.file_publisher.clone()
+    }
+
+    /// Stops encoding and closes the publication state.
+    pub(crate) fn closer(&self) -> Arc<dyn Shutdown + Send + Sync> {
+        self.file_publisher.clone()
     }
 
     /// Declares an upload of `size` bytes named `file_name`. The content follows through [`Self::append_content`],

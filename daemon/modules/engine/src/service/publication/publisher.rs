@@ -1,6 +1,8 @@
-use super::*;
+use super::store::PublicationView;
+use super::{model::PublishedUncommittedFile, store::FilePublisherStore, task_encoder::TaskEncoder};
 use crate::{
     base::runtime::Shutdown,
+    core::negotiator::ProvidedBlocks,
     model::{AppendContentResult, PublicationRemoveResult},
     prelude::*,
 };
@@ -11,16 +13,9 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use parking_lot::Mutex;
 use std::{collections::HashSet, path::Path, sync::Arc};
 use tokio_util::bytes::Bytes;
-mod repo;
-mod store;
-mod task_encoder;
-mod util;
-use self::{store::FilePublisherStore, task_encoder::TaskEncoder};
-
-pub use self::store::PublicationView;
 
 pub struct FilePublisher {
-    store: Arc<FilePublisherStore>,
+    pub(super) store: Arc<FilePublisherStore>,
     task_encoder: Arc<TaskEncoder>,
 }
 

@@ -40,6 +40,7 @@ use crate::{
     },
     model::{NodeFinderIntervals, NodeProfile},
     prelude::*,
+    service::{node::NodeService, profile::ProfileService, publication::PublicationService, subscription::SubscriptionService},
 };
 
 /// What a caller chooses when it starts an [`Engine`]. The listener, state directory and the node identity are not options.
@@ -144,10 +145,14 @@ impl ShutdownSequence {
 /// Features reach the node through the services this type hands out. Stopping the engine stops the exchange workers
 /// before the lookup they use, and closes the stores last.
 pub struct Engine {
+    #[cfg(test)]
     pub(crate) node_finder: Arc<NodeFinder>,
-    pub(crate) file_exchanger: Arc<FileExchanger>,
+    #[cfg(test)]
     pub(crate) profile_store: Arc<ProfileStore>,
-    pub(crate) profile_exchanger: Arc<ProfileExchanger>,
+    node: NodeService,
+    publications: PublicationService,
+    subscriptions: SubscriptionService,
+    profiles: ProfileService,
     shutdown_sequence: ShutdownSequence,
     stopped: AtomicBool,
 }
@@ -170,10 +175,14 @@ impl Engine {
         let mut sequence = ShutdownSequence::default();
         match Self::assemble(state_dir, listen_addr, option, &deps, &mut sequence).await {
             Ok(components) => Ok(Self {
+                node: NodeService::new(components.node_finder.clone()),
+                publications: PublicationService::new(components.file_exchanger.clone()),
+                subscriptions: SubscriptionService::new(components.file_exchanger.clone()),
+                profiles: ProfileService::new(components.profile_store.clone(), components.profile_exchanger.clone()),
+                #[cfg(test)]
                 node_finder: components.node_finder,
-                file_exchanger: components.file_exchanger,
+                #[cfg(test)]
                 profile_store: components.profile_store,
-                profile_exchanger: components.profile_exchanger,
                 shutdown_sequence: sequence,
                 stopped: AtomicBool::new(false),
             }),
@@ -339,6 +348,23 @@ impl Engine {
         Ok(())
     }
 
+    /// The local node's identity as other nodes see it.
+    pub fn node(&self) -> &NodeService {
+        &self.node
+    }
+
+    pub fn publications(&self) -> &PublicationService {
+        &self.publications
+    }
+
+    pub fn subscriptions(&self) -> &SubscriptionService {
+        &self.subscriptions
+    }
+
+    pub fn profiles(&self) -> &ProfileService {
+        &self.profiles
+    }
+
     /// The names of the stop steps in the order they run.
     #[cfg(test)]
     pub(crate) fn stop_order(&self) -> Vec<&'static str> {
@@ -360,10 +386,25 @@ mod tests {
 
     use async_trait::async_trait;
     use parking_lot::Mutex;
-    use rand::{Rng as _, SeedableRng as _, rngs::ChaCha20Rng};
+    use rand::{Rng as _, rngs::ChaCha20Rng};
     use testresult::TestResult;
 
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
+
+    use omnius_core_base::clock::ClockUtc;
+
+    use crate::{
+        base::connection::{ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+        core::{
+            identity::NodeIdentity,
+            session::{
+                SessionConnector,
+                model::{SessionOption, SessionType},
+            },
+        },
+        model::{AppendContentResult, PublicationStatus, SubscriptionStatus},
+        test_support::{TEST_WATCHDOG, Watchdog},
+    };
 
     use super::*;
 
@@ -508,6 +549,136 @@ mod tests {
         let first = EngineDependencies::production();
         let second = EngineDependencies::production();
         assert_ne!(first.rng.lock().next_u64(), second.rng.lock().next_u64());
+        Ok(())
+    }
+
+    fn fast_option(bootstrap_node_profiles: Vec<NodeProfile>) -> EngineOption {
+        EngineOption {
+            bootstrap_node_profiles,
+            node_finder_intervals: NodeFinderIntervals {
+                connect: std::time::Duration::from_millis(100),
+                compute: std::time::Duration::from_millis(100),
+                communicate: std::time::Duration::from_millis(500),
+                lookup: std::time::Duration::from_millis(100),
+            },
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_engines_exchange_a_file_without_an_http_server() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let publisher = Engine::start(dir.path().join("publisher"), "127.0.0.1:0", fast_option(vec![])).await?;
+        let subscriber = Engine::start(dir.path().join("subscriber"), "127.0.0.1:0", fast_option(vec![publisher.node().my_node_profile()])).await?;
+
+        let content: Vec<u8> = (0..300_000_u32).map(|i| (i % 253) as u8).collect();
+        let staging = dir.path().join("staging");
+        let publication = publisher.publications().create(&staging, "shared.bin", content.len() as i64).await?;
+        let accepted = publisher.publications().append_content(&publication.id, 0, content.clone().into()).await?;
+        assert_eq!(
+            accepted,
+            AppendContentResult::Accepted {
+                received_bytes: content.len() as i64
+            }
+        );
+
+        let committed = Arc::new(Mutex::new(None));
+        Watchdog::wait_for("the publication commits", || {
+            let (publisher, id, committed) = (publisher.publications().clone(), publication.id.clone(), committed.clone());
+            async move {
+                match publisher.get(&id).await.unwrap() {
+                    Some(publication) if publication.status == PublicationStatus::Committed => {
+                        *committed.lock() = publication.root_hash;
+                        true
+                    }
+                    _ => false,
+                }
+            }
+        })
+        .await?;
+        let root_hash = committed.lock().take().expect("a committed publication has a root hash");
+
+        let output_dir = dir.path().join("downloads");
+        std::fs::create_dir_all(&output_dir)?;
+        let output = output_dir.join("shared.bin");
+        let id = subscriber.subscriptions().subscribe(&root_hash, output.to_str().unwrap()).await?;
+        Watchdog::wait_for("the subscription completes", || {
+            let (subscriptions, id) = (subscriber.subscriptions().clone(), id.clone());
+            async move {
+                subscriptions
+                    .find(&id)
+                    .await
+                    .unwrap()
+                    .is_some_and(|subscription| subscription.status == SubscriptionStatus::Completed)
+            }
+        })
+        .await?;
+        assert_eq!(std::fs::read(&output)?, content);
+        let subscription = subscriber.subscriptions().find(&id).await?.unwrap();
+        assert_eq!(subscription.block_count_downloaded, subscription.block_count_total);
+
+        subscriber.shutdown().await;
+        publisher.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_engines_fetch_a_signed_profile_without_an_http_server() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let owner = Engine::start(dir.path().join("owner"), "127.0.0.1:0", fast_option(vec![])).await?;
+        let owner_profile = owner.profiles().active().await?.expect("a fresh node has an active profile");
+        let seeker = Engine::start(dir.path().join("seeker"), "127.0.0.1:0", fast_option(vec![owner.node().my_node_profile()])).await?;
+
+        let fetched = Arc::new(Mutex::new(None));
+        Watchdog::wait_for("the seeker fetches the owner's profile", || {
+            let (profiles, id, fetched) = (seeker.profiles().clone(), owner_profile.id().clone(), fetched.clone());
+            async move {
+                match profiles.fetch(&id).await {
+                    Ok(profile) => {
+                        *fetched.lock() = Some(profile);
+                        true
+                    }
+                    Err(_) => false,
+                }
+            }
+        })
+        .await?;
+        assert_eq!(fetched.lock().take(), Some(owner_profile.clone()));
+        assert_eq!(seeker.profiles().stored(owner_profile.id()).await?, Some(owner_profile));
+
+        seeker.shutdown().await;
+        owner.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn both_exchanges_share_the_node_identity_and_listener_of_one_engine() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::start(dir.path().join("node"), "127.0.0.1:0", fast_option(vec![])).await?;
+        let node_profile = engine.node().my_node_profile();
+        assert_eq!(node_profile.addrs().len(), 1, "one listener is advertised");
+
+        let signer = NodeIdentity::load_or_create(dir.path().join("client").as_path()).await?.signer();
+        let connector = SessionConnector::new(
+            Arc::new(
+                ConnectionTcpConnectorImpl::new(TcpProxyOption {
+                    typ: TcpProxyType::None,
+                    addr: None,
+                })
+                .await?,
+            ),
+            signer,
+            Arc::new(ClockUtc),
+            Arc::new(Mutex::new(ChaCha20Rng::seed_from_u64(1))),
+            SessionOption::default(),
+        );
+        let addr = &node_profile.addrs()[0];
+        let files = tokio::time::timeout(TEST_WATCHDOG, connector.connect(addr, &SessionType::FileExchanger)).await??;
+        let profiles = tokio::time::timeout(TEST_WATCHDOG, connector.connect(addr, &SessionType::ProfileExchanger)).await??;
+        assert_eq!(files.cert.public_key, profiles.cert.public_key, "both uses present the same node identity");
+        assert_eq!(files.address, profiles.address);
+
+        engine.shutdown().await;
         Ok(())
     }
 }

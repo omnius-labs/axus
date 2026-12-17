@@ -1,3 +1,8 @@
+pub mod node;
+pub mod profile;
+pub mod publication;
+pub mod subscription;
+
 use std::path::Path;
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
@@ -5,14 +10,12 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use tokio_util::bytes::Bytes;
 
 use crate::{
-    core::negotiator::PublicationView,
     engine::{Engine, EngineOption},
-    generated::axus::file::MAX_BLOCK_LENGTH,
     model::{AppendContentResult, NodeProfile, Profile, ProfileDraft, ProfileId, Publication, PublicationRemoveResult, Subscription},
     prelude::*,
 };
 
-/// The previous entry point. It forwards to [`Engine`] until callers move to the feature services.
+/// The previous entry point. It forwards to [`Engine`] and its services until callers move to them.
 pub struct AxusService {
     engine: Engine,
 }
@@ -27,91 +30,51 @@ impl AxusService {
     }
 
     pub async fn create_publication(&self, staging_dir: &std::path::Path, file_name: &str, size: i64) -> Result<Publication> {
-        let file = self
-            .engine
-            .file_exchanger
-            .file_publisher()
-            .create_publication(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
-            .await?;
-        Ok(Publication::from_uncommitted(file))
+        self.engine.publications().create(staging_dir, file_name, size).await
     }
 
     pub async fn create_library_publication(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64) -> Result<Publication> {
-        let file = self
-            .engine
-            .file_exchanger
-            .file_publisher()
-            .import_library(file_path, file_name, size, modified_at, MAX_BLOCK_LENGTH)
-            .await?;
-        Ok(Publication::from_uncommitted(file))
+        self.engine.publications().create_from_library(file_path, file_name, size, modified_at).await
     }
 
     pub async fn append_publication_content(&self, id: &str, offset: i64, bytes: Bytes) -> Result<AppendContentResult> {
-        self.engine.file_exchanger.file_publisher().append_content(id, offset, bytes).await
+        self.engine.publications().append_content(id, offset, bytes).await
     }
 
     pub async fn get_publication(&self, id: &str) -> Result<Option<Publication>> {
-        let Some(view) = self.engine.file_exchanger.file_publisher().get_publication(id).await? else {
-            return Ok(None);
-        };
-        Ok(Some(Self::publication_from_view(view)))
+        self.engine.publications().get(id).await
     }
 
     pub async fn list_publications(&self) -> Result<Vec<Publication>> {
-        Ok(self
-            .engine
-            .file_exchanger
-            .file_publisher()
-            .list_publications()
-            .await?
-            .into_iter()
-            .map(Self::publication_from_view)
-            .collect())
+        self.engine.publications().list().await
     }
 
     pub async fn cancel_publication(&self, id: &str) -> Result<bool> {
-        self.engine.file_exchanger.file_publisher().cancel_publication(id).await
+        self.engine.publications().cancel(id).await
     }
 
     pub async fn remove_publication(&self, id: &str) -> Result<PublicationRemoveResult> {
-        self.engine.file_exchanger.file_publisher().remove_publication(id).await
-    }
-
-    fn publication_from_view(view: PublicationView) -> Publication {
-        match view {
-            PublicationView::Uncommitted(file) => Publication::from_uncommitted(file),
-            PublicationView::Committed(record, _file) => {
-                Publication::from_committed(record.publication_id, record.file_name, record.size, record.root_hash, record.created_at, record.updated_at)
-            }
-        }
+        self.engine.publications().remove(id).await
     }
 
     pub async fn subscribe(&self, root_hash: &OmniHash, output_path: &str) -> Result<String> {
-        self.engine.file_exchanger.file_subscriber().subscribe(root_hash, output_path, None, 0).await
+        self.engine.subscriptions().subscribe(root_hash, output_path).await
     }
 
     pub async fn find_subscription(&self, id: &str) -> Result<Option<Subscription>> {
-        Ok(self.engine.file_exchanger.file_subscriber().find_file(id).await?.map(Subscription::from))
+        self.engine.subscriptions().find(id).await
     }
 
     pub async fn list_subscriptions(&self) -> Result<Vec<Subscription>> {
-        Ok(self
-            .engine
-            .file_exchanger
-            .file_subscriber()
-            .list_files()
-            .await?
-            .into_iter()
-            .map(Subscription::from)
-            .collect())
+        self.engine.subscriptions().list().await
     }
 
     pub async fn cancel_subscription(&self, id: &str) -> Result<()> {
-        self.engine.file_exchanger.file_subscriber().cancel(id).await
+        self.engine.subscriptions().cancel(id).await
     }
 
     pub async fn remove_subscription(&self, id: &str) -> Result<()> {
-        self.engine.file_exchanger.file_subscriber().remove(id).await
+        self.engine.subscriptions().remove(id).await
     }
 
     pub async fn shutdown(&self) {
@@ -119,41 +82,39 @@ impl AxusService {
     }
 
     pub fn my_node_profile(&self) -> NodeProfile {
-        self.engine.node_finder.my_node_profile()
+        self.engine.node().my_node_profile()
     }
 
     pub async fn create_profile(&self, name: &str) -> Result<Profile> {
-        let profile = self.engine.profile_store.create(name).await?;
-        self.engine.profile_exchanger.refresh_provided().await?;
-        Ok(profile)
+        self.engine.profiles().create(name).await
     }
 
     pub async fn list_profiles(&self) -> Result<Vec<Profile>> {
-        self.engine.profile_store.list().await
+        self.engine.profiles().list().await
     }
 
     pub async fn get_profile(&self, id: &ProfileId) -> Result<Option<Profile>> {
-        self.engine.profile_store.get(id).await
+        self.engine.profiles().get(id).await
     }
 
     pub async fn active_profile(&self) -> Result<Option<Profile>> {
-        self.engine.profile_store.active().await
+        self.engine.profiles().active().await
     }
 
     pub async fn activate_profile(&self, id: &ProfileId) -> Result<()> {
-        self.engine.profile_store.activate(id).await
+        self.engine.profiles().activate(id).await
     }
 
     pub async fn update_profile(&self, id: &ProfileId, draft: ProfileDraft) -> Result<Profile> {
-        self.engine.profile_store.update(id, draft).await
+        self.engine.profiles().update(id, draft).await
     }
 
     pub async fn fetch_profile(&self, id: &ProfileId) -> Result<Profile> {
-        self.engine.profile_exchanger.fetch(id).await
+        self.engine.profiles().fetch(id).await
     }
 
     pub async fn stored_profile(&self, id: &ProfileId) -> Result<Option<Profile>> {
-        self.engine.profile_exchanger.stored(id).await
+        self.engine.profiles().stored(id).await
     }
 }
 

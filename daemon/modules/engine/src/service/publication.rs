@@ -1,0 +1,76 @@
+use std::{path::Path, sync::Arc};
+
+use tokio_util::bytes::Bytes;
+
+use crate::{
+    core::negotiator::{FileExchanger, PublicationView},
+    generated::axus::file::MAX_BLOCK_LENGTH,
+    model::{AppendContentResult, Publication, PublicationRemoveResult},
+    prelude::*,
+};
+
+/// Imports files to publish and reports their progress until they are committed.
+#[derive(Clone)]
+pub struct PublicationService {
+    file_exchanger: Arc<FileExchanger>,
+}
+
+impl PublicationService {
+    pub(crate) fn new(file_exchanger: Arc<FileExchanger>) -> Self {
+        Self { file_exchanger }
+    }
+
+    pub async fn create(&self, staging_dir: &Path, file_name: &str, size: i64) -> Result<Publication> {
+        let file = self
+            .file_exchanger
+            .file_publisher()
+            .create_publication(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
+            .await?;
+        Ok(Publication::from_uncommitted(file))
+    }
+
+    pub async fn create_from_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64) -> Result<Publication> {
+        let file = self
+            .file_exchanger
+            .file_publisher()
+            .import_library(file_path, file_name, size, modified_at, MAX_BLOCK_LENGTH)
+            .await?;
+        Ok(Publication::from_uncommitted(file))
+    }
+
+    pub async fn append_content(&self, id: &str, offset: i64, bytes: Bytes) -> Result<AppendContentResult> {
+        self.file_exchanger.file_publisher().append_content(id, offset, bytes).await
+    }
+
+    pub async fn get(&self, id: &str) -> Result<Option<Publication>> {
+        Ok(self.file_exchanger.file_publisher().get_publication(id).await?.map(Self::publication_from_view))
+    }
+
+    pub async fn list(&self) -> Result<Vec<Publication>> {
+        Ok(self
+            .file_exchanger
+            .file_publisher()
+            .list_publications()
+            .await?
+            .into_iter()
+            .map(Self::publication_from_view)
+            .collect())
+    }
+
+    pub async fn cancel(&self, id: &str) -> Result<bool> {
+        self.file_exchanger.file_publisher().cancel_publication(id).await
+    }
+
+    pub async fn remove(&self, id: &str) -> Result<PublicationRemoveResult> {
+        self.file_exchanger.file_publisher().remove_publication(id).await
+    }
+
+    fn publication_from_view(view: PublicationView) -> Publication {
+        match view {
+            PublicationView::Uncommitted(file) => Publication::from_uncommitted(file),
+            PublicationView::Committed(record, _file) => {
+                Publication::from_committed(record.publication_id, record.file_name, record.size, record.root_hash, record.created_at, record.updated_at)
+            }
+        }
+    }
+}

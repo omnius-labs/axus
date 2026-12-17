@@ -62,7 +62,7 @@ The Rust API changes for direct engine consumers. Migrate in-tree callers togeth
 | --- | --- | --- | --- |
 | [1](#s-1) | Separate feature values from store views |  | done |
 | [2](#s-2) | Extract engine construction and teardown |  | done |
-| [3](#s-3) | Expose feature services | 1, 2 | not started |
+| [3](#s-3) | Expose feature services | 1, 2 | done |
 | [4](#s-4) | Migrate daemon and test callers | 3 | not started |
 
 Run `cargo make test` in `daemon/` after each step. Keep the build green and update design references when their targets move.

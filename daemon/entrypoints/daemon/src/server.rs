@@ -1436,6 +1436,250 @@ mod tests {
         Ok(())
     }
 
+    /// Publishes `content` on one daemon and downloads it through another, returning both with the completed subscription ID.
+    async fn completed_transfer(name: &str, content: &[u8]) -> TestResult<(TestDaemon, TestDaemon, String)> {
+        let publisher = TestDaemon::start().await?;
+        let subscriber = TestDaemon::start_with(vec![publisher.state.service().my_node_profile().clone()], None, vec![]).await?;
+        let publication = publisher.create_publication(name, content.len()).await?;
+        let id = publication["id"].as_str().unwrap();
+        assert_eq!(publisher.put_chunk(id, 0, content, content.len()).await?.status(), StatusCode::OK);
+        let committed = publisher.wait_status(&format!("/api/v1/publications/{id}"), "Committed").await?;
+        let (status, subscription) = subscriber
+            .request_json("POST", "/api/v1/subscriptions", &json!({"rootHash": committed["rootHash"], "fileName": name}))
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{subscription}");
+        let id = subscription["id"].as_str().unwrap().to_string();
+        subscriber.wait_status(&format!("/api/v1/subscriptions/{id}"), "Completed").await?;
+        Ok((publisher, subscriber, id))
+    }
+
+    async fn body_json(response: axum::response::Response) -> TestResult<Value> {
+        let bytes = to_bytes(response.into_body(), usize::MAX).await?;
+        Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn malformed_upload_requests_are_rejected_with_the_contract_status() -> TestResult {
+        let daemon = TestDaemon::start().await?;
+        let publication = daemon.create_publication("bad.bin", 4).await?;
+        let id = publication["id"].as_str().unwrap();
+        let uri = format!("/api/v1/publications/{id}/content");
+        let put = |range: Option<&str>, body: &'static [u8], uri: &str| {
+            let mut builder = Request::builder().method("PUT").uri(uri).header("host", "localhost");
+            if let Some(range) = range {
+                builder = builder.header("content-range", range);
+            }
+            builder.body(Body::from(body)).unwrap()
+        };
+
+        // A missing or unparsable Content-Range is a malformed request.
+        for range in [None, Some("items 0-1/4"), Some("bytes 0-1"), Some("bytes a-1/4"), Some("bytes 3-1/4")] {
+            let response = daemon.send(put(range, b"ab", &uri)).await?;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{range:?}");
+            assert_eq!(body_json(response).await?["kind"], "InvalidRequest");
+        }
+        // The body must match the declared range in both directions.
+        let response = daemon.send(put(Some("bytes 0-3/4"), b"ab", &uri)).await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let response = daemon.send(put(Some("bytes 0-0/4"), b"ab", &uri)).await?;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body_json(response).await?["kind"], "PayloadTooLarge");
+        // The two bytes accepted above are kept, so a restart from offset zero conflicts and reports them.
+        let response = daemon.send(put(Some("bytes 0-4/5"), b"abcde", &uri)).await?;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(body_json(response).await?["receivedBytes"], 2);
+        // Content beyond the declared publication size is too large.
+        let response = daemon.send(put(Some("bytes 2-6/7"), b"cdefg", &uri)).await?;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        // Unknown publications are not found.
+        let response = daemon.send(put(Some("bytes 0-1/4"), b"ab", "/api/v1/publications/missing/content")).await?;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_json(response).await?["kind"], "NotFound");
+        daemon.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_short_upload_keeps_the_received_bytes_and_a_canceled_upload_conflicts() -> TestResult {
+        let daemon = TestDaemon::start().await?;
+        let publication = daemon.create_publication("short.bin", 4).await?;
+        let id = publication["id"].as_str().unwrap();
+        let uri = format!("/api/v1/publications/{id}");
+
+        // The declared range promises four bytes but the body carries two: the accepted bytes stay.
+        let request = Request::builder()
+            .method("PUT")
+            .uri(format!("{uri}/content"))
+            .header("host", "localhost")
+            .header("content-range", "bytes 0-3/4")
+            .body(Body::from(b"ab".to_vec()))?;
+        assert_eq!(daemon.send(request).await?.status(), StatusCode::BAD_REQUEST);
+        let (_, value) = daemon.get_json(&uri).await?;
+        assert_eq!(value["receivedBytes"], 2);
+        assert_eq!(value["status"], "Receiving");
+
+        // Resuming from the reported offset completes the upload.
+        let accepted = daemon.put_chunk(id, 2, b"cd", 4).await?;
+        assert_eq!(accepted.status(), StatusCode::OK);
+        daemon.wait_status(&uri, "Committed").await?;
+
+        // A committed publication no longer accepts content or cancellation.
+        let response = daemon.put_chunk(id, 4, b"e", 5).await?;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let (status, value) = daemon.request_json("POST", &format!("{uri}/cancel"), &json!({})).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{value}");
+
+        let canceled = daemon.create_publication("canceled.bin", 4).await?;
+        let canceled_id = canceled["id"].as_str().unwrap();
+        daemon.request_json("POST", &format!("/api/v1/publications/{canceled_id}/cancel"), &json!({})).await?;
+        let response = daemon.put_chunk(canceled_id, 0, b"ab", 4).await?;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let (status, _) = daemon.request("DELETE", &format!("/api/v1/publications/{id}"), Body::empty()).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = daemon.request("DELETE", "/api/v1/publications/missing", Body::empty()).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, value) = daemon.request_json("POST", "/api/v1/publications/missing/cancel", &json!({})).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{value}");
+        daemon.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn output_download_serves_full_ranged_and_revalidated_content() -> TestResult {
+        let content: Vec<u8> = (0..10_000_u32).map(|i| (i % 251) as u8).collect();
+        let (publisher, subscriber, id) = completed_transfer("out.bin", &content).await?;
+        let uri = format!("/api/v1/subscriptions/{id}/content");
+        let get = |headers: &[(&str, &str)]| {
+            let mut builder = Request::builder().uri(&uri).header("host", "localhost");
+            for (name, value) in headers {
+                builder = builder.header(*name, *value);
+            }
+            builder.body(Body::empty()).unwrap()
+        };
+
+        let response = subscriber.send(get(&[])).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers().clone();
+        assert_eq!(headers["content-length"], content.len().to_string());
+        assert_eq!(headers["accept-ranges"], "bytes");
+        assert_eq!(headers["content-type"], "application/octet-stream");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(headers["content-disposition"], "attachment; filename=\"out.bin\"");
+        let etag = headers["etag"].to_str()?.to_string();
+        assert!(etag.starts_with('"') && etag.ends_with('"'));
+        assert_eq!(to_bytes(response.into_body(), usize::MAX).await?.as_ref(), content.as_slice());
+
+        for (range, expected, content_range) in [
+            ("bytes=100-199", &content[100..200], "bytes 100-199/10000"),
+            ("bytes=9990-", &content[9990..], "bytes 9990-9999/10000"),
+            ("bytes=-5", &content[9995..], "bytes 9995-9999/10000"),
+            ("bytes=9000-99999", &content[9000..], "bytes 9000-9999/10000"),
+        ] {
+            let response = subscriber.send(get(&[("range", range)])).await?;
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT, "{range}");
+            assert_eq!(response.headers()["content-range"], content_range);
+            assert_eq!(response.headers()["content-length"], expected.len().to_string());
+            assert_eq!(to_bytes(response.into_body(), usize::MAX).await?.as_ref(), expected);
+        }
+        for range in ["bytes=10000-", "bytes=5-2", "items=0-1", "bytes=-0", "bytes=x-1"] {
+            let response = subscriber.send(get(&[("range", range)])).await?;
+            assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE, "{range}");
+            assert_eq!(body_json(response).await?["kind"], "InvalidRequest");
+        }
+
+        // A matching validator revalidates without a body; a different one returns the content.
+        let response = subscriber.send(get(&[("if-none-match", &etag)])).await?;
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(response.headers()["etag"], etag.as_str());
+        assert!(to_bytes(response.into_body(), usize::MAX).await?.is_empty());
+        let response = subscriber.send(get(&[("if-none-match", "\"other\"")])).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let (status, value) = subscriber.get_json("/api/v1/subscriptions/missing/content").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(value["kind"], "NotFound");
+        subscriber.stop().await;
+        publisher.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deleting_a_subscription_keeps_the_output_unless_requested() -> TestResult {
+        let content = b"delete output contract".to_vec();
+        let (publisher, subscriber, id) = completed_transfer("keep.bin", &content).await?;
+        let output = subscriber.state.conf.storage.download_dir.join("keep.bin");
+        assert_eq!(std::fs::read(&output)?, content);
+
+        let (status, _) = subscriber.request("DELETE", &format!("/api/v1/subscriptions/{id}"), Body::empty()).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(std::fs::read(&output)?, content, "the default deletion keeps the output");
+        let (status, _) = subscriber.get_json(&format!("/api/v1/subscriptions/{id}")).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _) = subscriber
+            .request("DELETE", &format!("/api/v1/subscriptions/{id}?deleteOutput=true"), Body::empty())
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "an unknown subscription is not found even with deleteOutput");
+        assert!(output.exists());
+        subscriber.stop().await;
+        publisher.stop().await;
+
+        let (publisher, subscriber, id) = completed_transfer("drop.bin", &content).await?;
+        let output = subscriber.state.conf.storage.download_dir.join("drop.bin");
+        assert!(output.exists());
+        let (status, _) = subscriber
+            .request("DELETE", &format!("/api/v1/subscriptions/{id}?deleteOutput=false"), Body::empty())
+            .await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(output.exists(), "deleteOutput=false keeps the output");
+        subscriber.stop().await;
+        publisher.stop().await;
+
+        let (publisher, subscriber, id) = completed_transfer("gone.bin", &content).await?;
+        let output = subscriber.state.conf.storage.download_dir.join("gone.bin");
+        let (status, _) = subscriber
+            .request("DELETE", &format!("/api/v1/subscriptions/{id}?deleteOutput=true"), Body::empty())
+            .await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(!output.exists(), "deleteOutput=true removes the output");
+        subscriber.stop().await;
+        publisher.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn subscription_cancellation_and_deletion_report_unknown_and_active_rows() -> TestResult {
+        let daemon = TestDaemon::start().await?;
+        let (status, value) = daemon.request_json("POST", "/api/v1/subscriptions/missing/cancel", &json!({})).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{value}");
+        let (status, _) = daemon.request("DELETE", "/api/v1/subscriptions/missing", Body::empty()).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // An unreachable root hash stays downloading until it is canceled.
+        let root_hash = omnius_core_omnikit::generated::omni_hash::OmniHash {
+            typ: omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType::Sha3_256,
+            value: vec![7; 32],
+        }
+        .to_string();
+        let (status, subscription) = daemon
+            .request_json("POST", "/api/v1/subscriptions", &json!({"rootHash": root_hash, "fileName": "pending.bin"}))
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{subscription}");
+        let id = subscription["id"].as_str().unwrap();
+        let uri = format!("/api/v1/subscriptions/{id}");
+        let (status, value) = daemon.request("DELETE", &uri, Body::empty()).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{}", String::from_utf8_lossy(&value));
+        let (status, value) = daemon.get_json(&format!("{uri}/content")).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{value}");
+        let (status, value) = daemon.request_json("POST", &format!("{uri}/cancel"), &json!({})).await?;
+        assert_eq!(status, StatusCode::OK, "{value}");
+        assert_eq!(value["status"], "Canceled");
+        let (status, _) = daemon.request("DELETE", &uri, Body::empty()).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        daemon.stop().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_library_file_publishes_without_an_upload() -> TestResult {
         let library = tempfile::tempdir()?;

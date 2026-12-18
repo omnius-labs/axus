@@ -66,6 +66,11 @@ jobs:
       # trusted party; the daemon opens only the databases it created in its
       # state directory. sqlx 0.9.0 caps the crate below the patched 0.39, so
       # this exception is removed when sqlx allows that version
-      # (RUSTSEC-2026-0459). Every other advisory is denied.
+      # (RUSTSEC-2026-0459).
+      # `chrono` is marked unmaintained with no patched version. It is a direct
+      # dependency of the daemon and core crates and is also required by sqlx,
+      # tokio-postgres and testcontainers, so replacing it (jiff or time) is a
+      # separate migration; this exception is removed when that lands
+      # (RUSTSEC-2026-0543). Every other advisory is denied.
       - name: Audit Rust dependencies
-        run: cargo audit --file daemon/Cargo.lock --deny unmaintained --deny unsound --ignore RUSTSEC-2026-0440 --ignore RUSTSEC-2026-0459
+        run: cargo audit --file daemon/Cargo.lock --deny unmaintained --deny unsound --ignore RUSTSEC-2026-0440 --ignore RUSTSEC-2026-0459 --ignore RUSTSEC-2026-0543

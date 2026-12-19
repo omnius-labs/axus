@@ -8,10 +8,9 @@ use tokio::{
     net::TcpStream,
     select,
     sync::{Mutex as TokioMutex, Semaphore, mpsc},
-    task::{JoinHandle, JoinSet},
+    task::JoinSet,
     time::{Instant, timeout_at},
 };
-use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
@@ -22,7 +21,7 @@ use omnius_core_omnikit::service::connection::secure::{OmniSecureStream, OmniSec
 use crate::{
     base::{
         connection::{ConnectionTcpAccepter, FramedRecvExt as _, FramedSendExt as _, FramedStream},
-        lifecycle::Shutdown,
+        lifecycle::{Shutdown, TaskGroup},
     },
     core::session::message::{HelloMessage, SessionVersion, V1RequestMessage},
     prelude::*,
@@ -146,13 +145,11 @@ impl Shutdown for SessionAccepter {
     }
 }
 
-#[derive(Clone)]
 struct TaskAccepter {
     inner: Inner,
     tcp_accepter: Arc<dyn ConnectionTcpAccepter + Send + Sync>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
-    join_handle: Arc<TokioMutex<Option<JoinHandle<()>>>>,
-    token: CancellationToken,
+    tasks: TaskGroup,
 }
 
 impl TaskAccepter {
@@ -179,8 +176,7 @@ impl TaskAccepter {
             inner,
             tcp_accepter,
             sleeper,
-            join_handle: Arc::new(TokioMutex::new(None)),
-            token: CancellationToken::new(),
+            tasks: TaskGroup::new(),
         }
     }
 
@@ -188,8 +184,8 @@ impl TaskAccepter {
         let sleeper = self.sleeper.clone();
         let tcp_accepter = self.tcp_accepter.clone();
         let inner = self.inner.clone();
-        let token = self.token.clone();
-        let join_handle = tokio::spawn(async move {
+        let token = self.tasks.token();
+        if !self.tasks.spawn(async move {
             let semaphore = Arc::new(Semaphore::new(inner.option.max_pending_handshake_count));
             let mut handshakes = JoinSet::new();
             while !token.is_cancelled() {
@@ -251,18 +247,16 @@ impl TaskAccepter {
                     warn!(error_message = e.to_string(), "handshake task failed");
                 }
             }
-        });
-        self.join_handle.lock().await.replace(join_handle);
+        }) {
+            warn!("failed to start the session accept task");
+        }
     }
 }
 
 #[async_trait]
 impl Shutdown for TaskAccepter {
     async fn shutdown(&self) {
-        self.token.cancel();
-        if let Some(join_handle) = self.join_handle.lock().await.take() {
-            let _ = join_handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 

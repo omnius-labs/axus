@@ -52,13 +52,13 @@ pub struct FileExchanger {
 impl Shutdown for FileExchanger {
     async fn shutdown(&self) {
         // Cancelling first lets every task and Session worker end without waiting for a deadline.
-        self.ctx.cancellation_token.cancel();
+        self.ctx.tasks.cancel();
         for task in &self.task_connectors {
             task.shutdown().await;
         }
         self.task_accepter.shutdown().await;
         self.task_upkeep.shutdown().await;
-        self.ctx.join_workers().await;
+        self.ctx.tasks.shutdown().await;
         self.ctx.file_publisher.shutdown().await;
         self.ctx.file_subscriber.shutdown().await;
     }

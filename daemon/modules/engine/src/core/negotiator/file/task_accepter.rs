@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tokio::{select, sync::Mutex as TokioMutex, task::JoinHandle};
+use tokio::select;
 use tracing::warn;
 
 use crate::{
-    base::lifecycle::Shutdown,
+    base::lifecycle::{Shutdown, TaskGroup},
     core::session::{SessionAccepter, model::SessionType},
     prelude::*,
 };
@@ -16,29 +16,24 @@ use super::*;
 pub struct TaskAccepter {
     ctx: Arc<ExchangeContext>,
     session_accepter: Arc<SessionAccepter>,
-    join_handles: TokioMutex<Vec<JoinHandle<()>>>,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskAccepter {
     async fn shutdown(&self) {
-        let handles = std::mem::take(&mut *self.join_handles.lock().await);
-        for handle in handles {
-            let _ = handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
 impl TaskAccepter {
     pub fn new(ctx: Arc<ExchangeContext>, session_accepter: Arc<SessionAccepter>) -> Arc<Self> {
-        let v = Arc::new(Self {
-            ctx,
-            session_accepter,
-            join_handles: TokioMutex::new(Vec::new()),
-        });
+        let tasks = TaskGroup::with_token(ctx.tasks.token().child_token());
+        let v = Arc::new(Self { ctx, session_accepter, tasks });
         let this = v.clone();
-        let join_handle = tokio::spawn(async move {
-            while !this.ctx.cancellation_token.is_cancelled() {
+        assert!(v.tasks.spawn(async move {
+            let token = this.tasks.token();
+            while !token.is_cancelled() {
                 select! {
                     res = this.accept() => {
                         if let Err(error) = res {
@@ -47,11 +42,10 @@ impl TaskAccepter {
                             tokio::time::sleep(this.ctx.intervals.connect).await;
                         }
                     }
-                    _ = this.ctx.cancellation_token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
             }
-        });
-        v.join_handles.try_lock().expect("the task was just created").push(join_handle);
+        }));
         v
     }
 
@@ -68,13 +62,12 @@ impl TaskAccepter {
 
         // The handshake waits for the peer, so it must not stop the next accept.
         let ctx = self.ctx.clone();
-        let mut workers = self.join_handles.lock().await;
-        workers.retain(|handle| !handle.is_finished());
-        workers.push(tokio::spawn(async move {
+        let token = self.tasks.token();
+        if !self.tasks.spawn(async move {
             let node_id = session.peer_node_id();
             let result = select! {
                 result = ExchangeHandshake::accept(&session, ctx.intervals.receive_timeout(), |root_hash| ctx.can_exchange(&node_id, root_hash)) => result,
-                _ = ctx.cancellation_token.cancelled() => return,
+                _ = token.cancelled() => return,
             };
             match result {
                 Ok(root_hash) => {
@@ -83,7 +76,9 @@ impl TaskAccepter {
                 }
                 Err(error) => warn!(error_message = error.to_string(), "file exchange handshake failed"),
             }
-        }));
+        }) {
+            debug!("a file exchange accept worker was not started because the accepter is stopping");
+        }
 
         Ok(())
     }

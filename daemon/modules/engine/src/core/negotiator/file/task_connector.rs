@@ -9,7 +9,7 @@ use omnius_core_base::sleeper::Sleeper;
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
-    base::runtime::Shutdown,
+    base::lifecycle::Shutdown,
     core::session::{SessionConnector, model::SessionType},
     model::{AssetKey, NodeProfile},
     prelude::*,

@@ -19,7 +19,7 @@ use tracing::warn;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
-    base::runtime::Shutdown,
+    base::lifecycle::Shutdown,
     core::negotiator::node::{LookupAnswer, LookupRegistry, NodeMessage, RoutingTable},
     model::{AssetKey, NodeProfile},
     prelude::*,

@@ -18,7 +18,7 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 use crate::{
     base::{
         connection::{FramedRecvExt as _, FramedSendExt as _},
-        runtime::Shutdown,
+        lifecycle::Shutdown,
     },
     core::{
         negotiator::node::{AnnounceLocation, NodeFinderVersion, NodeMessage},

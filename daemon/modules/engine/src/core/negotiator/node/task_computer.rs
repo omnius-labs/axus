@@ -13,7 +13,7 @@ use tracing::warn;
 use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
-    base::{runtime::Shutdown, sync::FnCaller},
+    base::{lifecycle::Shutdown, sync::FnCaller},
     core::negotiator::node::{AnnounceLocation, MAX_HOPS, NodeMessage},
     model::{AssetKey, NodeProfile},
     prelude::*,

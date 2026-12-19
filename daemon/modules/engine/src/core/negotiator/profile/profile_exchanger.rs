@@ -11,7 +11,7 @@ use omnius_core_base::clock::Clock;
 use crate::{
     base::{
         connection::{FramedRecvExt as _, FramedSendExt as _},
-        runtime::Shutdown,
+        lifecycle::Shutdown,
     },
     core::session::{
         SessionAccepter, SessionConnector,

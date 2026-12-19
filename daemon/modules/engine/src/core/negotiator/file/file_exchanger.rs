@@ -7,7 +7,7 @@ use parking_lot::Mutex;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 
 use crate::{
-    base::runtime::Shutdown,
+    base::lifecycle::Shutdown,
     core::session::{SessionAccepter, SessionConnector},
     prelude::*,
 };
@@ -154,7 +154,7 @@ mod tests {
     use crate::{
         base::{
             connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, TcpProxyOption, TcpProxyType},
-            runtime::Shutdown as _,
+            lifecycle::Shutdown as _,
         },
         core::{
             identity::NodeIdentity,

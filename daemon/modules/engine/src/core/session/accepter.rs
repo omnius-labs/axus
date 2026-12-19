@@ -22,7 +22,7 @@ use omnius_core_omnikit::service::connection::secure::{OmniSecureStream, OmniSec
 use crate::{
     base::{
         connection::{ConnectionTcpAccepter, FramedRecvExt as _, FramedSendExt as _, FramedStream},
-        runtime::Shutdown,
+        lifecycle::Shutdown,
     },
     core::session::message::{HelloMessage, SessionVersion, V1RequestMessage},
     prelude::*,
@@ -376,7 +376,7 @@ mod tests {
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
 
     use crate::{
-        base::{connection::ConnectionTcpAccepter, runtime::Shutdown},
+        base::{connection::ConnectionTcpAccepter, lifecycle::Shutdown},
         prelude::*,
         test_support::TEST_WATCHDOG,
     };

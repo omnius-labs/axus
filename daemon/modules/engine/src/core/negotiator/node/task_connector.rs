@@ -16,7 +16,7 @@ use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
-    base::runtime::Shutdown,
+    base::lifecycle::Shutdown,
     core::session::{
         SessionConnector,
         model::{SessionHandshakeType, SessionType},
@@ -213,7 +213,7 @@ mod tests {
     use crate::{
         base::{
             connection::{ConnectionTcpAccepterImpl, ConnectionTcpConnector, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
-            runtime::Shutdown as _,
+            lifecycle::Shutdown as _,
         },
         core::session::{
             SessionAccepter, SessionConnector,

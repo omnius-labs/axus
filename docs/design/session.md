@@ -68,7 +68,7 @@ This exchange and post-establishment reception apply a deadline of 3 times the c
 One Session is assigned to one of NodeFinder, FileExchanger, or ProfileExchanger (§5.1).
 Because multiplexing across uses is not introduced into the session layer, each higher-level protocol processes only its own messages.
 
-[Shutdown](../../daemon/modules/engine/src/base/runtime/shutdown.rs) is the common contract for stopping owned lower-level components in order.
+[Shutdown](../../daemon/modules/engine/src/base/lifecycle.rs) is the common contract for stopping owned lower-level components in order.
 A worker exits itself when its cancellation token is cancelled, and shutdown waits for the termination of the join handle.
 Because futures are not aborted from outside with `abort`, a worker does not outlive its owner's lifetime, and the shutdown cleanup always runs.
 

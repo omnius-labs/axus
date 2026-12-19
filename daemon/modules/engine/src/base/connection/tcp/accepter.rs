@@ -9,7 +9,7 @@ use tokio::net::{TcpListener, TcpStream};
 use omnius_core_base::net::Reachable;
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
-use crate::{base::runtime::Shutdown, prelude::*};
+use crate::{base::lifecycle::Shutdown, prelude::*};
 
 use super::UpnpClient;
 

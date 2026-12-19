@@ -6,7 +6,7 @@ use tracing::warn;
 
 use omnius_core_base::sleeper::Sleeper;
 
-use crate::base::runtime::Shutdown;
+use crate::base::lifecycle::Shutdown;
 
 use super::*;
 

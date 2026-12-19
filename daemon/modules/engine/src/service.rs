@@ -21,7 +21,7 @@ use tokio_util::bytes::Bytes;
 use crate::{
     base::{
         connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnector, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
-        runtime::Shutdown,
+        lifecycle::Shutdown,
     },
     core::{
         identity::NodeIdentity,

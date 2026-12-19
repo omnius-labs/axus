@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
-    base::runtime::Shutdown,
+    base::lifecycle::Shutdown,
     core::session::{
         SessionAccepter,
         model::{SessionHandshakeType, SessionType},

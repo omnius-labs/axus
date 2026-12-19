@@ -7,7 +7,7 @@ use tracing::warn;
 use crate::{
     base::{
         connection::{FramedRecvExt as _, FramedSendExt as _},
-        runtime::Shutdown,
+        lifecycle::Shutdown,
     },
     core::session::{SessionAccepter, model::SessionType},
     generated::axus::profile::ExchangeMessage,

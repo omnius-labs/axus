@@ -19,7 +19,7 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use super::{store::FileSubscriberStore, *};
-use crate::base::runtime::Shutdown;
+use crate::base::lifecycle::Shutdown;
 
 pub struct TaskDecoder {
     store: Arc<FileSubscriberStore>,

@@ -10,7 +10,7 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
     base::{
-        runtime::Shutdown,
+        lifecycle::Shutdown,
         sync::{FnHandle, FnHub},
     },
     core::session::{SessionAccepter, SessionConnector},

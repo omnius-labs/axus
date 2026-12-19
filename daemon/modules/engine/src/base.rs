@@ -1,4 +1,4 @@
 pub mod connection;
-pub mod runtime;
+pub mod lifecycle;
 pub mod storage;
 pub mod sync;

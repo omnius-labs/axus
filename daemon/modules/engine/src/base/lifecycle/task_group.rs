@@ -19,6 +19,7 @@ struct State {
 pub struct TaskGroup {
     token: CancellationToken,
     state: Mutex<State>,
+    shutdown_lock: tokio::sync::Mutex<()>,
 }
 
 impl Default for TaskGroup {
@@ -38,6 +39,7 @@ impl TaskGroup {
         Self {
             token,
             state: Mutex::new(State::default()),
+            shutdown_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -68,7 +70,9 @@ impl TaskGroup {
     /// Closes the group, cancels the token and waits for every registered task.
     ///
     /// Calling this more than once is safe; after the first call no new task can be registered.
+    /// Concurrent callers all wait until the first caller has joined the tasks.
     pub async fn shutdown(&self) {
+        let _guard = self.shutdown_lock.lock().await;
         let handles = {
             let mut state = self.state.lock();
             state.closed = true;
@@ -152,6 +156,43 @@ mod tests {
 
         drop(group);
         tokio::time::timeout(Duration::from_secs(1), rx).await??;
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn concurrent_shutdowns_wait_for_the_same_tasks() -> TestResult {
+        let group = Arc::new(TaskGroup::new());
+        let token = group.token();
+        let (canceled_tx, canceled_rx) = oneshot::channel();
+        let done = Arc::new(AtomicBool::new(false));
+        let done_in_task = done.clone();
+        assert!(group.spawn(async move {
+            token.cancelled().await;
+            let _ = canceled_tx.send(());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            done_in_task.store(true, Ordering::SeqCst);
+        }));
+
+        let first = {
+            let group = group.clone();
+            tokio::spawn(async move {
+                group.shutdown().await;
+            })
+        };
+        tokio::time::timeout(Duration::from_secs(1), canceled_rx).await??;
+        let second = {
+            let group = group.clone();
+            tokio::spawn(async move {
+                group.shutdown().await;
+            })
+        };
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!second.is_finished(), "a second shutdown returned before the task finished");
+        first.await?;
+        second.await?;
+        assert!(done.load(Ordering::SeqCst));
 
         Ok(())
     }

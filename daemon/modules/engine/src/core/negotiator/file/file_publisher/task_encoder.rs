@@ -1,5 +1,5 @@
 use super::{store::FilePublisherStore, *};
-use crate::base::lifecycle::Shutdown;
+use crate::base::lifecycle::{Shutdown, TaskGroup};
 use async_trait::async_trait;
 use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
@@ -14,8 +14,7 @@ use std::{
 use tokio::{
     fs::File,
     io::{AsyncRead, AsyncReadExt, BufReader},
-    sync::{Mutex as TokioMutex, Notify},
-    task::JoinHandle,
+    sync::Notify,
 };
 use tokio_util::{bytes::Bytes, sync::CancellationToken};
 
@@ -25,17 +24,13 @@ pub struct TaskEncoder {
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     enqueue_notify: Notify,
     active_jobs: Mutex<HashMap<String, CancellationToken>>,
-    join_handle: TokioMutex<Option<JoinHandle<()>>>,
-    token: CancellationToken,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskEncoder {
     async fn shutdown(&self) {
-        self.token.cancel();
-        if let Some(handle) = self.join_handle.lock().await.take() {
-            let _ = handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
@@ -47,35 +42,38 @@ impl TaskEncoder {
             sleeper,
             enqueue_notify: Notify::new(),
             active_jobs: Mutex::new(HashMap::new()),
-            join_handle: TokioMutex::new(None),
-            token: CancellationToken::new(),
+            tasks: TaskGroup::new(),
         });
         let this = task.clone();
-        *task.join_handle.lock().await = Some(tokio::spawn(async move {
+        if !task.tasks.spawn(async move {
             tokio::join!(this.run_encoding(), this.run_sweeps());
-        }));
+        }) {
+            return Err(Error::new(ErrorKind::UnexpectedError).with_message("failed to start the encoding task"));
+        }
         Ok(task)
     }
 
     async fn run_encoding(&self) {
-        while !self.token.is_cancelled() {
+        let token = self.tasks.token();
+        while !token.is_cancelled() {
             if self.encode().await {
                 continue;
             }
             tokio::select! {
                 _ = self.enqueue_notify.notified() => {},
-                _ = self.token.cancelled() => break,
+                _ = token.cancelled() => break,
             }
         }
     }
 
     async fn run_sweeps(&self) {
+        let token = self.tasks.token();
         let mut delay = Duration::from_secs(1);
-        while !self.token.is_cancelled() {
+        while !token.is_cancelled() {
             if !self.store.needs_sweep() {
                 tokio::select! {
                     _ = self.store.sweep_requested() => {},
-                    _ = self.token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
                 continue;
             }
@@ -85,7 +83,7 @@ impl TaskEncoder {
                     warn!(?error, "publisher block sweep retry failed");
                     tokio::select! {
                         _ = self.sleeper.sleep(delay) => {},
-                        _ = self.token.cancelled() => break,
+                        _ = token.cancelled() => break,
                     }
                     delay = (delay * 2).min(Duration::from_secs(60));
                 }
@@ -108,7 +106,8 @@ impl TaskEncoder {
             Ok(None) => return false,
             Err(error) => {
                 warn!(?error, at = %self.clock.now(), "encoding queue fetch failed");
-                tokio::select! { _ = self.sleeper.sleep(std::time::Duration::from_secs(1)) => {}, _ = self.token.cancelled() => {} }
+                let cancel = self.tasks.token();
+                tokio::select! { _ = self.sleeper.sleep(std::time::Duration::from_secs(1)) => {}, _ = cancel.cancelled() => {} }
                 self.wake();
                 return false;
             }
@@ -116,7 +115,7 @@ impl TaskEncoder {
         let token = match self.active_jobs.lock().entry(file.id.clone()) {
             Entry::Occupied(_) => return false,
             Entry::Vacant(entry) => {
-                let token = self.token.child_token();
+                let token = self.tasks.token().child_token();
                 entry.insert(token.clone());
                 token
             }

@@ -9,17 +9,14 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use tokio::{
     select,
-    sync::Mutex as TokioMutex,
-    task::JoinHandle,
     time::{Instant, timeout, timeout_at},
 };
-use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
-    base::lifecycle::Shutdown,
+    base::lifecycle::{Shutdown, TaskGroup},
     core::negotiator::node::{LookupAnswer, LookupRegistry, NodeMessage, RoutingTable},
     model::{AssetKey, NodeProfile},
     prelude::*,
@@ -43,17 +40,13 @@ pub struct TaskLookup {
     rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
     option: NodeFinderOption,
     attempts: Mutex<HashMap<Arc<AssetKey>, DateTime<Utc>>>,
-    join_handle: Arc<TokioMutex<Option<JoinHandle<()>>>>,
-    token: CancellationToken,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskLookup {
     async fn shutdown(&self) {
-        self.token.cancel();
-        if let Some(join_handle) = self.join_handle.lock().await.take() {
-            let _ = join_handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
@@ -103,8 +96,7 @@ impl TaskLookup {
             rng,
             option,
             attempts: Mutex::new(HashMap::new()),
-            join_handle: Arc::new(TokioMutex::new(None)),
-            token: CancellationToken::new(),
+            tasks: TaskGroup::new(),
         });
 
         v.clone().start().await?;
@@ -114,14 +106,15 @@ impl TaskLookup {
 
     async fn start(self: Arc<Self>) -> Result<()> {
         let this = self.clone();
-        *self.join_handle.lock().await = Some(tokio::spawn(async move {
-            while !this.token.is_cancelled() {
+        if !self.tasks.spawn(async move {
+            let token = this.tasks.token();
+            while !token.is_cancelled() {
                 select! {
                     _ = async {
                         this.sleeper.sleep(this.interval()).await;
                         let keys = this.want_cache.lock().keys();
                         for asset_key in keys {
-                            if this.token.is_cancelled() {
+                            if token.is_cancelled() {
                                 break;
                             }
                             if let Err(e) = this.lookup(&asset_key).await {
@@ -129,10 +122,12 @@ impl TaskLookup {
                             }
                         }
                     } => {}
-                    _ = this.token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
             }
-        }));
+        }) {
+            return Err(Error::new(ErrorKind::UnexpectedError).with_message("failed to start the lookup task"));
+        }
 
         Ok(())
     }
@@ -261,7 +256,7 @@ mod tests {
     use chrono::DateTime;
     use rand::SeedableRng as _;
     use testresult::TestResult;
-    use tokio::net::TcpStream;
+    use tokio::{net::TcpStream, sync::Mutex as TokioMutex};
 
     use omnius_core_base::{clock::FakeClockUtc, sleeper::SleeperImpl};
     use omnius_core_omnikit::{

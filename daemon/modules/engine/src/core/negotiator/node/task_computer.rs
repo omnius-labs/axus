@@ -6,14 +6,16 @@ use std::{
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use rand::seq::SliceRandom as _;
-use tokio::{select, sync::Mutex as TokioMutex, task::JoinHandle};
-use tokio_util::sync::CancellationToken;
+use tokio::select;
 use tracing::warn;
 
 use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
-    base::{lifecycle::Shutdown, sync::FnCaller},
+    base::{
+        lifecycle::{Shutdown, TaskGroup},
+        sync::FnCaller,
+    },
     core::negotiator::node::{AnnounceLocation, MAX_HOPS, NodeMessage},
     model::{AssetKey, NodeProfile},
     prelude::*,
@@ -21,7 +23,6 @@ use crate::{
 
 use super::*;
 
-#[derive(Clone)]
 pub struct TaskComputer {
     my_node_profile: Arc<Mutex<NodeProfile>>,
     node_profile_repo: Arc<NodeFinderRepo>,
@@ -34,17 +35,13 @@ pub struct TaskComputer {
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
     option: NodeFinderOption,
-    join_handle: Arc<TokioMutex<Option<JoinHandle<()>>>>,
-    token: CancellationToken,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskComputer {
     async fn shutdown(&self) {
-        self.token.cancel();
-        if let Some(join_handle) = self.join_handle.lock().await.take() {
-            let _ = join_handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
@@ -75,8 +72,7 @@ impl TaskComputer {
             sleeper,
             rng,
             option,
-            join_handle: Arc::new(TokioMutex::new(None)),
-            token: CancellationToken::new(),
+            tasks: TaskGroup::new(),
         });
 
         v.clone().start().await?;
@@ -86,16 +82,17 @@ impl TaskComputer {
 
     async fn start(self: Arc<Self>) -> Result<()> {
         let this = self.clone();
-        *self.join_handle.lock().await = Some(tokio::spawn(async move {
+        if !self.tasks.spawn(async move {
+            let token = this.tasks.token();
             select! {
                 res = this.set_initial_node_profile() => {
                     if let Err(e) = res {
                         warn!(error_message = e.to_string(), "set initial node profile failed");
                     }
                 }
-                _ = this.token.cancelled() => {}
+                _ = token.cancelled() => {}
             }
-            while !this.token.is_cancelled() {
+            while !token.is_cancelled() {
                 select! {
                     _ = async {
                         this.sleeper.sleep(this.option.intervals.compute).await;
@@ -104,10 +101,12 @@ impl TaskComputer {
                             warn!(error_message = e.to_string(), "compute failed");
                         }
                     } => {}
-                    _ = this.token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
             }
-        }));
+        }) {
+            return Err(Error::new(ErrorKind::UnexpectedError).with_message("failed to start the compute task"));
+        }
 
         Ok(())
     }

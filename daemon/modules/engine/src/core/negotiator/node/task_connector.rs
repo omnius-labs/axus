@@ -6,9 +6,7 @@ use rand::seq::IndexedRandom;
 use tokio::{
     select,
     sync::{Mutex as TokioMutex, mpsc},
-    task::JoinHandle,
 };
-use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use chrono::Utc;
@@ -16,7 +14,7 @@ use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
-    base::lifecycle::Shutdown,
+    base::lifecycle::{Shutdown, TaskGroup},
     core::session::{
         SessionConnector,
         model::{SessionHandshakeType, SessionType},
@@ -27,7 +25,6 @@ use crate::{
 
 use super::*;
 
-#[derive(Clone)]
 pub struct TaskConnector {
     my_node_profile: Arc<Mutex<NodeProfile>>,
     sessions: Arc<SessionRegistry>,
@@ -40,17 +37,13 @@ pub struct TaskConnector {
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
     option: NodeFinderOption,
-    join_handle: Arc<TokioMutex<Option<JoinHandle<()>>>>,
-    token: CancellationToken,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskConnector {
     async fn shutdown(&self) {
-        self.token.cancel();
-        if let Some(join_handle) = self.join_handle.lock().await.take() {
-            let _ = join_handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
@@ -81,8 +74,7 @@ impl TaskConnector {
             sleeper,
             option,
             rng,
-            join_handle: Arc::new(TokioMutex::new(None)),
-            token: CancellationToken::new(),
+            tasks: TaskGroup::new(),
         });
 
         v.clone().start().await?;
@@ -92,8 +84,9 @@ impl TaskConnector {
 
     async fn start(self: Arc<Self>) -> Result<()> {
         let this = self.clone();
-        *self.join_handle.lock().await = Some(tokio::spawn(async move {
-            while !this.token.is_cancelled() {
+        if !self.tasks.spawn(async move {
+            let token = this.tasks.token();
+            while !token.is_cancelled() {
                 select! {
                     _ = async {
                         this.sleeper.sleep(this.option.intervals.connect).await;
@@ -107,10 +100,12 @@ impl TaskConnector {
                             }
                         }
                     } => {}
-                    _ = this.token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
             }
-        }));
+        }) {
+            return Err(Error::new(ErrorKind::UnexpectedError).with_message("failed to start the connect task"));
+        }
 
         Ok(())
     }

@@ -7,10 +7,8 @@ use parking_lot::Mutex;
 use tokio::{
     select,
     sync::{Mutex as TokioMutex, mpsc},
-    task::JoinHandle,
     time::{Instant, timeout_at},
 };
-use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
@@ -18,7 +16,7 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 use crate::{
     base::{
         connection::{FramedRecvExt as _, FramedSendExt as _},
-        lifecycle::Shutdown,
+        lifecycle::{Shutdown, TaskGroup},
     },
     core::{
         negotiator::node::{AnnounceLocation, NodeFinderVersion, NodeMessage},
@@ -34,7 +32,6 @@ use crate::{
 
 use super::*;
 
-#[derive(Clone)]
 pub struct TaskCommunicator {
     my_node_profile: Arc<Mutex<NodeProfile>>,
     sessions: Arc<SessionRegistry>,
@@ -46,30 +43,13 @@ pub struct TaskCommunicator {
     clock: Arc<dyn Clock<Utc> + Send + Sync>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     option: NodeFinderOption,
-    join_handle: Arc<TokioMutex<Option<JoinHandle<()>>>>,
-    communicate_join_handles: Arc<TokioMutex<Vec<JoinHandle<()>>>>,
-    cancellation_token: CancellationToken,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskCommunicator {
     async fn shutdown(&self) {
-        self.cancellation_token.cancel();
-
-        if let Some(join_handle) = self.join_handle.lock().await.take() {
-            let _ = join_handle.await;
-        }
-
-        // cancel の後に確立された Session のタスクも残らないよう、空になるまで join する
-        loop {
-            let join_handles: Vec<JoinHandle<()>> = self.communicate_join_handles.lock().await.drain(..).collect();
-            if join_handles.is_empty() {
-                break;
-            }
-            for join_handle in join_handles {
-                let _ = join_handle.await;
-            }
-        }
+        self.tasks.shutdown().await;
     }
 }
 
@@ -90,8 +70,6 @@ impl TaskCommunicator {
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         option: NodeFinderOption,
     ) -> Result<Arc<Self>> {
-        let cancellation_token = CancellationToken::new();
-
         let v = Arc::new(Self {
             my_node_profile,
             sessions,
@@ -103,9 +81,7 @@ impl TaskCommunicator {
             clock,
             sleeper,
             option,
-            join_handle: Arc::new(TokioMutex::new(None)),
-            communicate_join_handles: Arc::new(TokioMutex::new(Vec::new())),
-            cancellation_token: cancellation_token.clone(),
+            tasks: TaskGroup::new(),
         });
 
         v.clone().start().await?;
@@ -115,29 +91,30 @@ impl TaskCommunicator {
 
     async fn start(self: Arc<Self>) -> Result<()> {
         let this = self.clone();
-        *self.join_handle.lock().await = Some(tokio::spawn(async move {
-            while !this.cancellation_token.is_cancelled() {
-                // 終了済みのタスクを削除
-                this.communicate_join_handles.lock().await.retain(|join_handle| !join_handle.is_finished());
-
+        if !self.tasks.spawn(async move {
+            let token = this.tasks.token();
+            while !token.is_cancelled() {
                 let status = select! {
                     status = async { this.session_receiver.lock().await.recv().await } => status,
-                    _ = this.cancellation_token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 };
                 let Some(status) = status else {
                     // The accept channel is closed for good; a missing reception is not recoverable.
                     break;
                 };
                 let communicator = this.clone();
-                let join_handle = tokio::spawn(async move {
+                if !this.tasks.spawn(async move {
                     let res = communicator.communicate(status).await;
                     if let Err(e) = res {
                         warn!(error_message = e.to_string(), "communicate failed");
                     }
-                });
-                this.communicate_join_handles.lock().await.push(join_handle);
+                }) {
+                    break;
+                }
             }
-        }));
+        }) {
+            return Err(Error::new(ErrorKind::UnexpectedError).with_message("failed to start the communicate task"));
+        }
 
         Ok(())
     }
@@ -192,9 +169,10 @@ impl TaskCommunicator {
     async fn establish(self: &Arc<Self>, status: SessionStatus) -> Result<Arc<SessionStatus>> {
         let my_node_profile = self.my_node_profile.lock().clone();
         // 登録前なので、cancel されたら後始末なしで終える
+        let token = self.tasks.token();
         let other_node_profile = select! {
             res = Self::handshake(&status.session, &my_node_profile, self.option.intervals.receive_timeout()) => res?,
-            _ = self.cancellation_token.cancelled() => return Err(Error::new(ErrorKind::NotConnected).with_message("shutdown")),
+            _ = token.cancelled() => return Err(Error::new(ErrorKind::NotConnected).with_message("shutdown")),
         };
 
         let other_node_profile_uri = other_node_profile.to_uri()?;
@@ -214,27 +192,47 @@ impl TaskCommunicator {
 
         info!(node_profile = other_node_profile_uri, "Session established");
 
-        let s = self.clone().send(status.clone()).await;
-        let r = self.clone().receive(status.clone(), other_node_id.clone()).await;
-        let c = self.clone().supervise(status.clone(), other_node_id).await;
-        let mut handles = self.communicate_join_handles.lock().await;
-        handles.push(s);
-        handles.push(r);
-        handles.push(c);
+        let spawned_send = self.tasks.spawn({
+            let this = self.clone();
+            let status = status.clone();
+            async move {
+                this.send(status).await;
+            }
+        });
+        let spawned_receive = self.tasks.spawn({
+            let this = self.clone();
+            let status = status.clone();
+            let other_node_id = other_node_id.clone();
+            async move {
+                this.receive(status, other_node_id).await;
+            }
+        });
+        let spawned_supervise = self.tasks.spawn({
+            let this = self.clone();
+            let status = status.clone();
+            let other_node_id = other_node_id.clone();
+            async move {
+                this.supervise(status, other_node_id).await;
+            }
+        });
+        if !(spawned_send && spawned_receive && spawned_supervise) {
+            status.cancellation_token.cancel();
+            self.sessions.unregister(&other_node_id, &status).await;
+            return Err(Error::new(ErrorKind::NotConnected).with_message("shutdown"));
+        }
 
         Ok(status)
     }
 
     /// Removes the Session once its writer or reader ends.
-    async fn supervise(self: Arc<Self>, status: Arc<SessionStatus>, other_node_id: Vec<u8>) -> JoinHandle<()> {
-        tokio::spawn(async move {
-            select! {
-                _ = status.cancellation_token.cancelled() => {}
-                _ = self.cancellation_token.cancelled() => status.cancellation_token.cancel(),
-            }
-            self.sessions.unregister(&other_node_id, &status).await;
-            info!("Session closed");
-        })
+    async fn supervise(self: Arc<Self>, status: Arc<SessionStatus>, other_node_id: Vec<u8>) {
+        let token = self.tasks.token();
+        select! {
+            _ = status.cancellation_token.cancelled() => {}
+            _ = token.cancelled() => status.cancellation_token.cancel(),
+        }
+        self.sessions.unregister(&other_node_id, &status).await;
+        info!("Session closed");
     }
 
     pub async fn handshake(session: &Session, node_profile: &NodeProfile, receive_timeout: Duration) -> Result<NodeProfile> {
@@ -278,68 +276,64 @@ impl TaskCommunicator {
         session.stream.receiver.lock().await.recv_message_with::<NodeMessageCodec>().await
     }
 
-    async fn send(self: Arc<Self>, status: Arc<SessionStatus>) -> JoinHandle<()> {
-        let this = self.clone();
-        tokio::spawn(async move {
-            let mut outbox = status.take_outbox_receiver().await.expect("the writer owns the outbox");
-            let f = async {
-                loop {
-                    // 送るものが無い周期は Status で生存を知らせる
-                    let message = select! {
-                        message = outbox.recv() => match message {
-                            Some(message) => message,
-                            None => return Ok::<(), Error>(()),
-                        },
-                        _ = this.sleeper.sleep(this.option.intervals.communicate) => NodeMessage::Status,
-                    };
-                    status.session.stream.sender.lock().await.send_message_with::<NodeMessageCodec>(&message).await?;
-                }
-            };
-            if let Err(e) = select! {
-                res = f => res,
-                _ = this.cancellation_token.cancelled() => Ok(()),
-                _ = status.cancellation_token.cancelled() => Ok(()),
-            } {
-                warn!(error_message = e.to_string(), "send failed");
+    async fn send(self: Arc<Self>, status: Arc<SessionStatus>) {
+        let token = self.tasks.token();
+        let mut outbox = status.take_outbox_receiver().await.expect("the writer owns the outbox");
+        let f = async {
+            loop {
+                // 送るものが無い周期は Status で生存を知らせる
+                let message = select! {
+                    message = outbox.recv() => match message {
+                        Some(message) => message,
+                        None => return Ok::<(), Error>(()),
+                    },
+                    _ = self.sleeper.sleep(self.option.intervals.communicate) => NodeMessage::Status,
+                };
+                status.session.stream.sender.lock().await.send_message_with::<NodeMessageCodec>(&message).await?;
             }
-            status.cancellation_token.cancel();
-        })
+        };
+        if let Err(e) = select! {
+            res = f => res,
+            _ = token.cancelled() => Ok(()),
+            _ = status.cancellation_token.cancelled() => Ok(()),
+        } {
+            warn!(error_message = e.to_string(), "send failed");
+        }
+        status.cancellation_token.cancel();
     }
 
-    async fn receive(self: Arc<Self>, status: Arc<SessionStatus>, peer_id: Vec<u8>) -> JoinHandle<()> {
-        let this = self.clone();
-        tokio::spawn(async move {
-            let f = async {
-                let communicate = this.option.intervals.communicate;
-                let receive_timeout = this.option.intervals.receive_timeout();
-                loop {
-                    let res = async {
-                        let message = status.session.stream.receiver.lock().await.recv_message_with::<NodeMessageCodec>().await?;
-                        // 受信した時点を基準にし、保存処理にかかった時間で期限を延ばさない
-                        let received_at = Instant::now();
-                        let wrote = timeout_at(received_at + receive_timeout, this.dispatch(&status, &peer_id, message))
-                            .await
-                            .map_err(|e| Error::from_error(e, ErrorKind::NetworkError).with_message("NodeFinder receive timed out"))??;
-                        // 周期より速く送る相手に保存処理を繰り返させない。書き込まない Status と lookup は待たせない
-                        if wrote {
-                            this.sleeper.sleep(communicate.saturating_sub(received_at.elapsed())).await;
-                        }
-                        Ok::<(), Error>(())
+    async fn receive(self: Arc<Self>, status: Arc<SessionStatus>, peer_id: Vec<u8>) {
+        let token = self.tasks.token();
+        let f = async {
+            let communicate = self.option.intervals.communicate;
+            let receive_timeout = self.option.intervals.receive_timeout();
+            loop {
+                let res = async {
+                    let message = status.session.stream.receiver.lock().await.recv_message_with::<NodeMessageCodec>().await?;
+                    // 受信した時点を基準にし、保存処理にかかった時間で期限を延ばさない
+                    let received_at = Instant::now();
+                    let wrote = timeout_at(received_at + receive_timeout, self.dispatch(&status, &peer_id, message))
+                        .await
+                        .map_err(|e| Error::from_error(e, ErrorKind::NetworkError).with_message("NodeFinder receive timed out"))??;
+                    // 周期より速く送る相手に保存処理を繰り返させない。書き込まない Status と lookup は待たせない
+                    if wrote {
+                        self.sleeper.sleep(communicate.saturating_sub(received_at.elapsed())).await;
                     }
-                    .await;
-                    if let Err(e) = res {
-                        warn!(error_message = e.to_string(), "receive failed");
-                        return;
-                    }
+                    Ok::<(), Error>(())
                 }
-            };
-            select! {
-                _ = f => {}
-                _ = this.cancellation_token.cancelled() => {}
-                _ = status.cancellation_token.cancelled() => {}
+                .await;
+                if let Err(e) = res {
+                    warn!(error_message = e.to_string(), "receive failed");
+                    return;
+                }
             }
-            status.cancellation_token.cancel();
-        })
+        };
+        select! {
+            _ = f => {}
+            _ = token.cancelled() => {}
+            _ = status.cancellation_token.cancelled() => {}
+        }
+        status.cancellation_token.cancel();
     }
 
     /// Returns whether the message wrote to the store or the cache, which decides whether the cycle wait applies.
@@ -595,8 +589,8 @@ mod tests {
         let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), NodeFinderIntervals::default()).await?;
         drop(session_sender);
 
-        let handle = task.join_handle.lock().await.take().expect("the start task is running");
-        tokio::time::timeout(TEST_WATCHDOG, handle).await??;
+        let handle = task.tasks.wait_for_tasks();
+        tokio::time::timeout(TEST_WATCHDOG, handle).await?;
         task.shutdown().await;
         Ok(())
     }

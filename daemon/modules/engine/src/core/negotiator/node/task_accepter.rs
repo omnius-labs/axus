@@ -4,14 +4,12 @@ use async_trait::async_trait;
 use tokio::{
     select,
     sync::{Mutex as TokioMutex, mpsc},
-    task::JoinHandle,
 };
-use tokio_util::sync::CancellationToken;
 
 use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
-    base::lifecycle::Shutdown,
+    base::lifecycle::{Shutdown, TaskGroup},
     core::session::{
         SessionAccepter,
         model::{SessionHandshakeType, SessionType},
@@ -21,24 +19,19 @@ use crate::{
 
 use super::*;
 
-#[derive(Clone)]
 pub struct TaskAccepter {
     sessions: Arc<SessionRegistry>,
     session_sender: Arc<TokioMutex<mpsc::Sender<SessionStatus>>>,
     session_accepter: Arc<SessionAccepter>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     option: NodeFinderOption,
-    join_handle: Arc<TokioMutex<Option<JoinHandle<()>>>>,
-    token: CancellationToken,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskAccepter {
     async fn shutdown(&self) {
-        self.token.cancel();
-        if let Some(join_handle) = self.join_handle.lock().await.take() {
-            let _ = join_handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
@@ -56,8 +49,7 @@ impl TaskAccepter {
             session_accepter,
             sleeper,
             option,
-            join_handle: Arc::new(TokioMutex::new(None)),
-            token: CancellationToken::new(),
+            tasks: TaskGroup::new(),
         });
 
         v.clone().start().await?;
@@ -67,8 +59,9 @@ impl TaskAccepter {
 
     async fn start(self: Arc<Self>) -> Result<()> {
         let this = self.clone();
-        *self.join_handle.lock().await = Some(tokio::spawn(async move {
-            while !this.token.is_cancelled() {
+        if !self.tasks.spawn(async move {
+            let token = this.tasks.token();
+            while !token.is_cancelled() {
                 select! {
                     _ = async {
                         this.sleeper.sleep(std::time::Duration::from_secs(1)).await;
@@ -77,10 +70,12 @@ impl TaskAccepter {
                             warn!("{:?}", e);
                         }
                     } => {}
-                    _ = this.token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
             }
-        }));
+        }) {
+            return Err(Error::new(ErrorKind::UnexpectedError).with_message("failed to start the accept task"));
+        }
 
         Ok(())
     }

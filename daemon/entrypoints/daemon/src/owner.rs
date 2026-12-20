@@ -1,10 +1,9 @@
 use std::path::Path;
 
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use jiff::{SignedDuration, Timestamp};
 use omnius_axus_engine::StoredTimestamp;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
-use rand::RngExt as _;
 use sha3::{Digest, Sha3_256};
 use sqlx::{Row as _, sqlite::SqlitePool};
 
@@ -146,11 +145,8 @@ INSERT INTO owner (id, name, password_hash, created_at)
     }
 
     fn hash_password(password: &str) -> Result<String> {
-        // The salt only has to be unique. Use the crate's rand so the salt does not depend on password-hash's
-        // optional rand_core feature.
-        let salt = SaltString::encode_b64(&rand::rng().random::<[u8; 16]>()).map_err(|error| Error::new(ErrorKind::UnexpectedError).with_message(error.to_string()))?;
         let hash = Argon2::default()
-            .hash_password(password.as_bytes(), &salt)
+            .hash_password(password.as_bytes())
             .map_err(|error| Error::new(ErrorKind::UnexpectedError).with_message(error.to_string()))?;
         Ok(hash.to_string())
     }
@@ -167,6 +163,15 @@ mod tests {
     use testresult::TestResult;
 
     use super::*;
+
+    #[tokio::test]
+    async fn verifies_a_password_hash_from_argon2_0_5() -> TestResult {
+        let hash = "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$QsiXxtKuiCjdMPc/fr4G3IAsWreaz0M5T+SSHJdxTu0";
+        let parsed = PasswordHash::new(hash)?;
+        assert!(Argon2::default().verify_password(b"password123", &parsed).is_ok());
+        assert!(Argon2::default().verify_password(b"wrong", &parsed).is_err());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn setup_login_and_authenticate() -> TestResult {

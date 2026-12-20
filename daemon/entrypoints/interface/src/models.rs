@@ -1417,10 +1417,10 @@ pub struct Publication {
     pub failed_reason: Option<String>,
 
     #[serde(rename = "createdAt")]
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
 
     #[serde(rename = "updatedAt")]
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: jiff::Timestamp,
 }
 
 impl Publication {
@@ -1431,8 +1431,8 @@ impl Publication {
         size: i64,
         received_bytes: i64,
         status: models::PublicationStatus,
-        created_at: chrono::DateTime<chrono::Utc>,
-        updated_at: chrono::DateTime<chrono::Utc>,
+        created_at: jiff::Timestamp,
+        updated_at: jiff::Timestamp,
     ) -> Publication {
         Publication {
             id,
@@ -1494,8 +1494,8 @@ impl std::str::FromStr for Publication {
             pub status: Vec<models::PublicationStatus>,
             pub root_hash: Vec<String>,
             pub failed_reason: Vec<String>,
-            pub created_at: Vec<chrono::DateTime<chrono::Utc>>,
-            pub updated_at: Vec<chrono::DateTime<chrono::Utc>>,
+            pub created_at: Vec<jiff::Timestamp>,
+            pub updated_at: Vec<jiff::Timestamp>,
         }
 
         let mut intermediate_rep = IntermediateRep::default();
@@ -1534,11 +1534,11 @@ impl std::str::FromStr for Publication {
                     #[allow(clippy::redundant_clone)]
                     "createdAt" => intermediate_rep
                         .created_at
-                        .push(<chrono::DateTime<chrono::Utc> as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
+                        .push(<jiff::Timestamp as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     #[allow(clippy::redundant_clone)]
                     "updatedAt" => intermediate_rep
                         .updated_at
-                        .push(<chrono::DateTime<chrono::Utc> as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
+                        .push(<jiff::Timestamp as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     _ => return std::result::Result::Err("Unexpected key while parsing Publication".to_string()),
                 }
             }
@@ -2039,10 +2039,10 @@ pub struct Subscription {
     pub failed_reason: Option<String>,
 
     #[serde(rename = "createdAt")]
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
 
     #[serde(rename = "updatedAt")]
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: jiff::Timestamp,
 }
 
 impl Subscription {
@@ -2054,8 +2054,8 @@ impl Subscription {
         status: models::SubscriptionStatus,
         block_count_downloaded: i64,
         block_count_total: i64,
-        created_at: chrono::DateTime<chrono::Utc>,
-        updated_at: chrono::DateTime<chrono::Utc>,
+        created_at: jiff::Timestamp,
+        updated_at: jiff::Timestamp,
     ) -> Subscription {
         Subscription {
             id,
@@ -2121,8 +2121,8 @@ impl std::str::FromStr for Subscription {
             pub block_count_downloaded: Vec<i64>,
             pub block_count_total: Vec<i64>,
             pub failed_reason: Vec<String>,
-            pub created_at: Vec<chrono::DateTime<chrono::Utc>>,
-            pub updated_at: Vec<chrono::DateTime<chrono::Utc>>,
+            pub created_at: Vec<jiff::Timestamp>,
+            pub updated_at: Vec<jiff::Timestamp>,
         }
 
         let mut intermediate_rep = IntermediateRep::default();
@@ -2167,11 +2167,11 @@ impl std::str::FromStr for Subscription {
                     #[allow(clippy::redundant_clone)]
                     "createdAt" => intermediate_rep
                         .created_at
-                        .push(<chrono::DateTime<chrono::Utc> as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
+                        .push(<jiff::Timestamp as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     #[allow(clippy::redundant_clone)]
                     "updatedAt" => intermediate_rep
                         .updated_at
-                        .push(<chrono::DateTime<chrono::Utc> as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
+                        .push(<jiff::Timestamp as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     _ => return std::result::Result::Err("Unexpected key while parsing Subscription".to_string()),
                 }
             }

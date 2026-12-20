@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
+use omnius_axus_engine::StoredTimestamp;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 use rand::RngExt as _;
 use sha3::{Digest, Sha3_256};
@@ -68,7 +69,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     /// Registers the owner only when none exists, so two concurrent requests cannot create two owners.
     pub async fn setup(&self, name: &str, password: &str) -> Result<bool> {
         let hash = Self::hash_password(password)?;
-        let now = Utc::now().naive_utc();
+        let now = StoredTimestamp::from(Timestamp::now());
         let changed = sqlx::query(
             r#"
 INSERT INTO owner (id, name, password_hash, created_at)
@@ -99,12 +100,12 @@ INSERT INTO owner (id, name, password_hash, created_at)
             return Ok(None);
         }
         let token = hex::encode(rand::random::<[u8; 32]>());
-        let now = Utc::now();
+        let now = Timestamp::now();
         sqlx::query("INSERT INTO sessions (token_hash, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?)")
             .bind(Self::hash_token(&token))
-            .bind(now.naive_utc())
-            .bind((now + Duration::days(SESSION_LIFETIME_DAYS)).naive_utc())
-            .bind(now.naive_utc())
+            .bind(StoredTimestamp::from(now))
+            .bind(StoredTimestamp::from(now + SignedDuration::from_hours(24 * SESSION_LIFETIME_DAYS)))
+            .bind(StoredTimestamp::from(now))
             .execute(&self.db)
             .await?;
         Ok(Some(token))
@@ -127,16 +128,16 @@ INSERT INTO owner (id, name, password_hash, created_at)
         let Some(row) = row else {
             return Ok(false);
         };
-        let expires_at: DateTime<Utc> = DateTime::from_naive_utc_and_offset(row.get("expires_at"), Utc);
-        let now = Utc::now();
+        let expires_at: Timestamp = row.get::<StoredTimestamp, _>("expires_at").into();
+        let now = Timestamp::now();
         if expires_at <= now {
             sqlx::query("DELETE FROM sessions WHERE token_hash = ?").bind(&hash).execute(&self.db).await?;
             return Ok(false);
         }
-        let last_seen_at: DateTime<Utc> = DateTime::from_naive_utc_and_offset(row.get("last_seen_at"), Utc);
-        if now - last_seen_at >= Duration::minutes(LAST_SEEN_INTERVAL_MINUTES) {
+        let last_seen_at: Timestamp = row.get::<StoredTimestamp, _>("last_seen_at").into();
+        if now - last_seen_at >= SignedDuration::from_mins(LAST_SEEN_INTERVAL_MINUTES) {
             sqlx::query("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?")
-                .bind(now.naive_utc())
+                .bind(StoredTimestamp::from(now))
                 .bind(&hash)
                 .execute(&self.db)
                 .await?;

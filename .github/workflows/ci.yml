@@ -70,7 +70,7 @@ jobs:
           daemon=false; ui=false; interface=false
           if touches '^daemon/'; then daemon=true; fi
           if touches '^(ui-web/|daemon/openapi\.yaml$|mise\.toml$|mise\.lock$)'; then ui=true; fi
-          if touches '^(daemon/openapi\.yaml$|daemon/entrypoints/interface/|daemon/entrypoints/gen-interface\.sh$)'; then interface=true; fi
+          if touches '^(daemon/openapi\.yaml$|daemon/entrypoints/interface/|daemon/entrypoints/templates/|daemon/entrypoints/gen-interface\.sh$)'; then interface=true; fi
           e2e=false
           if [ "$daemon" = true ] || [ "$ui" = true ]; then e2e=true; fi
           {

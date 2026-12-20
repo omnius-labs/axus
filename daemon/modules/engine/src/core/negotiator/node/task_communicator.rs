@@ -1,7 +1,6 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use enumflags2::make_bitflags;
 use parking_lot::Mutex;
 use tokio::{
@@ -40,7 +39,7 @@ pub struct TaskCommunicator {
     location_cache: Arc<Mutex<LocationCache>>,
     lookup_registry: Arc<LookupRegistry>,
     session_receiver: Arc<TokioMutex<mpsc::Receiver<SessionStatus>>>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     option: NodeFinderOption,
     tasks: TaskGroup,
@@ -66,7 +65,7 @@ impl TaskCommunicator {
         location_cache: Arc<Mutex<LocationCache>>,
         lookup_registry: Arc<LookupRegistry>,
         session_receiver: Arc<TokioMutex<mpsc::Receiver<SessionStatus>>>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         option: NodeFinderOption,
     ) -> Result<Arc<Self>> {
@@ -450,6 +449,7 @@ impl TaskCommunicator {
 mod tests {
     use std::time::Duration;
 
+    use jiff::Timestamp;
     use rand::SeedableRng as _;
     use testresult::TestResult;
     use tokio::sync::Mutex as TokioMutex;
@@ -484,7 +484,7 @@ mod tests {
     }
 
     async fn create_task_communicator(state_dir: &str, intervals: NodeFinderIntervals) -> Result<(Arc<TaskCommunicator>, mpsc::Sender<SessionStatus>)> {
-        let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
         let (session_sender, session_receiver) = mpsc::channel(20);
         let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
         let rng = Arc::new(Mutex::new(rand::rngs::ChaCha20Rng::from_rng(&mut rand_core::UnwrapErr(rand::rngs::SysRng))));
@@ -528,7 +528,7 @@ mod tests {
     fn session_pair() -> Result<(Session, FramedStream, NodeProfile)> {
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "peer")?;
         let peer_cert = signer.sign(b"test")?;
-        let peer_node_profile = NodeProfile::sign(&signer, vec![], Utc::now())?;
+        let peer_node_profile = NodeProfile::sign(&signer, vec![], Timestamp::now())?;
         let (local, peer) = tokio::io::duplex(64 * 1024);
         let (local_reader, local_writer) = tokio::io::split(local);
         let (peer_reader, peer_writer) = tokio::io::split(peer);

@@ -1,7 +1,6 @@
 use super::{store::FilePublisherStore, *};
 use crate::base::lifecycle::{Shutdown, TaskGroup};
 use async_trait::async_trait;
-use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 use parking_lot::Mutex;
@@ -20,7 +19,7 @@ use tokio_util::{bytes::Bytes, sync::CancellationToken};
 
 pub struct TaskEncoder {
     store: Arc<FilePublisherStore>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     enqueue_notify: Notify,
     active_jobs: Mutex<HashMap<String, CancellationToken>>,
@@ -35,7 +34,7 @@ impl Shutdown for TaskEncoder {
 }
 
 impl TaskEncoder {
-    pub async fn new(store: Arc<FilePublisherStore>, clock: Arc<dyn Clock<Utc> + Send + Sync>, sleeper: Arc<dyn Sleeper + Send + Sync>) -> Result<Arc<Self>> {
+    pub async fn new(store: Arc<FilePublisherStore>, clock: Arc<dyn Clock + Send + Sync>, sleeper: Arc<dyn Sleeper + Send + Sync>) -> Result<Arc<Self>> {
         let task = Arc::new(Self {
             store,
             clock,

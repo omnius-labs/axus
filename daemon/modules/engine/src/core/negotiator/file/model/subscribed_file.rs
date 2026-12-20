@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
@@ -15,8 +15,8 @@ pub struct SubscribedFile {
     pub priority: i64,
     pub status: SubscribedFileStatus,
     pub failed_reason: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl SubscribedFile {
@@ -120,7 +120,7 @@ pub struct SubscribedBlock {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone as _;
+    use jiff::Timestamp;
     use omnius_core_base::tsid::Tsid;
 
     use super::*;
@@ -130,11 +130,8 @@ mod tests {
         for seconds in [-1, 0, 1, i32::MAX as i64] {
             for nanos in [0, 1, 999_999_999] {
                 for random_bytes in [vec![], vec![0], vec![255; 16]] {
-                    let id = Tsid {
-                        timestamp: Utc.timestamp_opt(seconds, nanos).unwrap(),
-                        random_bytes,
-                    }
-                    .to_string();
+                    let timestamp = Timestamp::from_nanosecond(i128::from(seconds) * 1_000_000_000 + i128::from(nanos)).unwrap();
+                    let id = Tsid { timestamp, random_bytes }.to_string();
                     for entry in ["output", ".hidden", "日本語", "nested.axus-name.part"] {
                         let name = SubscribedFile::temporary_output_name(entry, &id);
                         assert!(SubscribedFile::is_reserved_output_name(&name), "{name}");
@@ -148,11 +145,8 @@ mod tests {
     #[test]
     fn generated_leap_second_temporary_names_are_reserved() {
         for nanos in [1_000_000_000, 1_999_999_999] {
-            let id = Tsid {
-                timestamp: Utc.timestamp_opt(59, nanos).unwrap(),
-                random_bytes: vec![255],
-            }
-            .to_string();
+            // Jiff normalizes a leap second, so construct the leap-second ID text chrono wrote directly.
+            let id = format!("59.{nanos:09}.{}", hex::encode(vec![255]));
             let name = SubscribedFile::temporary_output_name("foo", &id);
             assert!(SubscribedFile::is_reserved_output_name(&name));
             assert!(SubscribedFile::is_reserved_output_name(&name.to_ascii_uppercase()));

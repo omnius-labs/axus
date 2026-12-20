@@ -7,7 +7,6 @@ use std::{
     },
 };
 
-use chrono::Utc;
 use parking_lot::Mutex;
 use tokio::sync::{Mutex as TokioMutex, Notify, OwnedMutexGuard, RwLock};
 use tokio_util::bytes::Bytes;
@@ -47,11 +46,11 @@ pub struct FileSubscriberStore {
     #[cfg(test)]
     finalize_waiting: TokioMutex<Option<tokio::sync::oneshot::Sender<()>>>,
     tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl FileSubscriberStore {
-    pub async fn open(state_dir: &Path, tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>, clock: Arc<dyn Clock<Utc> + Send + Sync>) -> Result<Arc<Self>> {
+    pub async fn open(state_dir: &Path, tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>, clock: Arc<dyn Clock + Send + Sync>) -> Result<Arc<Self>> {
         let repo_dir = state_dir.join("repo");
         tokio::fs::create_dir_all(&repo_dir).await?;
         let store = Arc::new(Self {
@@ -584,7 +583,6 @@ enum OutputStep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use omnius_core_base::{
         clock::{Clock, ClockUtc},
         sleeper::SleeperImpl,
@@ -602,7 +600,7 @@ mod tests {
 
     use crate::test_support::TEST_WATCHDOG;
 
-    fn dependencies() -> (Arc<Mutex<dyn TsidProvider + Send + Sync>>, Arc<dyn Clock<Utc> + Send + Sync>) {
+    fn dependencies() -> (Arc<Mutex<dyn TsidProvider + Send + Sync>>, Arc<dyn Clock + Send + Sync>) {
         (
             Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8))),
             Arc::new(ClockUtc),

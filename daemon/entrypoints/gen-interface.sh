@@ -10,7 +10,9 @@ npx --yes @openapitools/openapi-generator-cli@v2.38.0 generate \
   -i ../openapi.yaml \
   -g rust-axum \
   -o ./interface \
-  --additional-properties=packageName=omnius-axus-interface,packageVersion=0.1.0
+  -t ./templates \
+  --additional-properties=packageName=omnius-axus-interface,packageVersion=0.1.0 \
+  --type-mappings 'string+date-time=jiff::Timestamp'
 
 # openapi-generator-cli exits with 0 even when the generator jar download fails.
 if [[ ! -f ./interface/Cargo.toml ]]; then

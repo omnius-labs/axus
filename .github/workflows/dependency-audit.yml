@@ -61,6 +61,11 @@ jobs:
       # `astral-tokio-tar` is a test-only testcontainers dependency and has no
       # maintained replacement at the pinned testcontainers version
       # (RUSTSEC-2026-0440).
+      # `chrono` is recorded in the lockfile through serde_with, an optional
+      # dependency of testcontainers, even though no build feature activates it
+      # (RUSTSEC-2026-0543). Remove both ignores with the testcontainers
+      # harness; docs/issues/audit-ignores-testcontainers-dependencies.md
+      # tracks the work.
       # `libsqlite3-sys` bundles SQLite through sqlx's `sqlite` feature, and its
       # advisory needs a database file and a sibling -wal written by a less
       # trusted party; the daemon opens only the databases it created in its
@@ -68,4 +73,4 @@ jobs:
       # this exception is removed when sqlx allows that version
       # (RUSTSEC-2026-0459). Every other advisory is denied.
       - name: Audit Rust dependencies
-        run: cargo audit --file daemon/Cargo.lock --deny unmaintained --deny unsound --ignore RUSTSEC-2026-0440 --ignore RUSTSEC-2026-0459
+        run: cargo audit --file daemon/Cargo.lock --deny unmaintained --deny unsound --ignore RUSTSEC-2026-0440 --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2026-0459

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
@@ -7,8 +7,8 @@ pub struct PublishedCommittedFile {
     pub file_name: String,
     pub block_size: u32,
     pub attrs: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Clone)]

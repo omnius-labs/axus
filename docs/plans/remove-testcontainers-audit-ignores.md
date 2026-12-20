@@ -24,7 +24,7 @@ Created 2026-12-20 / Target commit `80faf0d15907b6064a0a0bbebf9eb5daf6df63cf`
 
 ### 2.1 Completion Criteria
 
-1. `dependency-audit.yml` passes no `--ignore RUSTSEC-2026-0440` or `--ignore RUSTSEC-2026-0543` to `cargo audit`; the documented `libsqlite3-sys` exception remains until sqlx allows the patched version.
+1. `dependency-audit.yml` passes no `--ignore RUSTSEC-2026-0440` or `--ignore RUSTSEC-2026-0543` to `cargo audit`.
 2. `cargo tree --manifest-path daemon/Cargo.toml --target all -i testcontainers`, `-i astral-tokio-tar`, and `-i chrono` print no package.
 3. `daemon/Cargo.lock` contains no `testcontainers`, `astral-tokio-tar`, or `chrono`.
 4. The Postgres migration test runs and passes with a container runtime in CI, and `cargo nextest run --all-features` passes in the daemon workspace.
@@ -38,7 +38,7 @@ Created 2026-12-20 / Target commit `80faf0d15907b6064a0a0bbebf9eb5daf6df63cf`
 
 ## 3. Current State
 
-`dependency-audit` ignores `RUSTSEC-2026-0440` and `RUSTSEC-2026-0543` ([dependency-audit.yml#L76](../../.github/workflows/dependency-audit.yml#L76)).
+`dependency-audit` ignores `RUSTSEC-2026-0440` and `RUSTSEC-2026-0543` ([dependency-audit.yml#L71](../../.github/workflows/dependency-audit.yml#L71)).
 The daemon workspace declares `testcontainers` ([Cargo.toml#L46](../../daemon/Cargo.toml#L46)), resolves `omnius-core-testkit` as a member ([Cargo.toml#L14](../../daemon/Cargo.toml#L14)) and a workspace dependency ([Cargo.toml#L37](../../daemon/Cargo.toml#L37)).
 The crate that uses `testcontainers` is `omnius-core-testkit` ([Cargo.toml#L11](../../daemon/refs/core-rs/modules/testkit/Cargo.toml#L11)), which `omnius-core-migration` dev-depends on ([Cargo.toml#L24](../../daemon/refs/core-rs/modules/migration/Cargo.toml#L24)).
 The only consumer is the Postgres migration test ([postgres.rs#L1](../../daemon/refs/core-rs/modules/migration/tests/postgres.rs#L1)), which runs on Linux CI via `cargo nextest run --all-features` and is excluded on Windows and macOS ([ci.md §5.2](../design/ci.md#52-main-and-release-branches)).
@@ -119,7 +119,7 @@ Regenerate `daemon/Cargo.lock` and check the resolved graph.
 ### Step 4. Remove the testcontainers audit ignores
 
 **Locations to change**
-[dependency-audit.yml#L64](../../.github/workflows/dependency-audit.yml#L64), [dependency-audit.yml#L76](../../.github/workflows/dependency-audit.yml#L76), [CI Design §4.4](../design/ci.md#44-dependency-audit), and the testcontainers issue.
+[dependency-audit.yml#L64](../../.github/workflows/dependency-audit.yml#L64), [dependency-audit.yml#L71](../../.github/workflows/dependency-audit.yml#L71), [CI Design §4.4](../design/ci.md#44-dependency-audit), and the testcontainers issue.
 
 **What to do**
 Drop `--ignore RUSTSEC-2026-0440` and `--ignore RUSTSEC-2026-0543`, remove the comments, and update the exceptions in CI Design.

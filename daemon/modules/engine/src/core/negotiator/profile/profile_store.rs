@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use omnius_core_base::clock::Clock;
 
 use crate::{
@@ -26,14 +26,14 @@ const DEFAULT_PROFILE_NAME: &str = "Anonymous";
 pub struct ProfileStore {
     repo: ProfileRepo,
     keys: ProfileKeyStore,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     /// Serializes updates so two drafts cannot sign from the same snapshot.
     update_lock: TokioMutex<()>,
 }
 
 impl ProfileStore {
     /// Opens the state directory, recovers keys and bodies, and ensures one active Profile.
-    pub async fn open(profile_dir: &Path, clock: Arc<dyn Clock<Utc> + Send + Sync>) -> Result<Self> {
+    pub async fn open(profile_dir: &Path, clock: Arc<dyn Clock + Send + Sync>) -> Result<Self> {
         let keys = ProfileKeyStore::new(profile_dir);
         let repo = ProfileRepo::new(profile_dir, clock.clone()).await?;
         let service = Self {
@@ -99,7 +99,7 @@ impl ProfileStore {
     }
 
     /// Stores a fetched snapshot only when it is the same as or newer than the stored one.
-    pub async fn store_fetched(&self, profile: &Profile, fetched_time: DateTime<Utc>) -> Result<FetchedProfileReplaceResult> {
+    pub async fn store_fetched(&self, profile: &Profile, fetched_time: Timestamp) -> Result<FetchedProfileReplaceResult> {
         self.repo.replace_fetched_if_newer(profile, fetched_time).await
     }
 
@@ -127,7 +127,7 @@ impl ProfileStore {
         let signer = self.keys.load(id).await?;
         let stored = self.repo.get(id).await?.ok_or_else(|| Error::new(ErrorKind::NotFound).with_message("profile not found"))?;
         let now = self.clock.now();
-        if now.timestamp() < stored.updated_time() {
+        if now.as_second() < stored.updated_time() {
             return Err(Error::new(ErrorKind::Reject).with_message("current time is earlier than the stored profile update time"));
         }
 
@@ -147,7 +147,7 @@ impl ProfileStore {
 mod tests {
     use std::sync::Arc;
 
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use omnius_core_base::clock::{Clock as _, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use testresult::TestResult;
@@ -158,8 +158,8 @@ mod tests {
         prelude::*,
     };
 
-    fn at(seconds: i64) -> DateTime<chrono::Utc> {
-        DateTime::from_timestamp(seconds, 0).unwrap()
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(seconds).unwrap()
     }
 
     async fn open(dir: &std::path::Path, clock: &Arc<FakeClockUtc>) -> Result<ProfileStore> {
@@ -272,7 +272,7 @@ mod tests {
                 second.id(),
                 ProfileDraft {
                     messages: vec![crate::generated::axus::model::ProfileMessage {
-                        posted_time: clock.now().timestamp(),
+                        posted_time: clock.now().as_second(),
                         body: crate::generated::axus::model::ProfileMessageBody::Inline { value: b"hello".to_vec() },
                     }],
                     ..Default::default()
@@ -280,7 +280,7 @@ mod tests {
             )
             .await?;
         assert_eq!(updated.version(), 2);
-        assert_eq!(updated.updated_time(), clock.now().timestamp());
+        assert_eq!(updated.updated_time(), clock.now().as_second());
         assert_eq!(updated.messages().len(), 1);
         assert_eq!(service.active().await?, Some(updated.clone()));
 

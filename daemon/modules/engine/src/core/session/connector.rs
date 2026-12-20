@@ -1,7 +1,6 @@
 use crate::protocol::session::*;
 use std::sync::Arc;
 
-use chrono::Utc;
 use omnius_core_base::clock::Clock;
 use omnius_core_omnikit::generated::omni_sign::OmniSigner;
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
@@ -25,7 +24,7 @@ use super::{
 pub struct SessionConnector {
     tcp_connector: Arc<dyn ConnectionTcpConnector + Send + Sync>,
     signer: Arc<OmniSigner>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
     option: SessionOption,
 }
@@ -34,7 +33,7 @@ impl SessionConnector {
     pub fn new(
         tcp_connector: Arc<dyn ConnectionTcpConnector + Send + Sync>,
         signer: Arc<OmniSigner>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         option: SessionOption,
     ) -> Self {

@@ -1,6 +1,6 @@
 use std::{path::Path, str::FromStr, sync::Arc};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use sqlx::QueryBuilder;
 use sqlx::sqlite::SqlitePool;
@@ -8,7 +8,7 @@ use sqlx::sqlite::SqlitePool;
 use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 
-use crate::{model::NodeProfile, prelude::*};
+use crate::{StoredTimestamp, model::NodeProfile, prelude::*};
 
 /// A node the store knows, with what the connection task needs to decide when to dial it again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +31,7 @@ impl KnownNode {
     /// Whether this node may be dialed now.
     ///
     /// A node that has never failed is always due; after a failure the wait doubles per failure up to `MAX_RETRY`.
-    pub fn is_due(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_due(&self, now: Timestamp) -> bool {
         if self.fail_count <= 0 {
             return true;
         }
@@ -39,19 +39,19 @@ impl KnownNode {
         let exponent = u32::try_from(self.fail_count.min(16)).unwrap_or(16);
         let retry = (Self::MIN_RETRY * 2u32.saturating_pow(exponent - 1)).min(Self::MAX_RETRY);
         let wait = retry.as_secs() as i64;
-        now.timestamp().saturating_sub(self.last_attempt) >= wait
+        now.as_second().saturating_sub(self.last_attempt) >= wait
     }
 }
 
 pub struct NodeFinderRepo {
     db: Arc<SqlitePool>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     /// The parsed profiles of the last read, dropped whenever the store is written.
     cache: Mutex<Option<Vec<KnownNode>>>,
 }
 
 impl NodeFinderRepo {
-    pub async fn new(state_dir: &str, clock: Arc<dyn Clock<Utc> + Send + Sync>) -> Result<Self> {
+    pub async fn new(state_dir: &str, clock: Arc<dyn Clock + Send + Sync>) -> Result<Self> {
         let path = Path::new(state_dir).join("sqlite.db");
         let path = path.to_str().ok_or_else(|| Error::new(ErrorKind::UnexpectedError).with_message("Invalid path"))?;
 
@@ -169,7 +169,7 @@ INSERT INTO node_profiles (node_id, value, profile_updated_time, last_seen, fail
 "#,
             );
 
-            let now = self.clock.now().naive_utc();
+            let now = StoredTimestamp::from(self.clock.now());
             let rows: Vec<(Vec<u8>, String, i64)> = chunk.iter().map(|v| Ok((v.id().to_vec(), v.to_uri()?, v.updated_time()))).collect::<Result<_>>()?;
 
             query_builder.push_values(rows, |mut b, (node_id, value, profile_updated_time)| {
@@ -202,7 +202,7 @@ ON CONFLICT (node_id) DO UPDATE SET
 
     /// Records that a node was reached, which clears its failure count.
     pub async fn mark_reachable(&self, node_id: &[u8]) -> Result<()> {
-        let now = self.clock.now().timestamp();
+        let now = self.clock.now().as_second();
         sqlx::query(
             r#"
 UPDATE node_profiles
@@ -223,7 +223,7 @@ UPDATE node_profiles
 
     /// Records that a dial to a node failed, which lengthens the wait before the next one.
     pub async fn mark_unreachable(&self, node_id: &[u8]) -> Result<()> {
-        let now = self.clock.now().timestamp();
+        let now = self.clock.now().as_second();
         sqlx::query(
             r#"
 UPDATE node_profiles
@@ -280,7 +280,7 @@ DELETE FROM node_profiles
 mod tests {
     use std::sync::Arc;
 
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use testresult::TestResult;
 
     use omnius_core_base::clock::{Clock as _, FakeClockUtc};
@@ -299,7 +299,7 @@ mod tests {
     #[tokio::test]
     async fn connections_use_durable_pragmas() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock).await?;
         // 同時に確保して、pool が新しく開く connection も確認する。
         let mut connections = Vec::new();
@@ -324,7 +324,7 @@ mod tests {
     async fn invalid_stored_profiles_are_skipped_without_deleting_rows() -> TestResult {
         use crate::{generated::axus::model as wire, protocol::uri::UriConverter};
         let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock).await?;
         let valid = NodeProfile::random_for_test(vec![OmniAddr::new("addr")]);
         repo.insert_or_update_node_profiles(&[&valid]).await?;
@@ -362,10 +362,10 @@ mod tests {
     #[tokio::test]
     async fn newer_profile_replaces_the_stored_profile_of_the_same_node() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock).await?;
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?;
-        let at = |seconds: i64| DateTime::from_timestamp(seconds, 0).unwrap();
+        let at = |seconds: i64| Timestamp::from_second(seconds).unwrap();
         let first = NodeProfile::sign(&signer, vec![OmniAddr::new("old")], at(100))?;
         let second = NodeProfile::sign(&signer, vec![OmniAddr::new("new")], at(200))?;
         let other = NodeProfile::random_for_test(vec![OmniAddr::new("other")]);
@@ -384,10 +384,10 @@ mod tests {
     #[tokio::test]
     async fn older_or_equal_profile_does_not_replace_the_stored_profile() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock).await?;
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?;
-        let at = |seconds: i64| DateTime::from_timestamp(seconds, 0).unwrap();
+        let at = |seconds: i64| Timestamp::from_second(seconds).unwrap();
         let current = NodeProfile::sign(&signer, vec![OmniAddr::new("current")], at(200))?;
         let older = NodeProfile::sign(&signer, vec![OmniAddr::new("older")], at(100))?;
         let same_time = NodeProfile::sign(&signer, vec![OmniAddr::new("same-time")], at(200))?;
@@ -402,7 +402,7 @@ mod tests {
     #[tokio::test]
     async fn the_entry_seen_longest_ago_is_evicted_first() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?;
         let profiles: Vec<NodeProfile> = (0..3).map(|_| NodeProfile::random_for_test(vec![OmniAddr::new("test")])).collect();
         for profile in &profiles {
@@ -423,7 +423,7 @@ mod tests {
     #[tokio::test]
     async fn a_profile_seen_only_through_gossip_is_evicted_before_a_reached_one() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?;
 
         // 先に到達済みの node、後から gossip だけで知った node
@@ -436,7 +436,7 @@ mod tests {
 
         let stored = repo.fetch_node_profiles().await?;
         assert_eq!(stored[0].profile, reached, "a reached node ranks above a gossiped one");
-        assert_eq!(stored[0].last_seen, clock.now().timestamp() - 10);
+        assert_eq!(stored[0].last_seen, clock.now().as_second() - 10);
         assert_eq!(stored[1].last_seen, 0);
 
         repo.shrink(1).await?;
@@ -448,7 +448,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_dial_delays_the_next_attempt() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?;
         let profile = NodeProfile::random_for_test(vec![OmniAddr::new("test")]);
         repo.insert_or_update_node_profiles(&[&profile]).await?;
@@ -481,7 +481,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().as_os_str().to_str().unwrap();
 
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z").unwrap().into()));
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>().unwrap()));
         let repo = NodeFinderRepo::new(path, clock).await?;
 
         let vs: Vec<NodeProfile> = vec![

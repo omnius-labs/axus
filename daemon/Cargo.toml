@@ -40,8 +40,9 @@ rand = { version = "0.10.1", features = ["chacha"] }
 rand_core = "0.10.1"
 reqwest = "0.13.4"
 async-trait = "0.1.89"
-chrono = "0.4.44"
+jiff = { version = "1.1.0", features = ["serde"] }
 serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
 testcontainers = "0.28.0"
 tokio = { version = "1.52.3", features = [
   "fs",
@@ -55,7 +56,7 @@ tokio = { version = "1.52.3", features = [
 ] }
 tokio-util = { version = "0.7.18", features = ["codec", "io"] }
 tokio-stream = "0.1.18"
-tokio-postgres = { version = "0.7.17", features = ["with-chrono-0_4"] }
+tokio-postgres = { version = "0.7.19", features = ["with-jiff-1"] }
 tracing = { version = "0.1.44", features = ["valuable"] }
 tracing-subscriber = { version = "0.3.23", features = [
   "fmt",
@@ -66,7 +67,6 @@ tracing-subscriber = { version = "0.3.23", features = [
 valuable = { version = "0.1.1", features = ["derive"] }
 sqlx = { version = "0.9.0", default-features = false, features = [
   "sqlite",
-  "chrono",
   "derive",
   "runtime-tokio",
 ] }

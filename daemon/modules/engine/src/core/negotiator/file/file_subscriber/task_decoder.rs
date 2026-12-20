@@ -6,7 +6,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::Utc;
 use parking_lot::Mutex;
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
@@ -22,7 +21,7 @@ use crate::base::lifecycle::{Shutdown, TaskGroup};
 
 pub struct TaskDecoder {
     store: Arc<FileSubscriberStore>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     enqueue_notify: Notify,
     active_jobs: Mutex<HashMap<String, CancellationToken>>,
@@ -38,7 +37,7 @@ impl Shutdown for TaskDecoder {
 }
 
 impl TaskDecoder {
-    pub async fn new(store: Arc<FileSubscriberStore>, clock: Arc<dyn Clock<Utc> + Send + Sync>, sleeper: Arc<dyn Sleeper + Send + Sync>) -> Result<Arc<Self>> {
+    pub async fn new(store: Arc<FileSubscriberStore>, clock: Arc<dyn Clock + Send + Sync>, sleeper: Arc<dyn Sleeper + Send + Sync>) -> Result<Arc<Self>> {
         let task = Arc::new(Self {
             store,
             clock,

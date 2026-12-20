@@ -1,7 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use parking_lot::Mutex;
 
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
@@ -81,7 +80,7 @@ impl FileExchanger {
         session_accepter: Arc<SessionAccepter>,
         location_finder: Arc<dyn LocationFinder>,
         tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         option: FileExchangerOption,
@@ -128,7 +127,7 @@ impl FileExchanger {
 mod tests {
     use std::{path::Path, sync::Arc, time::Duration};
 
-    use chrono::Utc;
+    use jiff::Timestamp;
     use parking_lot::Mutex;
     use rand::{
         SeedableRng as _,
@@ -229,7 +228,7 @@ mod tests {
 
     impl Endpoint {
         async fn new(dir: &Path, supported_types: &[SessionType]) -> TestResult<Self> {
-            let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+            let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
             let sleeper: Arc<dyn Sleeper + Send + Sync> = Arc::new(SleeperImpl);
             let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
             let identity = NodeIdentity::load_or_create(&dir.join("identity")).await?;
@@ -308,7 +307,7 @@ mod tests {
         async fn with_node_finder(bootstrap: &[&NodeProfile]) -> TestResult<Self> {
             let dir = tempfile::tempdir()?;
             let endpoint = Endpoint::new(dir.path(), &[SessionType::NodeFinder, SessionType::FileExchanger]).await?;
-            let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+            let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
             let sleeper: Arc<dyn Sleeper + Send + Sync> = Arc::new(SleeperImpl);
             let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
 
@@ -1167,7 +1166,7 @@ mod tests {
         let root_hash = publisher.publish(&content).await?;
         // The lookup result names a node whose key is not the publisher's, at the publisher's address.
         let other_signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "other")?;
-        let stale = NodeProfile::sign(&other_signer, publisher.endpoint.profile.addrs().to_vec(), Utc::now())?;
+        let stale = NodeProfile::sign(&other_signer, publisher.endpoint.profile.addrs().to_vec(), Timestamp::now())?;
         subscriber.knows(&[&stale]);
 
         let (id, output) = subscriber.subscribe(&root_hash, "output.bin").await?;

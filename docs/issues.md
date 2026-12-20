@@ -27,8 +27,9 @@ Confirmed bugs are tracked in this document family and are not filed as GitHub I
 
 | Item | Severity | Investigated |
 | --- | --- | --- |
+| [The dependency audit ignores two advisories that only testcontainers reaches](./issues/audit-ignores-testcontainers-dependencies.md) | Low | 2026-12-20 |
 
-There are no known issues.
+The testcontainers item is independent of other items; the two testcontainers-related audit ignores are removed together with the harness.
 
 ## 3. Not included here
 

@@ -1,6 +1,6 @@
 use std::{collections::HashSet, time::Duration};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use omnius_core_omnikit::generated::omni_sign::{OmniCert, OmniSignType, OmniSigner};
 
 use crate::{generated::axus::model as wire, model::ProfileId, prelude::*, result::Result};
@@ -49,10 +49,10 @@ impl Profile {
     /// Signs a complete draft with the Profile key.
     ///
     /// The Profile ID is derived from the signer name and public key.
-    pub fn sign(signer: &OmniSigner, version: u64, updated_time: DateTime<Utc>, draft: ProfileDraft) -> Result<Self> {
+    pub fn sign(signer: &OmniSigner, version: u64, updated_time: Timestamp, draft: ProfileDraft) -> Result<Self> {
         let public_key = signer.sign(&[])?.public_key;
         let id = ProfileId::new(&signer.name, &public_key)?;
-        let updated_time = updated_time.timestamp();
+        let updated_time = updated_time.as_second();
         let payload = wire::ProfileSigningPayload {
             id: id.to_string(),
             public_key: public_key.clone(),
@@ -171,8 +171,8 @@ impl Profile {
     }
 
     /// Whether the update time is not more than the allowed skew ahead of `now`.
-    pub fn is_updated_within_skew(&self, now: DateTime<Utc>) -> bool {
-        let limit = now.timestamp().saturating_add(Self::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64);
+    pub fn is_updated_within_skew(&self, now: Timestamp) -> bool {
+        let limit = now.as_second().saturating_add(Self::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64);
         self.updated_time <= limit
     }
 
@@ -253,7 +253,7 @@ impl Profile {
 
 #[cfg(test)]
 mod tests {
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use omnius_core_omnikit::generated::{
         omni_hash::{OmniHash, OmniHashAlgorithmType},
         omni_sign::{OmniSignType, OmniSigner},
@@ -263,8 +263,8 @@ mod tests {
     use super::{Profile, ProfileDraft};
     use crate::{generated::axus::model as wire, model::ProfileId, prelude::*};
 
-    fn at(seconds: i64) -> DateTime<chrono::Utc> {
-        DateTime::from_timestamp(seconds, 0).unwrap()
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(seconds).unwrap()
     }
 
     fn signer() -> OmniSigner {

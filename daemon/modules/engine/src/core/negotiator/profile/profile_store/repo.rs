@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use sqlx::sqlite::SqlitePool;
 
 use omnius_core_base::clock::Clock;
@@ -28,7 +28,7 @@ pub(crate) enum ProfileReplaceResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FetchedProfile {
     pub profile: Profile,
-    pub fetched_time: DateTime<Utc>,
+    pub fetched_time: Timestamp,
 }
 
 /// The result of storing a fetched snapshot.
@@ -47,11 +47,11 @@ pub(crate) enum FetchedProfileReplaceResult {
 /// Stores signed Profile bodies and the active flag in SQLite.
 pub(crate) struct ProfileRepo {
     db: Arc<SqlitePool>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl ProfileRepo {
-    pub async fn new(profile_dir: &Path, clock: Arc<dyn Clock<Utc> + Send + Sync>) -> Result<Self> {
+    pub async fn new(profile_dir: &Path, clock: Arc<dyn Clock + Send + Sync>) -> Result<Self> {
         tokio::fs::create_dir_all(profile_dir).await?;
         let path = profile_dir.join(DATABASE_FILE_NAME);
         let path = path.to_str().ok_or_else(|| Error::new(ErrorKind::UnexpectedError).with_message("Invalid path"))?;
@@ -154,7 +154,7 @@ SELECT value
     }
 
     /// Inserts a body as inactive. Callers activate it separately.
-    pub async fn insert(&self, profile: &Profile, created_time: DateTime<Utc>) -> Result<()> {
+    pub async fn insert(&self, profile: &Profile, created_time: Timestamp) -> Result<()> {
         let value = profile.export()?;
         sqlx::query(
             r#"
@@ -166,7 +166,7 @@ INSERT INTO profiles (id, value, version, updated_time, created_time, active)
         .bind(value)
         .bind(i64::try_from(profile.version())?)
         .bind(profile.updated_time())
-        .bind(created_time.timestamp())
+        .bind(created_time.as_second())
         .execute(self.db.as_ref())
         .await?;
 
@@ -246,7 +246,7 @@ INSERT INTO profiles (id, value, version, updated_time, created_time, active)
                 .bind(&value)
                 .bind(i64::try_from(profile.version())?)
                 .bind(profile.updated_time())
-                .bind(now.timestamp())
+                .bind(now.as_second())
                 .execute(&mut *tx)
                 .await?;
                 ProfileReplaceResult::Replaced
@@ -309,14 +309,15 @@ SELECT value, fetched_time
             .map(|(value, fetched_time)| {
                 Ok(FetchedProfile {
                     profile: Profile::import(&value)?,
-                    fetched_time: DateTime::from_timestamp(fetched_time, 0).ok_or_else(|| Error::new(ErrorKind::UnexpectedError).with_message("invalid fetched profile time"))?,
+                    fetched_time: Timestamp::from_second(fetched_time)
+                        .map_err(|error| Error::from_error(error, ErrorKind::UnexpectedError).with_message("invalid fetched profile time"))?,
                 })
             })
             .transpose()
     }
 
     /// Stores a fetched snapshot only when it is the same as or newer than the stored one.
-    pub async fn replace_fetched_if_newer(&self, profile: &Profile, fetched_time: DateTime<Utc>) -> Result<FetchedProfileReplaceResult> {
+    pub async fn replace_fetched_if_newer(&self, profile: &Profile, fetched_time: Timestamp) -> Result<FetchedProfileReplaceResult> {
         let now = self.clock.now();
         if !profile.is_updated_within_skew(now) {
             return Err(Error::new(ErrorKind::InvalidFormat).with_message("profile update time is too far in the future"));
@@ -348,7 +349,7 @@ INSERT INTO fetched_profiles (id, value, version, updated_time, fetched_time)
                 .bind(&value)
                 .bind(version)
                 .bind(profile.updated_time())
-                .bind(fetched_time.timestamp())
+                .bind(fetched_time.as_second())
                 .execute(&mut *tx)
                 .await?;
                 FetchedProfileReplaceResult::Replaced
@@ -366,7 +367,7 @@ UPDATE fetched_profiles
                     .bind(&value)
                     .bind(version)
                     .bind(profile.updated_time())
-                    .bind(fetched_time.timestamp())
+                    .bind(fetched_time.as_second())
                     .bind(profile.id().as_str())
                     .execute(&mut *tx)
                     .await?;
@@ -380,7 +381,7 @@ UPDATE fetched_profiles
     WHERE id = ?
 "#,
                         )
-                        .bind(fetched_time.timestamp())
+                        .bind(fetched_time.as_second())
                         .bind(profile.id().as_str())
                         .execute(&mut *tx)
                         .await?;
@@ -411,7 +412,7 @@ UPDATE fetched_profiles
 
 #[cfg(test)]
 mod tests {
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use omnius_core_base::clock::{Clock as _, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use testresult::TestResult;
@@ -422,8 +423,8 @@ mod tests {
         prelude::*,
     };
 
-    fn at(seconds: i64) -> DateTime<chrono::Utc> {
-        DateTime::from_timestamp(seconds, 0).unwrap()
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(seconds).unwrap()
     }
 
     fn signer(name: &str) -> OmniSigner {
@@ -559,7 +560,7 @@ mod tests {
     async fn profile_repo_an_update_time_more_than_five_minutes_ahead_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;
         let (repo, clock) = create_repo(dir.path()).await?;
-        let now = clock.now().timestamp();
+        let now = clock.now().as_second();
         let signer = signer("Anonymous");
 
         let far_ahead = profile(&signer, 1, now + Profile::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64 + 1);

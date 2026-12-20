@@ -1,7 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use tokio::sync::Semaphore;
 use tracing::warn;
 
@@ -63,7 +62,7 @@ pub struct ProfileExchanger {
     profile_store: Arc<ProfileStore>,
     session_connector: Arc<SessionConnector>,
     location_finder: Arc<dyn ProfileLocationFinder>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     intervals: ProfileExchangerIntervals,
     slots: Arc<Semaphore>,
     task_accepter: Arc<TaskAccepter>,
@@ -77,7 +76,7 @@ impl ProfileExchanger {
         session_connector: Arc<SessionConnector>,
         session_accepter: Arc<SessionAccepter>,
         location_finder: Arc<dyn ProfileLocationFinder>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         option: ProfileExchangerOption,
         intervals: ProfileExchangerIntervals,
     ) -> Result<Self> {
@@ -100,7 +99,7 @@ impl ProfileExchanger {
         session_connector: Arc<SessionConnector>,
         session_accepter: Arc<SessionAccepter>,
         location_finder: Arc<dyn ProfileLocationFinder>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         slots: Arc<Semaphore>,
         intervals: ProfileExchangerIntervals,
     ) -> Result<Self> {
@@ -236,8 +235,8 @@ mod tests {
         time::Duration,
     };
 
-    use chrono::{DateTime, Utc};
     use futures::future::join_all;
+    use jiff::Timestamp;
     use parking_lot::Mutex;
     use rand::{
         SeedableRng as _,
@@ -272,8 +271,8 @@ mod tests {
 
     use super::*;
 
-    fn at(seconds: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(seconds, 0).unwrap()
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(seconds).unwrap()
     }
 
     const FAST_INTERVALS: ProfileExchangerIntervals = ProfileExchangerIntervals {
@@ -286,7 +285,7 @@ mod tests {
         session_accepter: Arc<SessionAccepter>,
         session_connector: Arc<SessionConnector>,
         profile: NodeProfile,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
     }
 
     impl Endpoint {
@@ -295,7 +294,7 @@ mod tests {
         }
 
         async fn with_slots(dir: &Path, slots: Option<Arc<tokio::sync::Semaphore>>) -> TestResult<Self> {
-            let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+            let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
             let sleeper: Arc<dyn omnius_core_base::sleeper::Sleeper + Send + Sync> = Arc::new(SleeperImpl);
             let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
             let identity = NodeIdentity::load_or_create(&dir.join("identity")).await?;

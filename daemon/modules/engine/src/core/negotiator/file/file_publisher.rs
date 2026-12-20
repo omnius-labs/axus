@@ -1,7 +1,6 @@
 use super::*;
 use crate::{base::lifecycle::Shutdown, prelude::*};
 use async_trait::async_trait;
-use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use parking_lot::Mutex;
@@ -32,7 +31,7 @@ impl FilePublisher {
     pub async fn new(
         state_dir: &Path,
         tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
     ) -> Result<Arc<Self>> {
         let store = FilePublisherStore::open(state_dir, tsid_provider, clock.clone()).await?;

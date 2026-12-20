@@ -520,7 +520,7 @@ impl Iterator for BlobStorageKeyIterator<'_> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use rand::{
         SeedableRng as _,
         rngs::{ChaCha20Rng, SysRng},
@@ -537,7 +537,7 @@ mod tests {
     // Helper function to create a test storage instance
     async fn create_test_storage() -> TestResult<(tempfile::TempDir, KeyValueRocksdbStorage)> {
         let temp_dir = tempdir()?;
-        let clock = FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into());
+        let clock = FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?);
         let tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>> = Arc::new(Mutex::new(TsidProviderImpl::new(clock, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8)));
         let storage = KeyValueRocksdbStorage::new(temp_dir.path(), tsid_provider.clone()).await?;
         Ok((temp_dir, storage))

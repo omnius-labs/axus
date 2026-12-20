@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
@@ -14,8 +14,8 @@ pub struct Publication {
     pub status: PublicationStatus,
     pub root_hash: Option<OmniHash>,
     pub failed_reason: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Publication {
         }
     }
 
-    pub fn from_committed(id: String, file_name: String, size: i64, root_hash: OmniHash, created_at: DateTime<Utc>, updated_at: DateTime<Utc>) -> Self {
+    pub fn from_committed(id: String, file_name: String, size: i64, root_hash: OmniHash, created_at: Timestamp, updated_at: Timestamp) -> Self {
         Self {
             id,
             file_name,

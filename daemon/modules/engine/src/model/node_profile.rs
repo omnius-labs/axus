@@ -1,6 +1,6 @@
 use std::{sync::OnceLock, time::Duration};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use omnius_core_base::error::OmniError as _;
 use omnius_core_omnikit::{
     generated::{
@@ -35,13 +35,13 @@ impl NodeProfile {
     pub const MAX_FUTURE_UPDATE_SKEW: Duration = Duration::from_secs(5 * 60);
 
     /// `signer` の鍵で、到達先と更新時刻に署名した NodeProfile を作る
-    pub fn sign(signer: &OmniSigner, addrs: Vec<OmniAddr>, updated_time: DateTime<Utc>) -> Result<Self> {
+    pub fn sign(signer: &OmniSigner, addrs: Vec<OmniAddr>, updated_time: Timestamp) -> Result<Self> {
         // 署名後は到達先を変えられないため、wire の上限を超える値は署名の前に拒否する
         if addrs.len() > wire::MAX_WIRE_ADDRS as usize {
             return Err(Error::new(ErrorKind::InvalidFormat).with_message("node profile has too many addresses"));
         }
         Self::validate_addr_byte_lengths(&addrs)?;
-        let updated_time = updated_time.timestamp();
+        let updated_time = updated_time.as_second();
         let public_key = signer.sign(&[])?.public_key;
         let message = Self::signing_message(&public_key, &addrs, updated_time)?;
         let signature = signer.sign(&message)?.value;
@@ -107,8 +107,8 @@ impl NodeProfile {
     }
 
     /// 更新時刻が `now` より `MAX_FUTURE_UPDATE_SKEW` を超えて進んでいないか
-    pub fn is_updated_within_skew(&self, now: DateTime<Utc>) -> bool {
-        let limit = now.timestamp().saturating_add(Self::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64);
+    pub fn is_updated_within_skew(&self, now: Timestamp) -> bool {
+        let limit = now.as_second().saturating_add(Self::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64);
         self.updated_time <= limit
     }
 
@@ -148,13 +148,13 @@ impl NodeProfile {
     /// test 用。新しい鍵で署名した NodeProfile を作る
     pub(crate) fn random_for_test(addrs: Vec<OmniAddr>) -> Self {
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test").unwrap();
-        Self::sign(&signer, addrs, Utc::now()).unwrap()
+        Self::sign(&signer, addrs, Timestamp::now()).unwrap()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use omnius_core_omnikit::{
         generated::omni_hash::{OmniHash, OmniHashAlgorithmType},
         model::omni_addr::OmniAddr,
@@ -171,8 +171,8 @@ mod tests {
         },
     };
 
-    fn at(seconds: i64) -> DateTime<chrono::Utc> {
-        DateTime::from_timestamp(seconds, 0).unwrap()
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(seconds).unwrap()
     }
 
     #[test]

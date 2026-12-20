@@ -1,13 +1,13 @@
 use std::{collections::HashMap, sync::Arc};
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use omnius_core_base::clock::Clock;
 
 use crate::model::{AssetKey, NodeProfile};
 
 struct Entry {
     locations: Vec<Arc<NodeProfile>>,
-    last_seen: DateTime<Utc>,
+    last_seen: Timestamp,
 }
 
 /// The nodes that advertise an AssetKey, shared by every Session.
@@ -16,7 +16,7 @@ struct Entry {
 pub struct LocationCache {
     entries: HashMap<Arc<AssetKey>, Entry>,
     profile_count: usize,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl LocationCache {
@@ -25,11 +25,11 @@ impl LocationCache {
     /// The most NodeProfiles one node keeps across every AssetKey.
     pub const MAX_NODE_PROFILES: usize = 16384;
     /// How long a location is kept after it was last received.
-    pub const LIFETIME: Duration = Duration::minutes(30);
+    pub const LIFETIME: SignedDuration = SignedDuration::from_mins(30);
     /// The locations one AssetKey may hold, the same as the wire limit.
     pub const MAX_LOCATIONS_PER_KEY: usize = 8;
 
-    pub fn new(clock: Arc<dyn Clock<Utc> + Send + Sync>) -> Self {
+    pub fn new(clock: Arc<dyn Clock + Send + Sync>) -> Self {
         Self {
             entries: HashMap::new(),
             profile_count: 0,
@@ -105,7 +105,7 @@ impl LocationCache {
 
         self.refresh();
 
-        let mut keys: Vec<(Arc<AssetKey>, DateTime<Utc>)> = self.entries.iter().map(|(key, entry)| (key.clone(), entry.last_seen)).collect();
+        let mut keys: Vec<(Arc<AssetKey>, Timestamp)> = self.entries.iter().map(|(key, entry)| (key.clone(), entry.last_seen)).collect();
         keys.sort_by_key(|(_, last_seen)| std::cmp::Reverse(*last_seen));
 
         let mut kept = 0;
@@ -131,7 +131,6 @@ impl LocationCache {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone as _;
     use testresult::TestResult;
 
     use omnius_core_base::clock::FakeClockUtc;
@@ -144,7 +143,7 @@ mod tests {
     }
 
     fn clock() -> Arc<FakeClockUtc> {
-        Arc::new(FakeClockUtc::new(Utc.with_ymd_and_hms(2000, 1, 1, 0, 0, 0).unwrap()))
+        Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse().unwrap()))
     }
 
     fn profile(name: &str) -> Arc<NodeProfile> {
@@ -184,12 +183,12 @@ mod tests {
         assert_eq!(cache.get(&key("asset")).len(), 1);
         assert_eq!(cache.profile_count(), 1);
 
-        clock.advance(seconds(LocationCache::LIFETIME.num_seconds() - 1));
+        clock.advance(seconds(LocationCache::LIFETIME.as_secs() - 1));
         cache.insert(key("asset"), []);
         clock.advance(seconds(2));
         assert_eq!(cache.get(&key("asset")).len(), 1, "receiving the entry again keeps it alive");
 
-        clock.advance(seconds(LocationCache::LIFETIME.num_seconds()));
+        clock.advance(seconds(LocationCache::LIFETIME.as_secs()));
         assert!(cache.get(&key("asset")).is_empty());
         Ok(())
     }

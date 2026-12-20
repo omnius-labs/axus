@@ -1,22 +1,24 @@
 use std::{path::Path, str::FromStr as _, sync::Arc};
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use jiff::Timestamp;
 use sqlx::{QueryBuilder, sqlite::SqlitePool};
 
 use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
+use crate::StoredTimestamp;
+
 use super::*;
 
 #[allow(unused)]
 pub struct FileSubscriberRepo {
     db: Arc<SqlitePool>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl FileSubscriberRepo {
-    pub async fn new<P: AsRef<Path>>(state_dir: P, clock: Arc<dyn Clock<Utc> + Send + Sync>) -> Result<Self> {
+    pub async fn new<P: AsRef<Path>>(state_dir: P, clock: Arc<dyn Clock + Send + Sync>) -> Result<Self> {
         let path = state_dir.as_ref().join("sqlite.db");
         let path = path.to_str().ok_or_else(|| Error::new(ErrorKind::UnexpectedError).with_message("Invalid path"))?;
 
@@ -153,7 +155,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
         Ok(sqlx::query("UPDATE files SET status = ?, failed_reason = ?, updated_at = ? WHERE id = ? AND status = ?")
             .bind(status)
             .bind(reason)
-            .bind(self.clock.now().naive_utc())
+            .bind(StoredTimestamp::from(self.clock.now()))
             .bind(id)
             .bind(expected)
             .execute(self.db.as_ref())
@@ -165,7 +167,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
     pub async fn cancel(&self, id: &str) -> Result<()> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("UPDATE files SET status = 'Canceled', updated_at = ? WHERE id = ? AND status IN ('Downloading', 'Decoding')")
-            .bind(self.clock.now().naive_utc())
+            .bind(StoredTimestamp::from(self.clock.now()))
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -189,14 +191,14 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
             .bind(block_hash.to_string())
             .execute(&mut *tx)
             .await?;
-        let changed = Self::refresh_progress(&mut tx, root_hash, self.clock.now().naive_utc()).await?;
+        let changed = Self::refresh_progress(&mut tx, root_hash, self.clock.now()).await?;
         tx.commit().await?;
         Ok(changed)
     }
 
-    async fn refresh_progress(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, root_hash: &OmniHash, now: NaiveDateTime) -> Result<bool> {
+    async fn refresh_progress(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, root_hash: &OmniHash, now: Timestamp) -> Result<bool> {
         sqlx::query("UPDATE files SET block_count_downloaded = (SELECT COUNT(*) FROM blocks WHERE blocks.root_hash = files.root_hash AND blocks.rank = files.rank AND downloaded = 1), updated_at = ? WHERE root_hash = ? AND status = 'Downloading'")
-            .bind(now).bind(root_hash.to_string()).execute(&mut **tx).await?;
+            .bind(StoredTimestamp::from(now)).bind(root_hash.to_string()).execute(&mut **tx).await?;
         Ok(
             sqlx::query("UPDATE files SET status = 'Decoding' WHERE root_hash = ? AND status = 'Downloading' AND block_count_downloaded = block_count_total")
                 .bind(root_hash.to_string())
@@ -214,7 +216,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
         )
         .bind(file.rank)
         .bind(file.block_count_total)
-        .bind(self.clock.now().naive_utc())
+        .bind(StoredTimestamp::from(self.clock.now()))
         .bind(&file.id)
         .execute(&mut *tx)
         .await?
@@ -236,7 +238,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
                 .execute(&mut *tx)
                 .await?;
         }
-        Self::refresh_progress(&mut tx, &file.root_hash, self.clock.now().naive_utc()).await?;
+        Self::refresh_progress(&mut tx, &file.root_hash, self.clock.now()).await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -451,7 +453,7 @@ INSERT INTO blocks (root_hash, block_hash, rank, `index`, downloaded)
             query_builder.build().execute(&mut *tx).await?;
         }
 
-        Self::refresh_progress(&mut tx, &file.root_hash, self.clock.now().naive_utc()).await?;
+        Self::refresh_progress(&mut tx, &file.root_hash, self.clock.now()).await?;
         tx.commit().await?;
 
         Ok(())
@@ -471,8 +473,8 @@ struct SubscribedFileRow {
     pub priority: i64,
     pub status: SubscribedFileStatus,
     pub failed_reason: Option<String>,
-    pub created_at: NaiveDateTime,
-    pub updated_at: NaiveDateTime,
+    pub created_at: StoredTimestamp,
+    pub updated_at: StoredTimestamp,
 }
 
 impl SubscribedFileRow {
@@ -489,8 +491,8 @@ impl SubscribedFileRow {
             priority: self.priority,
             status: self.status,
             failed_reason: self.failed_reason,
-            created_at: DateTime::from_naive_utc_and_offset(self.created_at, Utc),
-            updated_at: DateTime::from_naive_utc_and_offset(self.updated_at, Utc),
+            created_at: self.created_at.into(),
+            updated_at: self.updated_at.into(),
         })
     }
 
@@ -508,8 +510,8 @@ impl SubscribedFileRow {
             priority: item.priority,
             status: item.status.clone(),
             failed_reason: item.failed_reason.clone(),
-            created_at: item.created_at.naive_utc(),
-            updated_at: item.updated_at.naive_utc(),
+            created_at: StoredTimestamp::from(item.created_at),
+            updated_at: StoredTimestamp::from(item.updated_at),
         })
     }
 }
@@ -550,7 +552,7 @@ impl SubscribedBlockRow {
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
     use testresult::TestResult;
 
     use omnius_core_base::clock::{Clock, FakeClockUtc};
@@ -661,13 +663,13 @@ mod tests {
         Ok(())
     }
 
-    async fn create_repo(dir: &std::path::Path) -> TestResult<(FileSubscriberRepo, DateTime<Utc>)> {
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+    async fn create_repo(dir: &std::path::Path) -> TestResult<(FileSubscriberRepo, Timestamp)> {
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let now = clock.now();
         Ok((FileSubscriberRepo::new(dir, clock).await?, now))
     }
 
-    fn subscribed_file(id: &str, root_hash: &OmniHash, now: DateTime<Utc>) -> SubscribedFile {
+    fn subscribed_file(id: &str, root_hash: &OmniHash, now: Timestamp) -> SubscribedFile {
         SubscribedFile {
             id: id.to_string(),
             root_hash: root_hash.clone(),

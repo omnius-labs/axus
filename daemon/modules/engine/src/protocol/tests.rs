@@ -2,7 +2,7 @@ pub(crate) mod legacy;
 
 use std::fmt::Debug;
 
-use chrono::DateTime;
+use jiff::Timestamp;
 use omnius_core_omnikit::{
     generated::{
         omni_hash::{OmniHash, OmniHashAlgorithmType},
@@ -51,7 +51,7 @@ fn profile() -> NodeProfile {
     NodeProfile::sign(
         &signer(),
         vec![OmniAddr::new("a"), OmniAddr::new("b")],
-        DateTime::from_timestamp(PROFILE_UPDATED_TIME, 0).unwrap(),
+        Timestamp::from_second(PROFILE_UPDATED_TIME).unwrap(),
     )
     .unwrap()
 }
@@ -334,7 +334,7 @@ fn bounded_fields_and_hash_variants_remain_compatible() -> TestResult {
     let new = NodeProfile::sign(
         &signer(),
         vec![OmniAddr::new(format!("{}aa", "日".repeat(170)))],
-        DateTime::from_timestamp(PROFILE_UPDATED_TIME, 0).unwrap(),
+        Timestamp::from_second(PROFILE_UPDATED_TIME).unwrap(),
     )?;
     compatible::<NodeProfileCodec, _>(&legacy_profile(&new), &new, true)
 }
@@ -347,7 +347,7 @@ fn byte_length_limits_reject_old_oversized_fields() -> TestResult {
         (format!("{}aa", "日".repeat(170)), true),
         ("日".repeat(171), false),
     ] {
-        let at = DateTime::from_timestamp(PROFILE_UPDATED_TIME, 0).unwrap();
+        let at = Timestamp::from_second(PROFILE_UPDATED_TIME).unwrap();
         let signed = NodeProfile::sign(&signer(), vec![OmniAddr::new(addr.clone())], at);
         assert_eq!(signed.is_ok(), accepted);
         // 署名を検証する前に、生成型の decode が byte 長を拒否することを確かめる

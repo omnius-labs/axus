@@ -1,6 +1,5 @@
 use std::{path::Path, sync::Arc};
 
-use chrono::Utc;
 use parking_lot::Mutex;
 
 use omnius_core_base::{
@@ -91,7 +90,7 @@ impl AxusService {
             .await?,
         );
 
-        let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
         let sleeper: Arc<dyn Sleeper + Send + Sync> = Arc::new(SleeperImpl);
         let identity = NodeIdentity::load_or_create(&state_dir.join("identity")).await?;
         let signer = identity.signer();
@@ -333,7 +332,7 @@ mod tests {
     use crate::protocol::MessageCodec;
     use std::{net::TcpListener, path::Path, sync::Arc, time::Duration};
 
-    use chrono::Utc;
+    use jiff::Timestamp;
     use parking_lot::Mutex;
     use rand::{
         SeedableRng as _,
@@ -541,7 +540,7 @@ mod tests {
         let service = AxusService::new(dir.path().join("node"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
         let client_dir = tempfile::tempdir()?;
         let signer = crate::core::identity::NodeIdentity::load_or_create(client_dir.path()).await?.signer();
-        let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
         let connector = SessionConnector::new(
             Arc::new(
                 ConnectionTcpConnectorImpl::new(TcpProxyOption {
@@ -613,7 +612,7 @@ mod tests {
                 active.id(),
                 ProfileDraft {
                     messages: vec![crate::generated::axus::model::ProfileMessage {
-                        posted_time: Utc::now().timestamp(),
+                        posted_time: Timestamp::now().as_second(),
                         body: crate::generated::axus::model::ProfileMessageBody::Inline { value: b"hello".to_vec() },
                     }],
                     ..Default::default()
@@ -701,8 +700,8 @@ mod tests {
         let mut attempt = 1;
         loop {
             let (a_port, b_port) = (free_port()?, free_port()?);
-            let a_node_profile = NodeProfile::sign(&a_signer, vec![OmniAddr::create_tcp("127.0.0.1".parse()?, a_port)], Utc::now())?;
-            let b_node_profile = NodeProfile::sign(&b_signer, vec![OmniAddr::create_tcp("127.0.0.1".parse()?, b_port)], Utc::now())?;
+            let a_node_profile = NodeProfile::sign(&a_signer, vec![OmniAddr::create_tcp("127.0.0.1".parse()?, a_port)], Timestamp::now())?;
+            let b_node_profile = NodeProfile::sign(&b_signer, vec![OmniAddr::create_tcp("127.0.0.1".parse()?, b_port)], Timestamp::now())?;
 
             let (a, b) = tokio::join!(
                 AxusService::new(&a_dir, format!("127.0.0.1:{a_port}"), base_dir, fast_option(vec![b_node_profile])),

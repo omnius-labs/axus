@@ -58,7 +58,7 @@ A manual dispatch and a change under `.github/` select every scope.
 | --- | --- | --- |
 | daemon | `daemon/**` | `daemon-lint`, `daemon-test` |
 | ui | `ui-web/**`, `daemon/openapi.yaml`, `mise.toml`, `mise.lock` | `ui` |
-| interface | `daemon/openapi.yaml`, `daemon/entrypoints/interface/**`, `daemon/entrypoints/gen-interface.sh` | `interface` |
+| interface | `daemon/openapi.yaml`, `daemon/entrypoints/interface/**`, `daemon/entrypoints/templates/**`, `daemon/entrypoints/gen-interface.sh` | `interface` |
 | e2e | the daemon scope or the ui scope | `e2e` |
 
 A path can belong to more than one scope: `daemon/openapi.yaml` is in the daemon, ui, and interface scopes, so a change to it also selects `e2e`.
@@ -97,6 +97,7 @@ The transfer step waits about a minute and a half for the two daemons to find ea
 
 The `interface` job runs `gen-interface.sh` and fails when the regenerated tree differs.
 The script removes the generator's build timestamp, so an unchanged contract leaves no diff.
+It also maps `string+date-time` to `jiff::Timestamp` and generates the manifest dependency from jiff through the templates under `daemon/entrypoints/templates/`.
 The script needs Java and downloads the generator, so a failed download fails the job, and the remedy is to run it again.
 
 ### 4.4 Dependency audit
@@ -104,7 +105,7 @@ The script needs Java and downloads the generator, so a failed download fails th
 `dependency-audit` is a separate workflow.
 It runs on a weekly schedule and on a change to a dependency manifest or lockfile, and it does not report to `gate`.
 It runs `npm audit` for the client and `cargo audit` for the daemon, denying unmaintained and unsound advisories.
-The documented exceptions are `astral-tokio-tar`, a test-only testcontainers dependency with no maintained replacement at the pinned version (RUSTSEC-2026-0440), and `libsqlite3-sys`, which sqlx 0.9.0 caps below the patched 0.39 (RUSTSEC-2026-0459).
+The documented exceptions are `astral-tokio-tar`, a test-only testcontainers dependency with no maintained replacement at the pinned version (RUSTSEC-2026-0440), `chrono`, which remains in the lockfile through `serde_with`'s optional dependency even though no build activates it (RUSTSEC-2026-0543), and `libsqlite3-sys`, which sqlx 0.9.0 caps below the patched 0.39 (RUSTSEC-2026-0459).
 The daemon opens only the databases it created in its state directory, while that advisory needs a database file and a sibling `-wal` written by a less trusted party.
 A finding is fixed in the dependency or filed in [issues.md](../issues.md); it does not block an unrelated merge.
 

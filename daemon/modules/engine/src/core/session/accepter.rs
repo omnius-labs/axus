@@ -2,7 +2,6 @@ use crate::protocol::session::*;
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use parking_lot::Mutex;
 use tokio::{
     net::TcpStream,
@@ -54,7 +53,7 @@ impl SessionAccepter {
     pub async fn new(
         tcp_accepter: Arc<dyn ConnectionTcpAccepter + Send + Sync>,
         signer: Arc<OmniSigner>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         supported_types: &[SessionType],
@@ -68,7 +67,7 @@ impl SessionAccepter {
     pub async fn new_with_limits(
         tcp_accepter: Arc<dyn ConnectionTcpAccepter + Send + Sync>,
         signer: Arc<OmniSigner>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         supported_types: &[SessionType],
@@ -158,7 +157,7 @@ impl TaskAccepter {
         senders: Arc<TokioMutex<HashMap<SessionType, mpsc::Sender<QueuedSession>>>>,
         tcp_accepter: Arc<dyn ConnectionTcpAccepter + Send + Sync>,
         signer: Arc<OmniSigner>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         option: SessionOption,
@@ -265,7 +264,7 @@ struct Inner {
     senders: Arc<TokioMutex<HashMap<SessionType, mpsc::Sender<QueuedSession>>>>,
     accept_limits: Arc<HashMap<SessionType, Arc<Semaphore>>>,
     signer: Arc<OmniSigner>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
     option: SessionOption,
 }

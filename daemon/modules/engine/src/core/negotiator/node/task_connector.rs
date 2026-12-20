@@ -9,8 +9,6 @@ use tokio::{
 };
 use tracing::{debug, warn};
 
-use chrono::Utc;
-
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
@@ -33,7 +31,7 @@ pub struct TaskConnector {
     dialed_peers: Arc<DialedPeers>,
     connecting_ids: Arc<Mutex<HashSet<Vec<u8>>>>,
     node_profile_repo: Arc<NodeFinderRepo>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
     option: NodeFinderOption,
@@ -57,7 +55,7 @@ impl TaskConnector {
         dialed_peers: Arc<DialedPeers>,
         connecting_ids: Arc<Mutex<HashSet<Vec<u8>>>>,
         node_profile_repo: Arc<NodeFinderRepo>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         option: NodeFinderOption,
@@ -187,7 +185,6 @@ mod tests {
     use std::{collections::HashSet, sync::Arc, time::Duration};
 
     use async_trait::async_trait;
-    use chrono::Utc;
     use parking_lot::Mutex;
     use rand::{
         SeedableRng as _,
@@ -282,7 +279,7 @@ mod tests {
     #[tokio::test]
     async fn a_node_answering_at_the_address_of_another_node_is_not_recorded_as_connected() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
         let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
         let tcp_connector = Arc::new(
             ConnectionTcpConnectorImpl::new(TcpProxyOption {
@@ -349,7 +346,7 @@ mod tests {
     #[tokio::test]
     async fn a_dialed_peer_is_released_when_the_session_ends() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
         let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
         let tcp_connector = Arc::new(
             ConnectionTcpConnectorImpl::new(TcpProxyOption {
@@ -426,7 +423,7 @@ mod tests {
         tcp_connector: Arc<CountingTcpConnector>,
         connecting_ids: Arc<Mutex<HashSet<Vec<u8>>>>,
     ) -> Result<Arc<TaskConnector>> {
-        let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
         let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
         let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
 

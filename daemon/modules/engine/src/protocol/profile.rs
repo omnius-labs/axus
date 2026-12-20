@@ -26,7 +26,7 @@ impl MessageCodec for ExchangeMessageCodec {
 
 #[cfg(test)]
 mod tests {
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use testresult::TestResult;
 
@@ -40,7 +40,7 @@ mod tests {
 
     fn profile() -> Profile {
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Anonymous").unwrap();
-        Profile::sign(&signer, 1, DateTime::from_timestamp(100, 0).unwrap(), ProfileDraft::default()).unwrap()
+        Profile::sign(&signer, 1, Timestamp::from_second(100).unwrap(), ProfileDraft::default()).unwrap()
     }
 
     #[test]

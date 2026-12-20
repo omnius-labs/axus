@@ -1,12 +1,13 @@
 use std::{collections::HashSet, path::Path, str::FromStr as _, sync::Arc};
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use jiff::Timestamp;
 use sqlx::{QueryBuilder, sqlite::SqlitePool};
 
 use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
+use crate::StoredTimestamp;
 use crate::core::negotiator::file::model::PublishedUncommittedFileStatus;
 
 use super::*;
@@ -14,7 +15,7 @@ use super::*;
 #[allow(unused)]
 pub struct FilePublisherRepo {
     db: Arc<SqlitePool>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     #[cfg(test)]
     commit_pause: parking_lot::Mutex<Option<(bool, Arc<tokio::sync::Notify>)>>,
     #[cfg(test)]
@@ -23,7 +24,7 @@ pub struct FilePublisherRepo {
 
 #[allow(unused)]
 impl FilePublisherRepo {
-    pub async fn new<P: AsRef<Path>>(state_dir: P, clock: Arc<dyn Clock<Utc> + Send + Sync>) -> Result<Self> {
+    pub async fn new<P: AsRef<Path>>(state_dir: P, clock: Arc<dyn Clock + Send + Sync>) -> Result<Self> {
         let path = state_dir.as_ref().join("sqlite.db");
         let path = path.to_str().ok_or_else(|| Error::new(ErrorKind::UnexpectedError).with_message("Invalid path"))?;
 
@@ -211,7 +212,7 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
         let mut tx = self.db.begin().await?;
         sqlx::query("DELETE FROM uncommitted_blocks").execute(&mut *tx).await?;
         sqlx::query("UPDATE uncommitted_files SET status = 'Pending', updated_at = ? WHERE status = 'Processing'")
-            .bind(self.clock.now().naive_utc())
+            .bind(StoredTimestamp::from(self.clock.now()))
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -232,7 +233,7 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
                     if next != file.received_bytes {
                         sqlx::query("UPDATE uncommitted_files SET received_bytes = ?, updated_at = ? WHERE id = ? AND status = 'Receiving'")
                             .bind(next)
-                            .bind(self.clock.now().naive_utc())
+                            .bind(StoredTimestamp::from(self.clock.now()))
                             .bind(&file.id)
                             .execute(self.db.as_ref())
                             .await?;
@@ -408,8 +409,8 @@ INSERT INTO publication_records (publication_id, root_hash, file_name, size, cre
         .bind(file.root_hash.to_string())
         .bind(&file.file_name)
         .bind(size)
-        .bind(file.created_at.naive_utc())
-        .bind(file.updated_at.naive_utc())
+        .bind(StoredTimestamp::from(file.created_at))
+        .bind(StoredTimestamp::from(file.updated_at))
         .execute(&mut **tx)
         .await?;
         Ok(())
@@ -644,7 +645,7 @@ UPDATE uncommitted_files
 "#,
         )
         .bind(status)
-        .bind(self.clock.now().naive_utc())
+        .bind(StoredTimestamp::from(self.clock.now()))
         .bind(id)
         .bind(expected)
         .execute(self.db.as_ref())
@@ -665,7 +666,7 @@ UPDATE uncommitted_files
         )
         .bind(PublishedUncommittedFileStatus::Failed)
         .bind(reason)
-        .bind(self.clock.now().naive_utc())
+        .bind(StoredTimestamp::from(self.clock.now()))
         .bind(id)
         .execute(self.db.as_ref())
         .await?;
@@ -710,7 +711,7 @@ UPDATE uncommitted_files
 "#,
         )
         .bind(next)
-        .bind(self.clock.now().naive_utc())
+        .bind(StoredTimestamp::from(self.clock.now()))
         .bind(id)
         .bind(expected)
         .execute(self.db.as_ref())
@@ -728,7 +729,7 @@ UPDATE uncommitted_files
     WHERE id = ? AND status = 'Receiving' AND size IS NOT NULL AND received_bytes >= size
 "#,
         )
-        .bind(self.clock.now().naive_utc())
+        .bind(StoredTimestamp::from(self.clock.now()))
         .bind(id)
         .execute(self.db.as_ref())
         .await?
@@ -745,7 +746,7 @@ UPDATE uncommitted_files
     WHERE id = ? AND status IN ('Receiving', 'Pending', 'Processing')
 "#,
         )
-        .bind(self.clock.now().naive_utc())
+        .bind(StoredTimestamp::from(self.clock.now()))
         .bind(id)
         .execute(self.db.as_ref())
         .await?
@@ -897,8 +898,8 @@ pub struct PublicationRecord {
     pub root_hash: OmniHash,
     pub file_name: String,
     pub size: i64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(sqlx::FromRow)]
@@ -907,8 +908,8 @@ struct PublicationRecordRow {
     root_hash: String,
     file_name: String,
     size: i64,
-    created_at: NaiveDateTime,
-    updated_at: NaiveDateTime,
+    created_at: StoredTimestamp,
+    updated_at: StoredTimestamp,
 }
 
 impl PublicationRecordRow {
@@ -918,8 +919,8 @@ impl PublicationRecordRow {
             root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
             file_name: self.file_name,
             size: self.size,
-            created_at: DateTime::from_naive_utc_and_offset(self.created_at, Utc),
-            updated_at: DateTime::from_naive_utc_and_offset(self.updated_at, Utc),
+            created_at: self.created_at.into(),
+            updated_at: self.updated_at.into(),
         })
     }
 }
@@ -930,8 +931,8 @@ struct PublishedCommittedFileRow {
     file_name: String,
     block_size: u32,
     attrs: Option<String>,
-    created_at: NaiveDateTime,
-    updated_at: NaiveDateTime,
+    created_at: StoredTimestamp,
+    updated_at: StoredTimestamp,
 }
 
 impl PublishedCommittedFileRow {
@@ -941,8 +942,8 @@ impl PublishedCommittedFileRow {
             file_name: self.file_name,
             block_size: self.block_size,
             attrs: self.attrs,
-            created_at: DateTime::from_naive_utc_and_offset(self.created_at, Utc),
-            updated_at: DateTime::from_naive_utc_and_offset(self.updated_at, Utc),
+            created_at: self.created_at.into(),
+            updated_at: self.updated_at.into(),
         })
     }
 
@@ -953,8 +954,8 @@ impl PublishedCommittedFileRow {
             file_name: item.file_name.to_string(),
             block_size: item.block_size,
             attrs: item.attrs.as_ref().map(|n| n.to_string()),
-            created_at: item.created_at.naive_utc(),
-            updated_at: item.updated_at.naive_utc(),
+            created_at: StoredTimestamp::from(item.created_at),
+            updated_at: StoredTimestamp::from(item.updated_at),
         })
     }
 }
@@ -1003,8 +1004,8 @@ struct PublishedUncommittedFileRow {
     pub priority: i64,
     pub status: PublishedUncommittedFileStatus,
     pub failed_reason: Option<String>,
-    pub created_at: NaiveDateTime,
-    pub updated_at: NaiveDateTime,
+    pub created_at: StoredTimestamp,
+    pub updated_at: StoredTimestamp,
 }
 
 impl PublishedUncommittedFileRow {
@@ -1022,8 +1023,8 @@ impl PublishedUncommittedFileRow {
             priority: self.priority,
             status: self.status,
             failed_reason: self.failed_reason,
-            created_at: DateTime::from_naive_utc_and_offset(self.created_at, Utc),
-            updated_at: DateTime::from_naive_utc_and_offset(self.updated_at, Utc),
+            created_at: self.created_at.into(),
+            updated_at: self.updated_at.into(),
         })
     }
 
@@ -1042,8 +1043,8 @@ impl PublishedUncommittedFileRow {
             priority: item.priority,
             status: item.status.clone(),
             failed_reason: item.failed_reason.as_ref().map(|n| n.to_string()),
-            created_at: item.created_at.naive_utc(),
-            updated_at: item.updated_at.naive_utc(),
+            created_at: StoredTimestamp::from(item.created_at),
+            updated_at: StoredTimestamp::from(item.updated_at),
         })
     }
 }
@@ -1081,7 +1082,7 @@ impl PublishedUncommittedBlockRow {
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
     use testresult::TestResult;
 
     use omnius_core_base::clock::{Clock, FakeClockUtc};
@@ -1232,13 +1233,13 @@ mod tests {
         Ok(())
     }
 
-    async fn create_repo(dir: &std::path::Path) -> TestResult<(FilePublisherRepo, DateTime<Utc>)> {
-        let clock = Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")?.into()));
+    async fn create_repo(dir: &std::path::Path) -> TestResult<(FilePublisherRepo, Timestamp)> {
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let now = clock.now();
         Ok((FilePublisherRepo::new(dir, clock).await?, now))
     }
 
-    fn uncommitted_file(id: &str, file_name: &str, now: DateTime<Utc>) -> PublishedUncommittedFile {
+    fn uncommitted_file(id: &str, file_name: &str, now: Timestamp) -> PublishedUncommittedFile {
         PublishedUncommittedFile {
             id: id.to_string(),
             file_path: format!("/tmp/{file_name}"),
@@ -1257,7 +1258,7 @@ mod tests {
         }
     }
 
-    fn committed_file(root_hash: &OmniHash, file_name: &str, now: DateTime<Utc>) -> PublishedCommittedFile {
+    fn committed_file(root_hash: &OmniHash, file_name: &str, now: Timestamp) -> PublishedCommittedFile {
         PublishedCommittedFile {
             root_hash: root_hash.clone(),
             file_name: file_name.to_string(),

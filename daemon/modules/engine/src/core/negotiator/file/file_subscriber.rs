@@ -1,7 +1,6 @@
 use super::*;
 use crate::{base::lifecycle::Shutdown, prelude::*};
 use async_trait::async_trait;
-use chrono::Utc;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use parking_lot::Mutex;
@@ -32,7 +31,7 @@ impl FileSubscriber {
     pub async fn new(
         state_dir: &Path,
         tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
     ) -> Result<Arc<Self>> {
         let store = FileSubscriberStore::open(state_dir, tsid_provider, clock.clone()).await?;
@@ -91,7 +90,6 @@ impl FileSubscriber {
 mod tests {
     use std::{path::Path, sync::Arc, time::Duration};
 
-    use chrono::Utc;
     use parking_lot::Mutex;
     use rand::{
         SeedableRng as _,
@@ -155,7 +153,7 @@ mod tests {
         let output_path = dir.path().join("output.bin");
         tokio::fs::write(&source_path, content).await?;
 
-        let clock: Arc<dyn Clock<Utc> + Send + Sync> = Arc::new(ClockUtc);
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
         let sleeper: Arc<dyn Sleeper + Send + Sync> = Arc::new(SleeperImpl);
         let tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>> = Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8)));
 

@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use tokio::{
     select,
@@ -35,11 +35,11 @@ pub struct TaskLookup {
     location_cache: Arc<Mutex<LocationCache>>,
     want_cache: Arc<Mutex<WantCache>>,
     lookup_registry: Arc<LookupRegistry>,
-    clock: Arc<dyn Clock<Utc> + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
     option: NodeFinderOption,
-    attempts: Mutex<HashMap<Arc<AssetKey>, DateTime<Utc>>>,
+    attempts: Mutex<HashMap<Arc<AssetKey>, Timestamp>>,
     tasks: TaskGroup,
 }
 
@@ -78,7 +78,7 @@ impl TaskLookup {
         location_cache: Arc<Mutex<LocationCache>>,
         want_cache: Arc<Mutex<WantCache>>,
         lookup_registry: Arc<LookupRegistry>,
-        clock: Arc<dyn Clock<Utc> + Send + Sync>,
+        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         option: NodeFinderOption,
@@ -144,12 +144,12 @@ impl TaskLookup {
             let now = self.clock.now();
             if attempts
                 .get(asset_key)
-                .is_some_and(|last| now - *last < chrono::Duration::from_std(self.cooldown()).unwrap_or_default())
+                .is_some_and(|last| now - *last < SignedDuration::try_from(self.cooldown()).unwrap_or_default())
             {
                 return Ok(Vec::new());
             }
             attempts.insert(Arc::new(asset_key.clone()), now);
-            attempts.retain(|_, last| now - *last < chrono::Duration::minutes(30));
+            attempts.retain(|_, last| now - *last < SignedDuration::from_mins(30));
         }
 
         let my_node_profile = self.my_node_profile.lock().clone();
@@ -253,7 +253,7 @@ impl TaskLookup {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use rand::SeedableRng as _;
     use testresult::TestResult;
     use tokio::{net::TcpStream, sync::Mutex as TokioMutex};
@@ -272,7 +272,7 @@ mod tests {
     use super::*;
 
     fn clock() -> Arc<FakeClockUtc> {
-        Arc::new(FakeClockUtc::new(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z").unwrap().into()))
+        Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>().unwrap()))
     }
 
     fn option(communicate: Duration) -> NodeFinderOption {

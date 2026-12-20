@@ -105,8 +105,7 @@ The script needs Java and downloads the generator, so a failed download fails th
 `dependency-audit` is a separate workflow.
 It runs on a weekly schedule and on a change to a dependency manifest or lockfile, and it does not report to `gate`.
 It runs `npm audit` for the client and `cargo audit` for the daemon, denying unmaintained and unsound advisories.
-The documented exceptions are `astral-tokio-tar`, a test-only testcontainers dependency with no maintained replacement at the pinned version (RUSTSEC-2026-0440), `chrono`, which remains in the lockfile through `serde_with`'s optional dependency even though no build activates it (RUSTSEC-2026-0543), and `libsqlite3-sys`, which sqlx 0.9.0 caps below the patched 0.39 (RUSTSEC-2026-0459).
-The daemon opens only the databases it created in its state directory, while that advisory needs a database file and a sibling `-wal` written by a less trusted party.
+The documented exceptions are `astral-tokio-tar`, a test-only testcontainers dependency with no maintained replacement at the pinned version (RUSTSEC-2026-0440), and `chrono`, which remains in the lockfile through `serde_with`'s optional dependency even though no build activates it (RUSTSEC-2026-0543).
 A finding is fixed in the dependency or filed in [issues.md](../issues.md); it does not block an unrelated merge.
 
 ## 5. Platforms

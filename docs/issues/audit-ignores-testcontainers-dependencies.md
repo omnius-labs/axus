@@ -14,7 +14,7 @@ The second is `chrono`, which no build activates: `cargo tree --manifest-path da
 
 ## Location
 
-- [dependency-audit.yml#L76](../../.github/workflows/dependency-audit.yml#L76): the audit passes `--ignore RUSTSEC-2026-0440 --ignore RUSTSEC-2026-0543`.
+- [dependency-audit.yml#L71](../../.github/workflows/dependency-audit.yml#L71): the audit passes `--ignore RUSTSEC-2026-0440 --ignore RUSTSEC-2026-0543`.
 - [Cargo.toml#L14](../../daemon/Cargo.toml#L14), [Cargo.toml#L37](../../daemon/Cargo.toml#L37), and [Cargo.toml#L46](../../daemon/Cargo.toml#L46): `omnius-core-testkit` is a workspace member and dependency, and the workspace declares `testcontainers`.
 - [Cargo.toml#L11](../../daemon/refs/core-rs/modules/testkit/Cargo.toml#L11): `omnius-core-testkit` depends on `testcontainers`.
 - [Cargo.toml#L24](../../daemon/refs/core-rs/modules/migration/Cargo.toml#L24): `omnius-core-migration` dev-depends on `omnius-core-testkit`.

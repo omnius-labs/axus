@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rand::seq::{IndexedRandom as _, SliceRandom as _};
-use tokio::{select, sync::Mutex as TokioMutex, task::JoinHandle};
+use tokio::select;
 use tracing::warn;
 
 use omnius_core_base::sleeper::Sleeper;
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
-    base::runtime::Shutdown,
+    base::lifecycle::{Shutdown, TaskGroup},
     core::session::{SessionConnector, model::SessionType},
     model::{AssetKey, NodeProfile},
     prelude::*,
@@ -23,16 +23,13 @@ pub struct TaskConnector {
     session_connector: Arc<SessionConnector>,
     sleeper: Arc<dyn Sleeper + Send + Sync>,
     rng: Arc<parking_lot::Mutex<dyn rand::Rng + Send + Sync>>,
-    join_handles: TokioMutex<Vec<JoinHandle<()>>>,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskConnector {
     async fn shutdown(&self) {
-        let handles = std::mem::take(&mut *self.join_handles.lock().await);
-        for handle in handles {
-            let _ = handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
@@ -43,16 +40,18 @@ impl TaskConnector {
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         rng: Arc<parking_lot::Mutex<dyn rand::Rng + Send + Sync>>,
     ) -> Arc<Self> {
+        let tasks = TaskGroup::with_token(ctx.tasks.token().child_token());
         let v = Arc::new(Self {
             ctx,
             session_connector,
             sleeper,
             rng,
-            join_handles: TokioMutex::new(Vec::new()),
+            tasks,
         });
         let this = v.clone();
-        let join_handle = tokio::spawn(async move {
-            while !this.ctx.cancellation_token.is_cancelled() {
+        assert!(v.tasks.spawn(async move {
+            let token = this.tasks.token();
+            while !token.is_cancelled() {
                 select! {
                     _ = async {
                         this.sleeper.sleep(this.ctx.intervals.connect).await;
@@ -60,11 +59,10 @@ impl TaskConnector {
                             warn!(error_message = error.to_string(), "connect failed");
                         }
                     } => {}
-                    _ = this.ctx.cancellation_token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
             }
-        });
-        v.join_handles.try_lock().expect("the task was just created").push(join_handle);
+        }));
         v
     }
 

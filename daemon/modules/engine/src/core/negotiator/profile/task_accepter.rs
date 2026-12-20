@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tokio::{select, sync::Mutex as TokioMutex, task::JoinHandle};
+use tokio::select;
 use tracing::warn;
 
 use crate::{
     base::{
         connection::{FramedRecvExt as _, FramedSendExt as _},
-        runtime::Shutdown,
+        lifecycle::{Shutdown, TaskGroup},
     },
     core::session::{SessionAccepter, model::SessionType},
     generated::axus::profile::ExchangeMessage,
@@ -23,83 +23,68 @@ pub struct TaskAccepter {
     profile_store: Arc<ProfileStore>,
     session_accepter: Arc<SessionAccepter>,
     intervals: ProfileExchangerIntervals,
-    cancellation_token: tokio_util::sync::CancellationToken,
-    main_handle: TokioMutex<Option<JoinHandle<()>>>,
-    join_handles: TokioMutex<Vec<JoinHandle<()>>>,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskAccepter {
     async fn shutdown(&self) {
-        self.cancellation_token.cancel();
-        if let Some(main_handle) = self.main_handle.lock().await.take() {
-            let _ = main_handle.await;
-        }
-        let handles = std::mem::take(&mut *self.join_handles.lock().await);
-        for handle in handles {
-            let _ = handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
 impl TaskAccepter {
-    pub fn new(
-        profile_store: Arc<ProfileStore>,
-        session_accepter: Arc<SessionAccepter>,
-        intervals: ProfileExchangerIntervals,
-        cancellation_token: tokio_util::sync::CancellationToken,
-    ) -> Arc<Self> {
+    pub fn new(profile_store: Arc<ProfileStore>, session_accepter: Arc<SessionAccepter>, intervals: ProfileExchangerIntervals) -> Arc<Self> {
         let v = Arc::new(Self {
             profile_store,
             session_accepter,
             intervals,
-            cancellation_token,
-            main_handle: TokioMutex::new(None),
-            join_handles: TokioMutex::new(Vec::new()),
+            tasks: TaskGroup::new(),
         });
         let this = v.clone();
-        let join_handle = tokio::spawn(async move {
-            while !this.cancellation_token.is_cancelled() {
+        assert!(v.tasks.spawn(async move {
+            let token = this.tasks.token();
+            while !token.is_cancelled() {
                 select! {
                     result = this.accept() => {
                         if let Err(error) = result {
                             warn!(error_message = error.to_string(), "profile exchange accept failed");
                             select! {
                                 _ = tokio::time::sleep(this.intervals.accept_retry) => {}
-                                _ = this.cancellation_token.cancelled() => break,
+                                _ = token.cancelled() => break,
                             }
                         }
                     }
-                    _ = this.cancellation_token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
             }
-        });
-        *v.main_handle.try_lock().expect("the task was just created") = Some(join_handle);
+        }));
         v
     }
 
     #[cfg(test)]
     pub async fn active_worker_count(&self) -> usize {
-        self.join_handles.lock().await.iter().filter(|handle| !handle.is_finished()).count()
+        self.tasks.active_task_count().saturating_sub(1)
     }
 
     async fn accept(&self) -> Result<()> {
+        let token = self.tasks.token();
         let session = select! {
             session = self.session_accepter.accept(&SessionType::ProfileExchanger) => session?,
-            _ = self.cancellation_token.cancelled() => return Ok(()),
+            _ = token.cancelled() => return Ok(()),
         };
 
         let profile_store = self.profile_store.clone();
         let receive_timeout = self.intervals.receive_timeout;
-        let cancellation_token = self.cancellation_token.clone();
-        let mut workers = self.join_handles.lock().await;
-        workers.retain(|handle| !handle.is_finished());
-        workers.push(tokio::spawn(async move {
-            let result = Self::serve_session(session, profile_store, receive_timeout, cancellation_token).await;
+        let worker_token = token.clone();
+        if !self.tasks.spawn(async move {
+            let result = Self::serve_session(session, profile_store, receive_timeout, worker_token).await;
             if let Err(error) = result {
                 debug!(error_message = error.to_string(), "profile exchange serve session ended");
             }
-        }));
+        }) {
+            debug!("a profile exchange serve worker was not started because the accepter is stopping");
+        }
 
         Ok(())
     }

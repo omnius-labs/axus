@@ -3,7 +3,6 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use chrono::Utc;
 use tokio::sync::Semaphore;
-use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use omnius_core_base::clock::Clock;
@@ -11,7 +10,7 @@ use omnius_core_base::clock::Clock;
 use crate::{
     base::{
         connection::{FramedRecvExt as _, FramedSendExt as _},
-        runtime::Shutdown,
+        lifecycle::Shutdown,
     },
     core::session::{
         SessionAccepter, SessionConnector,
@@ -67,7 +66,6 @@ pub struct ProfileExchanger {
     clock: Arc<dyn Clock<Utc> + Send + Sync>,
     intervals: ProfileExchangerIntervals,
     slots: Arc<Semaphore>,
-    cancellation_token: CancellationToken,
     task_accepter: Arc<TaskAccepter>,
 }
 
@@ -106,8 +104,7 @@ impl ProfileExchanger {
         slots: Arc<Semaphore>,
         intervals: ProfileExchangerIntervals,
     ) -> Result<Self> {
-        let cancellation_token = CancellationToken::new();
-        let task_accepter = TaskAccepter::new(profile_store.clone(), session_accepter, intervals.clone(), cancellation_token.clone());
+        let task_accepter = TaskAccepter::new(profile_store.clone(), session_accepter, intervals.clone());
         let exchanger = Self {
             profile_store,
             session_connector,
@@ -115,7 +112,6 @@ impl ProfileExchanger {
             clock,
             intervals,
             slots,
-            cancellation_token,
             task_accepter,
         };
 
@@ -225,7 +221,6 @@ impl ProfileExchanger {
 #[async_trait]
 impl Shutdown for ProfileExchanger {
     async fn shutdown(&self) {
-        self.cancellation_token.cancel();
         self.task_accepter.shutdown().await;
     }
 }

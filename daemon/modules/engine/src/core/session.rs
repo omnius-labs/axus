@@ -47,7 +47,7 @@ mod tests {
                 ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnector, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, FramedStream,
                 TcpProxyOption, TcpProxyType,
             },
-            runtime::Shutdown,
+            lifecycle::Shutdown,
         },
         core::session::{
             SessionAccepter, SessionConnector,

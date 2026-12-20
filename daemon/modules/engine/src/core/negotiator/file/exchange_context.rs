@@ -7,12 +7,12 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use tokio::{sync::Semaphore, task::JoinHandle, time::Instant};
+use tokio::{sync::Semaphore, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{generated::axus::file::MAX_PENDING_REQUESTS, model::AssetKey, prelude::*};
+use crate::{base::lifecycle::TaskGroup, generated::axus::file::MAX_PENDING_REQUESTS, model::AssetKey, prelude::*};
 
 use super::*;
 
@@ -72,7 +72,7 @@ pub struct ExchangeContext {
     pub registry: ExchangeSessionRegistry,
     pub option: FileExchangerOption,
     pub intervals: FileExchangerIntervals,
-    pub cancellation_token: CancellationToken,
+    pub tasks: TaskGroup,
     assigner: Mutex<BlockAssigner>,
     wanted_refreshed_at: Mutex<HashMap<OmniHash, Instant>>,
     choke: Mutex<ChokeManager>,
@@ -83,7 +83,6 @@ pub struct ExchangeContext {
     rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
     next_session_id: AtomicU64,
     dialing: Mutex<HashSet<(Vec<u8>, OmniHash)>>,
-    workers: Mutex<Vec<JoinHandle<()>>>,
     /// The connection slots. A Session holds a permit from before its handshake until its worker ends.
     pub fetch_slots: Arc<Semaphore>,
     pub serve_slots: Arc<Semaphore>,
@@ -124,14 +123,17 @@ impl ExchangeContext {
             rng,
             next_session_id: AtomicU64::new(1),
             dialing: Mutex::new(HashSet::new()),
-            workers: Mutex::new(Vec::new()),
             fetch_slots: Arc::new(Semaphore::new(option.max_connected_session_for_fetch_count)),
             serve_slots: Arc::new(Semaphore::new(option.max_connected_session_for_serve_count)),
             accept_slots: Arc::new(Semaphore::new(option.max_accepted_session_count)),
             option,
             intervals,
-            cancellation_token: CancellationToken::new(),
+            tasks: TaskGroup::new(),
         }
+    }
+
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.tasks.token()
     }
 
     pub fn next_session_id(&self) -> u64 {
@@ -183,19 +185,11 @@ impl ExchangeContext {
             }
         }
         let worker = SessionWorker::new(self.clone(), session);
-        let mut workers = self.workers.lock();
-        workers.retain(|handle| !handle.is_finished());
-        workers.push(tokio::spawn(async move {
+        if !self.tasks.spawn(async move {
             worker.run().await;
             drop(permit);
-        }));
-    }
-
-    /// Waits for the workers, which stop when the cancellation token is cancelled.
-    pub async fn join_workers(&self) {
-        let workers = std::mem::take(&mut *self.workers.lock());
-        for worker in workers {
-            let _ = worker.await;
+        }) {
+            debug!("a file exchange session was not started because the exchanger is stopping");
         }
     }
 

@@ -7,7 +7,7 @@ use parking_lot::Mutex;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 
 use crate::{
-    base::runtime::Shutdown,
+    base::lifecycle::Shutdown,
     core::session::{SessionAccepter, SessionConnector},
     prelude::*,
 };
@@ -52,13 +52,13 @@ pub struct FileExchanger {
 impl Shutdown for FileExchanger {
     async fn shutdown(&self) {
         // Cancelling first lets every task and Session worker end without waiting for a deadline.
-        self.ctx.cancellation_token.cancel();
+        self.ctx.tasks.cancel();
         for task in &self.task_connectors {
             task.shutdown().await;
         }
         self.task_accepter.shutdown().await;
         self.task_upkeep.shutdown().await;
-        self.ctx.join_workers().await;
+        self.ctx.tasks.shutdown().await;
         self.ctx.file_publisher.shutdown().await;
         self.ctx.file_subscriber.shutdown().await;
     }
@@ -154,7 +154,7 @@ mod tests {
     use crate::{
         base::{
             connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, TcpProxyOption, TcpProxyType},
-            runtime::Shutdown as _,
+            lifecycle::Shutdown as _,
         },
         core::{
             identity::NodeIdentity,

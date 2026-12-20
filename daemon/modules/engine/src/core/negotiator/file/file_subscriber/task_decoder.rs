@@ -10,8 +10,7 @@ use chrono::Utc;
 use parking_lot::Mutex;
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
-    sync::{Mutex as TokioMutex, Notify},
-    task::JoinHandle,
+    sync::Notify,
 };
 use tokio_util::{bytes::Bytes, sync::CancellationToken};
 
@@ -19,7 +18,7 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use super::{store::FileSubscriberStore, *};
-use crate::base::runtime::Shutdown;
+use crate::base::lifecycle::{Shutdown, TaskGroup};
 
 pub struct TaskDecoder {
     store: Arc<FileSubscriberStore>,
@@ -28,17 +27,13 @@ pub struct TaskDecoder {
     enqueue_notify: Notify,
     active_jobs: Mutex<HashMap<String, CancellationToken>>,
     jobs_finished: Notify,
-    join_handle: TokioMutex<Option<JoinHandle<()>>>,
-    token: CancellationToken,
+    tasks: TaskGroup,
 }
 
 #[async_trait]
 impl Shutdown for TaskDecoder {
     async fn shutdown(&self) {
-        self.token.cancel();
-        if let Some(handle) = self.join_handle.lock().await.take() {
-            let _ = handle.await;
-        }
+        self.tasks.shutdown().await;
     }
 }
 
@@ -51,44 +46,47 @@ impl TaskDecoder {
             enqueue_notify: Notify::new(),
             active_jobs: Mutex::new(HashMap::new()),
             jobs_finished: Notify::new(),
-            join_handle: TokioMutex::new(None),
-            token: CancellationToken::new(),
+            tasks: TaskGroup::new(),
         });
         let this = task.clone();
-        *task.join_handle.lock().await = Some(tokio::spawn(async move {
+        if !task.tasks.spawn(async move {
             tokio::join!(this.run_decoding(), this.run_finalizations(), this.run_sweeps());
-        }));
+        }) {
+            return Err(Error::new(ErrorKind::UnexpectedError).with_message("failed to start the decoding task"));
+        }
         Ok(task)
     }
 
     async fn run_decoding(&self) {
-        while !self.token.is_cancelled() {
+        let token = self.tasks.token();
+        while !token.is_cancelled() {
             if self.decode().await {
                 continue;
             }
             tokio::select! {
                 _ = self.enqueue_notify.notified() => {},
-                _ = self.token.cancelled() => break,
+                _ = token.cancelled() => break,
             }
         }
     }
 
     async fn run_finalizations(&self) {
+        let token = self.tasks.token();
         let mut delay = Duration::from_secs(1);
-        while !self.token.is_cancelled() {
+        while !token.is_cancelled() {
             let mut retry = false;
             match self.store.finalizing_files().await {
                 Ok(files) if files.is_empty() => {
                     delay = Duration::from_secs(1);
                     tokio::select! {
                         _ = self.store.finalization_requested() => {},
-                        _ = self.token.cancelled() => break,
+                        _ = token.cancelled() => break,
                     }
                     continue;
                 }
                 Ok(files) => {
                     for file in files {
-                        if self.token.is_cancelled() {
+                        if token.is_cancelled() {
                             break;
                         }
                         if let Err(error) = self.store.finalize(&file.id).await {
@@ -105,7 +103,7 @@ impl TaskDecoder {
             if retry {
                 tokio::select! {
                     _ = self.sleeper.sleep(delay) => {},
-                    _ = self.token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
                 delay = (delay * 2).min(Duration::from_secs(60));
             } else {
@@ -115,12 +113,13 @@ impl TaskDecoder {
     }
 
     async fn run_sweeps(&self) {
+        let token = self.tasks.token();
         let mut delay = Duration::from_secs(1);
-        while !self.token.is_cancelled() {
+        while !token.is_cancelled() {
             if !self.store.needs_sweep() {
                 tokio::select! {
                     _ = self.store.sweep_requested() => {},
-                    _ = self.token.cancelled() => break,
+                    _ = token.cancelled() => break,
                 }
                 continue;
             }
@@ -130,7 +129,7 @@ impl TaskDecoder {
                     warn!(?error, "subscriber sweep retry failed");
                     tokio::select! {
                         _ = self.sleeper.sleep(delay) => {},
-                        _ = self.token.cancelled() => break,
+                        _ = token.cancelled() => break,
                     }
                     delay = (delay * 2).min(Duration::from_secs(60));
                 }
@@ -161,7 +160,8 @@ impl TaskDecoder {
             Ok(None) => return false,
             Err(error) => {
                 warn!(?error, at = %self.clock.now(), "decoding queue fetch failed");
-                tokio::select! { _ = self.sleeper.sleep(std::time::Duration::from_secs(1)) => {}, _ = self.token.cancelled() => {} }
+                let cancel = self.tasks.token();
+                tokio::select! { _ = self.sleeper.sleep(std::time::Duration::from_secs(1)) => {}, _ = cancel.cancelled() => {} }
                 self.wake();
                 return false;
             }
@@ -169,7 +169,7 @@ impl TaskDecoder {
         let token = match self.active_jobs.lock().entry(file.id.clone()) {
             Entry::Occupied(_) => return false,
             Entry::Vacant(entry) => {
-                let token = self.token.child_token();
+                let token = self.tasks.token().child_token();
                 entry.insert(token.clone());
                 token
             }

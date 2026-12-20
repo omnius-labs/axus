@@ -190,11 +190,12 @@ impl SessionWorker {
 
     async fn send_loop(&self, mut control_rx: mpsc::Receiver<ExchangeMessage>) {
         let token = &self.session.cancellation_token;
+        let ctx_token = self.ctx.cancellation_token();
         loop {
             let message = select! {
                 biased;
                 _ = token.cancelled() => break,
-                _ = self.ctx.cancellation_token.cancelled() => break,
+                _ = ctx_token.cancelled() => break,
                 control = control_rx.recv() => match control {
                     Some(message) => Some(message),
                     None => break,
@@ -248,10 +249,11 @@ impl SessionWorker {
         let mut state = WorkerState::new(Instant::now());
         let mut tick = interval(self.ctx.intervals.poll);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let ctx_token = self.ctx.cancellation_token();
         loop {
             let closing = select! {
                 _ = self.session.cancellation_token.cancelled() => return Closing::Normal,
-                _ = self.ctx.cancellation_token.cancelled() => return Closing::Normal,
+                _ = ctx_token.cancelled() => return Closing::Normal,
                 _ = tick.tick() => self.on_tick(&mut state, &control_tx).await,
                 received = self.receive() => match received {
                     Ok(message) => self.on_message(&mut state, &control_tx, message).await,

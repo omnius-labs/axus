@@ -12,7 +12,7 @@ mod repo;
 mod store;
 mod task_decoder;
 mod util;
-use self::{store::FileSubscriberStore, task_decoder::TaskDecoder};
+use self::{output_publication::OutputPublication, store::FileSubscriberStore, task_decoder::TaskDecoder};
 
 pub struct FileSubscriber {
     store: Arc<FileSubscriberStore>,
@@ -34,7 +34,7 @@ impl FileSubscriber {
         clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
     ) -> Result<Arc<Self>> {
-        let store = FileSubscriberStore::open(state_dir, tsid_provider, clock.clone()).await?;
+        let store = FileSubscriberStore::open(state_dir, Arc::new(OutputPublication), tsid_provider, clock.clone()).await?;
         let task_decoder = TaskDecoder::new(store.clone(), clock, sleeper).await?;
         Ok(Arc::new(Self { store, task_decoder }))
     }
@@ -112,7 +112,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn multi_level_file_round_trip() -> TestResult {
-        // 256 byte の block に hash が数個しか入らないため、64 KiB の file は複数段の Merkle layer になる
+        // A block of 256 bytes holds only a few hashes, so a file of 64 KiB has several Merkle layers.
         let content: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
         let max_rank = round_trip(&content).await?;
         assert!(max_rank >= 2);
@@ -142,7 +142,7 @@ mod tests {
         Ok(())
     }
 
-    /// publisher で公開した content を subscriber で復元し、復号の途中で観測した最大の rank を返す
+    /// Publishes the content, restores it through the subscriber, and returns the highest rank seen on the way.
     async fn round_trip(content: &[u8]) -> TestResult<u32> {
         round_trip_with_subscriptions(content, false).await
     }
@@ -180,7 +180,7 @@ mod tests {
             None
         };
 
-        // FileExchanger の代わりに、subscriber が待っている block を publisher から読んで渡す
+        // Takes the place of FileExchanger: reads the blocks that the subscriber waits for from the publisher.
         let mut max_rank = 0;
         tokio::time::timeout(TEST_WATCHDOG, async {
             loop {

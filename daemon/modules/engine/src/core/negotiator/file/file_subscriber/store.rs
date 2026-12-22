@@ -16,7 +16,12 @@ use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType}
 
 use crate::base::storage::KeyValueRocksdbStorage;
 
-use super::{output_locks::OutputLocks, output_publication::OutputPublication, repo::FileSubscriberRepo, *};
+use super::{
+    output_locks::OutputLocks,
+    output_publication::{OutputPlacement, OutputPublication},
+    repo::FileSubscriberRepo,
+    *,
+};
 
 /// The outcome of saving a block, and whether the save completed the rank so that the decoder should run.
 pub struct WrittenBlock {
@@ -39,21 +44,18 @@ pub struct FileSubscriberStore {
     finalization_notify: Notify,
     sweep_needed: AtomicBool,
     sweep_notify: Notify,
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    output_failures: Mutex<std::collections::HashMap<OutputStep, usize>>,
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    rename_pause: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    finalize_waiting: TokioMutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    placement: Arc<dyn OutputPlacement>,
     tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
     clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl FileSubscriberStore {
-    pub async fn open(state_dir: &Path, tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>, clock: Arc<dyn Clock + Send + Sync>) -> Result<Arc<Self>> {
+    pub async fn open(
+        state_dir: &Path,
+        placement: Arc<dyn OutputPlacement>,
+        tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Result<Arc<Self>> {
         let repo_dir = state_dir.join("repo");
         tokio::fs::create_dir_all(&repo_dir).await?;
         let store = Arc::new(Self {
@@ -65,15 +67,7 @@ impl FileSubscriberStore {
             finalization_notify: Notify::new(),
             sweep_needed: AtomicBool::new(false),
             sweep_notify: Notify::new(),
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            output_failures: Mutex::new(std::collections::HashMap::new()),
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            rename_pause: Mutex::new(None),
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            finalize_waiting: TokioMutex::new(None),
+            placement,
             tsid_provider,
             clock,
         });
@@ -277,9 +271,6 @@ impl FileSubscriberStore {
     pub async fn sync_output(&self, output: &mut OutputWriter) -> Result<()> {
         use tokio::io::AsyncWriteExt as _;
         output.file.flush().await?;
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        self.inject_failure(OutputStep::SyncFile)?;
         output.file.sync_all().await?;
         Ok(())
     }
@@ -295,11 +286,6 @@ impl FileSubscriberStore {
         let result = self.repo.transition(id, &SubscribedFileStatus::Decoding, &SubscribedFileStatus::Finalizing, None).await;
         // commit の成否が不明でも、再読の後にだけ配置または回収を行う。
         self.finalization_notify.notify_one();
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        if matches!(result, Ok(true)) {
-            self.inject_failure(OutputStep::FinalizingCommit)?;
-        }
         result
     }
 
@@ -315,14 +301,6 @@ impl FileSubscriberStore {
         let Some(file) = self.repo.find_file_by_id(id).await? else {
             return Ok(());
         };
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        {
-            let mut waiting = self.finalize_waiting.lock().await;
-            if let Some(entered) = waiting.take() {
-                let _ = entered.send(());
-            }
-        }
         let output_lock = self.output_locks.get(&file.output_path());
         let _output_guard = output_lock.lock().await;
         // Take the store-wide lock only after this destination's lock, so a
@@ -346,9 +324,6 @@ impl FileSubscriberStore {
             (false, false) => self.fail_finalizing(&file, "temporary output is missing").await,
             (false, true) => self.complete_finalizing(&file).await,
             (true, false) => {
-                // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-                #[cfg(test)]
-                self.inject_failure(OutputStep::Rename)?;
                 let result = self.rename_output(&file).await?;
                 if let Err(error) = result {
                     // ENOENT には親 directory の消失も含まれるため、先に親を確かめる。
@@ -366,44 +341,21 @@ impl FileSubscriberStore {
                     }
                     return Err(error.into());
                 }
-                // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-                #[cfg(test)]
-                self.inject_failure(OutputStep::AfterRename)?;
                 self.complete_finalizing(&file).await
             }
         }
     }
 
     async fn rename_output(&self, file: &SubscribedFile) -> Result<std::io::Result<()>> {
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        {
-            let pause = self.rename_pause.lock().take();
-            if let Some((entered, resume)) = pause {
-                let _ = entered.send(());
-                let _ = resume.await;
-            }
-            if self.inject_failure(OutputStep::ExistingDestination).is_err() {
-                return Ok(Err(std::io::ErrorKind::AlreadyExists.into()));
-            }
-            if self.inject_failure(OutputStep::UnsupportedRename).is_err() {
-                return Ok(Err(std::io::ErrorKind::Unsupported.into()));
-            }
-        }
+        let placement = self.placement.clone();
         let source = file.temporary_output_path();
         let destination = file.output_path();
-        Ok(tokio::task::spawn_blocking(move || OutputPublication::rename(&source, &destination)).await?)
+        Ok(tokio::task::spawn_blocking(move || placement.rename(&source, &destination)).await?)
     }
 
     async fn complete_finalizing(&self, file: &SubscribedFile) -> Result<()> {
         let directory = std::path::PathBuf::from(&file.output_directory);
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        self.inject_failure(OutputStep::SyncDirectory)?;
         tokio::task::spawn_blocking(move || OutputPublication::sync_directory(&directory)).await??;
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        self.inject_failure(OutputStep::Complete)?;
         if !self
             .repo
             .transition(&file.id, &SubscribedFileStatus::Finalizing, &SubscribedFileStatus::Completed, None)
@@ -459,9 +411,6 @@ impl FileSubscriberStore {
     /// Deletes the temporary output of a Canceled or Failed row. A destination directory that no longer exists
     /// took the temporary output with it, or has it on a disk that may never return, so nothing waits for it.
     async fn delete_abandoned_temporary_output(&self, file: &SubscribedFile) -> Result<()> {
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        self.inject_failure(OutputStep::DeleteTemporary)?;
         match tokio::fs::remove_file(file.temporary_output_path()).await {
             Ok(()) => Ok(()),
             Err(error)
@@ -478,9 +427,6 @@ impl FileSubscriberStore {
 
     /// Clears the way for a new temporary output, so a destination directory that is gone is an error here.
     async fn delete_temporary_output(&self, file: &SubscribedFile) -> Result<()> {
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        self.inject_failure(OutputStep::DeleteTemporary)?;
         match tokio::fs::remove_file(file.temporary_output_path()).await {
             Ok(()) => Ok(()),
             Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidFilename) => {
@@ -556,18 +502,6 @@ impl FileSubscriberStore {
         Ok(())
     }
 
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    fn inject_failure(&self, step: OutputStep) -> Result<()> {
-        let mut failures = self.output_failures.lock();
-        if let Some(count) = failures.get_mut(&step)
-            && *count > 0
-        {
-            *count -= 1;
-            return Err(Error::new(ErrorKind::IoError).with_message(format!("injected output failure: {step:?}")));
-        }
-        Ok(())
-    }
     pub async fn fail(&self, id: &str, reason: &str) -> Result<bool> {
         let changed = self
             .repo
@@ -581,21 +515,6 @@ impl FileSubscriberStore {
 pub struct OutputWriter {
     pub file: tokio::fs::File,
     _guard: OwnedMutexGuard<()>,
-}
-
-// omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum OutputStep {
-    SyncFile,
-    FinalizingCommit,
-    Rename,
-    UnsupportedRename,
-    ExistingDestination,
-    AfterRename,
-    SyncDirectory,
-    Complete,
-    DeleteTemporary,
 }
 
 #[cfg(test)]
@@ -616,13 +535,52 @@ mod tests {
     use std::{sync::Arc, time::Duration};
     use testresult::TestResult;
 
-    use crate::test_support::TEST_WATCHDOG;
+    use crate::test_support::{RecordingSleeper, TEST_WATCHDOG};
 
-    fn dependencies() -> (Arc<Mutex<dyn TsidProvider + Send + Sync>>, Arc<dyn Clock + Send + Sync>) {
-        (
-            Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8))),
-            Arc::new(ClockUtc),
-        )
+    /// A state directory that a test can open more than once, next to the directory for the outputs.
+    struct Fixture {
+        dir: tempfile::TempDir,
+        ids: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
+        clock: Arc<dyn Clock + Send + Sync>,
+    }
+
+    impl Fixture {
+        fn new() -> TestResult<Self> {
+            Ok(Self {
+                dir: tempfile::tempdir()?,
+                ids: Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8))),
+                clock: Arc::new(ClockUtc),
+            })
+        }
+
+        async fn open(&self) -> Result<Arc<FileSubscriberStore>> {
+            self.open_with(OutputPublication).await
+        }
+
+        async fn open_with(&self, placement: impl OutputPlacement + 'static) -> Result<Arc<FileSubscriberStore>> {
+            FileSubscriberStore::open(&self.path().join("state"), Arc::new(placement), self.ids.clone(), self.clock.clone()).await
+        }
+
+        async fn start_decoder(&self, store: &Arc<FileSubscriberStore>) -> Result<Arc<TaskDecoder>> {
+            TaskDecoder::new(store.clone(), self.clock.clone(), Arc::new(SleeperImpl)).await
+        }
+
+        fn path(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn output(&self) -> std::path::PathBuf {
+            self.path().join("output")
+        }
+    }
+
+    /// Runs the given function in place of the rename of the OS.
+    struct FakePlacement<F>(F);
+
+    impl<F: Fn(&Path, &Path) -> std::io::Result<()> + Send + Sync> OutputPlacement for FakePlacement<F> {
+        fn rename(&self, source: &Path, destination: &Path) -> std::io::Result<()> {
+            (self.0)(source, destination)
+        }
     }
 
     async fn rank_zero_subscription(store: &FileSubscriberStore, output: &Path, content: &'static [u8]) -> TestResult<String> {
@@ -653,6 +611,18 @@ mod tests {
         Ok(())
     }
 
+    /// Subscribes to `output` and stops right before its placement.
+    async fn finalizing_subscription(store: &FileSubscriberStore, output: &Path, content: &'static [u8]) -> TestResult<String> {
+        let id = rank_zero_subscription(store, output, content).await?;
+        write_temporary(store, &id, content).await?;
+        assert!(store.begin_finalizing(&id).await?);
+        Ok(id)
+    }
+
+    async fn status(store: &FileSubscriberStore, id: &str) -> TestResult<SubscribedFileStatus> {
+        Ok(store.find_file(id).await?.ok_or("the subscription is missing")?.status)
+    }
+
     async fn wait_status(store: &FileSubscriberStore, id: &str, status: SubscribedFileStatus) -> TestResult {
         tokio::time::timeout(TEST_WATCHDOG, async {
             while store.find_file(id).await?.unwrap().status != status {
@@ -665,143 +635,314 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn uncertain_finalizing_commit_preserves_temporary_until_status_is_read() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        store.output_failures.lock().insert(OutputStep::FinalizingCommit, 1);
-        assert!(store.begin_finalizing(&id).await.is_err());
-        assert!(!store.fail(&id, "unknown commit outcome").await?);
-        store.discard_output(&id).await?;
+    async fn create_output_replaces_a_stale_temporary() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let id = rank_zero_subscription(&store, &fixture.output(), b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
-        assert!(file.status == SubscribedFileStatus::Finalizing);
-        assert!(file.temporary_output_path().exists());
-        assert!(!output.exists());
-        store.finalize(&id).await?;
-        assert_eq!(tokio::fs::read(&output).await?, b"content");
+        assert_eq!(file.temporary_output_path().file_name().unwrap().to_str().unwrap(), format!(".output.axus-{id}.part"));
+        tokio::fs::write(file.temporary_output_path(), b"stale partial").await?;
+
+        let writer = store.create_output(&file).await?.unwrap();
+
+        assert_eq!(writer.file.metadata().await?.len(), 0);
         Ok(())
     }
 
     #[tokio::test]
-    async fn temporary_output_is_recreated_and_sync_precedes_finalizing() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        let file = store.find_file(&id).await?.unwrap();
-        assert_eq!(file.temporary_output_path().file_name().unwrap().to_str().unwrap(), format!(".output.axus-{id}.part"));
-        tokio::fs::write(file.temporary_output_path(), b"stale partial").await?;
-        let mut writer = store.create_output(&file).await?.unwrap();
-        assert_eq!(writer.file.metadata().await?.len(), 0);
-        use tokio::io::AsyncWriteExt as _;
-        writer.file.write_all(b"content").await?;
-        store.output_failures.lock().insert(OutputStep::SyncFile, 1);
-        assert!(store.sync_output(&mut writer).await.is_err());
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Decoding);
-        assert!(!output.exists());
-        store.sync_output(&mut writer).await?;
-        drop(writer);
-        assert!(store.begin_finalizing(&id).await?);
+    async fn a_completed_output_keeps_its_destination_taken_until_the_file_is_deleted() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let output = fixture.output();
+        let id = finalizing_subscription(&store, &output, b"content").await?;
         store.finalize(&id).await?;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Completed);
+        let file = store.find_file(&id).await?.unwrap();
+        assert!(file.status == SubscribedFileStatus::Completed);
         assert_eq!(tokio::fs::read(&output).await?, b"content");
         assert!(!file.temporary_output_path().exists());
+
         assert!(store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await.is_err());
         tokio::fs::remove_file(&output).await?;
         store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await?;
         Ok(())
     }
 
+    // The entries can change between the check of `finalize` and the rename, and an external entry must survive that race.
     #[tokio::test]
-    async fn external_entry_created_immediately_before_rename_is_preserved() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
+    async fn a_placement_that_cannot_succeed_fails_without_touching_an_external_entry() -> TestResult {
+        type Rename = fn(&Path, &Path) -> std::io::Result<()>;
+        let cases: [(&str, Rename, Option<&[u8]>); 4] = [
+            (
+                "an external entry appears before the rename",
+                |source, destination| {
+                    std::fs::write(destination, b"external")?;
+                    OutputPublication.rename(source, destination)
+                },
+                Some(b"external"),
+            ),
+            ("the external entry is gone after the rename", |_, _| Err(std::io::ErrorKind::AlreadyExists.into()), None),
+            (
+                "the temporary output is gone before the rename",
+                |source, destination| {
+                    std::fs::remove_file(source)?;
+                    OutputPublication.rename(source, destination)
+                },
+                None,
+            ),
+            ("the file system cannot rename without replacing", |_, _| Err(std::io::ErrorKind::Unsupported.into()), None),
+        ];
+        for (name, rename, expected) in cases {
+            let fixture = Fixture::new()?;
+            let store = fixture.open_with(FakePlacement(rename)).await?;
+            let id = finalizing_subscription(&store, &fixture.output(), b"content").await?;
+
+            store.finalize(&id).await?;
+
+            let file = store.find_file(&id).await?.unwrap();
+            assert!(file.status == SubscribedFileStatus::Failed, "{name}");
+            assert!(!file.temporary_output_path().exists(), "{name}");
+            assert_eq!(std::fs::read(fixture.output()).ok().as_deref(), expected, "{name}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_canceled_row_cannot_finalize_and_leaves_an_external_entry() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let output = fixture.output();
         let id = rank_zero_subscription(&store, &output, b"content").await?;
         write_temporary(&store, &id, b"content").await?;
-        store.begin_finalizing(&id).await?;
-        let (entered, arrived) = tokio::sync::oneshot::channel();
-        let (resume, resumed) = tokio::sync::oneshot::channel();
-        *store.rename_pause.lock() = Some((entered, resumed));
-        let job_store = store.clone();
-        let job_id = id.clone();
-        let job = tokio::spawn(async move { job_store.finalize(&job_id).await });
-        arrived.await?;
         tokio::fs::write(&output, b"external").await?;
-        let _ = resume.send(());
-        job.await??;
-        let file = store.find_file(&id).await?.unwrap();
-        assert!(file.status == SubscribedFileStatus::Failed);
-        assert!(!file.temporary_output_path().exists());
+        store.cancel(&id).await?;
+
+        assert!(!store.begin_finalizing(&id).await?);
+        store.discard_output(&id).await?;
+
         assert_eq!(tokio::fs::read(&output).await?, b"external");
-        tokio::fs::remove_file(&output).await?;
-        store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await?;
+        assert!(!store.find_file(&id).await?.unwrap().temporary_output_path().exists());
+        Ok(())
+    }
+
+    // The caller of `begin_finalizing` can see an error although the row is already Finalizing, and then tries to fail and discard it.
+    #[tokio::test]
+    async fn a_finalizing_row_keeps_its_temporary_output_and_destination() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let output = fixture.output();
+        let id = finalizing_subscription(&store, &output, b"content").await?;
+
+        assert!(!store.fail(&id, "unknown commit outcome").await?);
+        store.discard_output(&id).await?;
+        assert!(store.cancel(&id).await.is_err());
+        assert!(store.remove(&id).await.is_err());
+
+        let file = store.find_file(&id).await?.unwrap();
+        assert!(file.status == SubscribedFileStatus::Finalizing);
+        assert!(file.temporary_output_path().exists());
+        assert!(store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await.is_err());
+        store.finalize(&id).await?;
+        assert_eq!(tokio::fs::read(&output).await?, b"content");
         Ok(())
     }
 
     #[tokio::test]
-    async fn existing_entry_rename_error_is_final_even_if_entry_disappears() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
+    async fn a_failed_cleanup_keeps_the_canceled_row_until_a_sweep_deletes_the_temporary() -> TestResult {
+        for remove in [false, true] {
+            let fixture = Fixture::new()?;
+            let store = fixture.open().await?;
+            let output = fixture.output();
+            let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
+            let id = store.subscribe(&root, output.to_str().unwrap(), None, 0).await?;
+            let temporary = store.find_file(&id).await?.unwrap().temporary_output_path();
+            // A directory in its place cannot be deleted as a file.
+            tokio::fs::create_dir(&temporary).await?;
+            tokio::fs::write(&output, b"external").await?;
+
+            let subscriber = FileSubscriber {
+                store: store.clone(),
+                task_decoder: fixture.start_decoder(&store).await?,
+            };
+            let result = if remove { subscriber.remove(&id).await } else { subscriber.cancel(&id).await };
+            subscriber.shutdown().await;
+            assert!(result.is_err(), "remove: {remove}");
+            assert!(status(&store, &id).await? == SubscribedFileStatus::Canceled, "remove: {remove}");
+
+            tokio::fs::remove_dir(&temporary).await?;
+            tokio::fs::write(&temporary, b"partial").await?;
+            store.sweep().await?;
+            assert!(!temporary.exists(), "remove: {remove}");
+            assert_eq!(tokio::fs::read(&output).await?, b"external", "remove: {remove}");
+            if remove {
+                store.remove(&id).await?;
+                assert!(store.find_file(&id).await?.is_none());
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reopen_with_a_partial_temporary_restarts_decoding() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let id = rank_zero_subscription(&store, &fixture.output(), b"content").await?;
+        write_temporary(&store, &id, b"partial").await?;
+        drop(store);
+
+        let store = fixture.open().await?;
         let file = store.find_file(&id).await?.unwrap();
-        store.begin_finalizing(&id).await?;
-        // rename が既存 entry を検出した直後に、外部 process が entry を消した状態を作る。
-        store.output_failures.lock().insert(OutputStep::ExistingDestination, 1);
-        store.finalize(&id).await?;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Failed);
+        assert!(file.status == SubscribedFileStatus::Decoding);
+        assert!(!fixture.output().exists());
+        let task = fixture.start_decoder(&store).await?;
+        wait_status(&store, &id, SubscribedFileStatus::Completed).await?;
+        task.shutdown().await;
+
+        assert_eq!(tokio::fs::read(fixture.output()).await?, b"content");
         assert!(!file.temporary_output_path().exists());
-        assert!(!output.exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_output_stays_finalizing_until_the_rename_and_the_directory_sync_succeed() -> TestResult {
+        use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let parent = fixture.path().join("parent");
+        tokio::fs::create_dir(&parent).await?;
+        let output = parent.join("output");
+        let id = finalizing_subscription(&store, &output, b"content").await?;
+
+        // The rename needs write access, and the sync needs read access to open the directory.
+        for (mode, placed) in [(0o500, false), (0o300, true)] {
+            tokio::fs::set_permissions(&parent, Permissions::from_mode(mode)).await?;
+            assert!(store.finalize(&id).await.is_err(), "{mode:o}");
+            assert!(status(&store, &id).await? == SubscribedFileStatus::Finalizing, "{mode:o}");
+            assert_eq!(output.exists(), placed, "{mode:o}");
+        }
+
+        tokio::fs::set_permissions(&parent, Permissions::from_mode(0o700)).await?;
         store.finalize(&id).await?;
-        assert!(!output.exists());
+        assert!(status(&store, &id).await? == SubscribedFileStatus::Completed);
+        assert_eq!(tokio::fs::read(&output).await?, b"content");
         Ok(())
     }
 
     #[tokio::test]
-    async fn missing_temporary_output_during_rename_fails_without_deleting_destination() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        let file = store.find_file(&id).await?.unwrap();
-        store.begin_finalizing(&id).await?;
-        let (entered, arrived) = tokio::sync::oneshot::channel();
-        let (resume, resumed) = tokio::sync::oneshot::channel();
-        *store.rename_pause.lock() = Some((entered, resumed));
-        let job_store = store.clone();
-        let job_id = id.clone();
-        let job = tokio::spawn(async move { job_store.finalize(&job_id).await });
-        arrived.await?;
-        tokio::fs::remove_file(file.temporary_output_path()).await?;
-        let _ = resume.send(());
-        job.await??;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Failed);
-        assert!(!output.exists());
+    async fn the_decoder_retries_a_finalization_with_backoff_until_shutdown() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let parent = fixture.path().join("parent");
+        let unavailable = fixture.path().join("unavailable");
+        tokio::fs::create_dir(&parent).await?;
+        let output = parent.join("output");
+        let id = finalizing_subscription(&store, &output, b"content").await?;
+        tokio::fs::rename(&parent, &unavailable).await?;
+
+        let sleeper = Arc::new(RecordingSleeper::new());
+        let task = TaskDecoder::new(store.clone(), fixture.clock.clone(), sleeper.clone()).await?;
+        for count in 1..=3 {
+            sleeper.wait_count(count).await?;
+            if count != 3 {
+                sleeper.resume_one();
+            }
+        }
+        assert_eq!(sleeper.durations(), [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]);
+
+        // The decoder now sleeps until the test resumes it, so these calls would hang if they waited for it.
+        let subscriber = FileSubscriber {
+            store: store.clone(),
+            task_decoder: task,
+        };
+        assert!(tokio::time::timeout(TEST_WATCHDOG, subscriber.cancel(&id)).await?.is_err());
+        assert!(tokio::time::timeout(TEST_WATCHDOG, subscriber.remove(&id)).await?.is_err());
+        tokio::time::timeout(TEST_WATCHDOG, subscriber.shutdown()).await?;
+        assert!(status(&store, &id).await? == SubscribedFileStatus::Finalizing);
+
+        tokio::fs::rename(&unavailable, &parent).await?;
+        let task = fixture.start_decoder(&store).await?;
+        wait_status(&store, &id, SubscribedFileStatus::Completed).await?;
+        task.shutdown().await;
+        assert_eq!(tokio::fs::read(&output).await?, b"content");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_decoder_retries_a_sweep_with_backoff() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let id = rank_zero_subscription(&store, &fixture.output(), b"content").await?;
+        let temporary = store.find_file(&id).await?.unwrap().temporary_output_path();
+        tokio::fs::create_dir(&temporary).await?;
+        store.cancel(&id).await?;
+        assert!(store.discard_output(&id).await.is_err());
+
+        let sleeper = Arc::new(RecordingSleeper::new());
+        let task = TaskDecoder::new(store.clone(), fixture.clock.clone(), sleeper.clone()).await?;
+        for count in 1..=3 {
+            sleeper.wait_count(count).await?;
+            if count == 3 {
+                tokio::fs::remove_dir(&temporary).await?;
+            }
+            sleeper.resume_one();
+        }
+        tokio::time::timeout(TEST_WATCHDOG, async {
+            while store.needs_sweep() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        task.shutdown().await;
+        assert_eq!(sleeper.durations(), [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_writer_of_one_destination_does_not_block_the_finalization_of_another() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let writing = rank_zero_subscription(&store, &fixture.path().join("writing"), b"writing").await?;
+        let writer = store.create_output(&store.find_file(&writing).await?.unwrap()).await?.unwrap();
+        assert!(store.begin_finalizing(&writing).await?);
+
+        let mut waiting = std::pin::pin!(store.finalize(&writing));
+        let finish_another = async {
+            let finishing = finalizing_subscription(&store, &fixture.path().join("finishing"), b"finishing").await?;
+            store.finalize(&finishing).await?;
+            assert!(status(&store, &finishing).await? == SubscribedFileStatus::Completed);
+            TestResult::Ok(())
+        };
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("finalized an output that is still being written"),
+            result = tokio::time::timeout(TEST_WATCHDOG, finish_another) => result??,
+        }
+
+        drop(writer);
+        waiting.await?;
+        assert!(status(&store, &writing).await? == SubscribedFileStatus::Completed);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn stopping_a_decode_deletes_the_partial_output_and_leaves_an_external_entry() -> TestResult {
+        for remove in [false, true] {
+            interrupt_decode(remove).await?;
+        }
         Ok(())
     }
 
     #[tokio::test]
     async fn decode_failure_preserves_external_output_and_discards_only_temporary() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock.clone()).await?;
-        let output = dir.path().join("output");
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let output = fixture.output();
         let id = rank_zero_subscription(&store, &output, b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
         let hash = store.blocks(&file.root_hash, 0).await?[0].block_hash.clone();
         store.blocks_storage.delete(util::gen_block_path(&file.root_hash, &hash)).await?;
         tokio::fs::write(&output, b"external").await?;
-        let task = TaskDecoder::new(store.clone(), clock, Arc::new(SleeperImpl)).await?;
+        let task = fixture.start_decoder(&store).await?;
         wait_status(&store, &id, SubscribedFileStatus::Failed).await?;
         task.shutdown().await;
         assert_eq!(tokio::fs::read(&output).await?, b"external");
@@ -810,32 +951,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn conditional_finalization_and_completion_mismatches_preserve_external_output() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        tokio::fs::write(&output, b"external").await?;
-        store.cancel(&id).await?;
-        assert!(!store.begin_finalizing(&id).await?);
-        store.discard_output(&id).await?;
-        assert_eq!(tokio::fs::read(&output).await?, b"external");
-        let file = store.find_file(&id).await?.unwrap();
-        // Completed の条件に合わない場合も、利用者の出力は回収しない。
-        assert!(store.complete_finalizing(&file).await.is_err());
-        assert_eq!(tokio::fs::read(&output).await?, b"external");
-        assert!(!file.temporary_output_path().exists());
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn too_long_temporary_name_records_failed_and_releases_reservation() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("x".repeat(250));
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let output = fixture.path().join("x".repeat(250));
         let id = rank_zero_subscription(&store, &output, b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
         let error = tokio::fs::remove_file(file.temporary_output_path()).await.unwrap_err();
@@ -854,10 +973,9 @@ mod tests {
 
     #[tokio::test]
     async fn completed_cancel_and_remove_succeed_after_output_directory_is_deleted() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock.clone()).await?;
-        let directory = dir.path().join("output-directory");
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let directory = fixture.path().join("output-directory");
         tokio::fs::create_dir(&directory).await?;
         let output = directory.join("output");
         let id = rank_zero_subscription(&store, &output, b"content").await?;
@@ -866,7 +984,7 @@ mod tests {
         store.finalize(&id).await?;
         assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Completed);
         tokio::fs::remove_dir_all(&directory).await?;
-        let task_decoder = TaskDecoder::new(store.clone(), clock, Arc::new(SleeperImpl)).await?;
+        let task_decoder = fixture.start_decoder(&store).await?;
         let subscriber = FileSubscriber {
             store: store.clone(),
             task_decoder,
@@ -884,94 +1002,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unsupported_rename_fails_and_discards_temporary_output() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        store.begin_finalizing(&id).await?;
-        store.output_failures.lock().insert(OutputStep::UnsupportedRename, 1);
-        store.finalize(&id).await?;
-        let file = store.find_file(&id).await?.unwrap();
-        assert!(file.status == SubscribedFileStatus::Failed);
-        assert!(!file.temporary_output_path().exists());
-        assert!(!output.exists());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn finalizing_rejects_cancel_remove_and_keeps_reservation() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        store.begin_finalizing(&id).await?;
-        assert!(store.cancel(&id).await.is_err());
-        assert!(store.remove(&id).await.is_err());
-        let file = store.find_file(&id).await?.unwrap();
-        assert!(file.status == SubscribedFileStatus::Finalizing);
-        assert!(file.temporary_output_path().exists());
-        assert!(store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await.is_err());
-        store.finalize(&id).await?;
-        store.cancel(&id).await?;
-        store.remove(&id).await?;
-        assert_eq!(tokio::fs::read(&output).await?, b"content");
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn cancel_cleanup_failure_keeps_canceled_and_sweep_recovers_temporary() -> TestResult {
-        cleanup_failure(false).await
-    }
-
-    #[tokio::test]
-    async fn remove_cleanup_failure_keeps_canceled_row_until_sweep() -> TestResult {
-        cleanup_failure(true).await
-    }
-
-    async fn cleanup_failure(remove: bool) -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock.clone()).await?;
-        let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
-        let output = dir.path().join("output");
-        let id = store.subscribe(&root, output.to_str().unwrap(), None, 0).await?;
-        let file = store.find_file(&id).await?.unwrap();
-        tokio::fs::write(file.temporary_output_path(), b"partial").await?;
-        tokio::fs::write(&output, b"external").await?;
-        store.output_failures.lock().insert(OutputStep::DeleteTemporary, 1);
-        let task_decoder = TaskDecoder::new(store.clone(), clock, Arc::new(SleeperImpl)).await?;
-        let subscriber = FileSubscriber {
-            store: store.clone(),
-            task_decoder,
-        };
-        let result = if remove { subscriber.remove(&id).await } else { subscriber.cancel(&id).await };
-        assert!(result.is_err());
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Canceled);
-        subscriber.shutdown().await;
-        store.sweep().await?;
-        assert!(!file.temporary_output_path().exists());
-        assert_eq!(tokio::fs::read(&output).await?, b"external");
-        if remove {
-            store.remove(&id).await?;
-            assert!(store.find_file(&id).await?.is_none());
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn sweep_preserves_unowned_temporary_and_active_output() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let id = rank_zero_subscription(&store, &dir.path().join("output"), b"content").await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let id = rank_zero_subscription(&store, &fixture.output(), b"content").await?;
         write_temporary(&store, &id, b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
-        let unowned = dir.path().join(".output.axus-missing.part");
+        let unowned = fixture.path().join(".output.axus-missing.part");
         tokio::fs::write(&unowned, b"unowned").await?;
         store.sweep().await?;
         assert!(file.temporary_output_path().exists());
@@ -985,76 +1022,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reopen_after_temporary_creation_restarts_decoding() -> TestResult {
-        reopen_boundary(0).await
-    }
-    #[tokio::test]
-    async fn reopen_after_file_sync_restarts_decoding() -> TestResult {
-        reopen_boundary(1).await
-    }
-    #[tokio::test]
-    async fn reopen_after_finalizing_retries_placement() -> TestResult {
-        reopen_boundary(2).await
-    }
-    #[tokio::test]
-    async fn reopen_after_rename_completes_publication() -> TestResult {
-        reopen_boundary(3).await
-    }
-    #[tokio::test]
-    async fn reopen_before_completed_records_completed() -> TestResult {
-        reopen_boundary(4).await
-    }
-
-    async fn reopen_boundary(boundary: u8) -> TestResult {
-        use tokio::io::AsyncWriteExt as _;
-        let dir = tempfile::tempdir()?;
-        let state = dir.path().join("state");
-        let output = dir.path().join("output");
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&state, ids.clone(), clock.clone()).await?;
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        let file = store.find_file(&id).await?.unwrap();
-        let mut writer = store.create_output(&file).await?.unwrap();
-        writer.file.write_all(if boundary < 2 { b"partial" } else { b"content" }).await?;
-        if boundary >= 1 {
-            store.sync_output(&mut writer).await?;
-        }
-        drop(writer);
-        if boundary >= 2 {
-            assert!(store.begin_finalizing(&id).await?);
-        }
-        if boundary >= 3 {
-            store
-                .output_failures
-                .lock()
-                .insert(if boundary == 3 { OutputStep::AfterRename } else { OutputStep::Complete }, 1);
-            assert!(store.finalize(&id).await.is_err());
-            assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Finalizing);
-        }
-        drop(store);
-        let store = FileSubscriberStore::open(&state, ids, clock.clone()).await?;
-        if boundary < 2 {
-            assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Decoding);
-            assert!(!output.exists());
-            let task = TaskDecoder::new(store.clone(), clock, Arc::new(SleeperImpl)).await?;
-            wait_status(&store, &id, SubscribedFileStatus::Completed).await?;
-            task.shutdown().await;
-        } else {
-            assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Completed);
-        }
-        assert_eq!(tokio::fs::read(&output).await?, b"content");
-        assert!(!file.temporary_output_path().exists());
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn reopen_recovers_all_finalizing_entry_combinations() -> TestResult {
         for (temporary, destination) in [(true, false), (true, true), (false, true), (false, false)] {
-            let dir = tempfile::tempdir()?;
-            let (ids, clock) = dependencies();
-            let state = dir.path().join("state");
-            let output = dir.path().join("output");
-            let store = FileSubscriberStore::open(&state, ids.clone(), clock.clone()).await?;
+            let fixture = Fixture::new()?;
+            let output = fixture.output();
+            let store = fixture.open().await?;
             let id = rank_zero_subscription(&store, &output, b"content").await?;
             let file = store.find_file(&id).await?.unwrap();
             if temporary {
@@ -1065,20 +1037,23 @@ mod tests {
             }
             store.begin_finalizing(&id).await?;
             drop(store);
-            let store = FileSubscriberStore::open(&state, ids, clock).await?;
+            let store = fixture.open().await?;
             let expected = if temporary != destination {
                 SubscribedFileStatus::Completed
             } else {
                 SubscribedFileStatus::Failed
             };
-            assert!(store.find_file(&id).await?.unwrap().status == expected);
-            assert!(!file.temporary_output_path().exists());
+            assert!(
+                store.find_file(&id).await?.unwrap().status == expected,
+                "temporary: {temporary}, destination: {destination}"
+            );
+            assert!(!file.temporary_output_path().exists(), "temporary: {temporary}, destination: {destination}");
             if destination {
-                assert_eq!(tokio::fs::read(&output).await?, b"external");
+                assert_eq!(tokio::fs::read(&output).await?, b"external", "temporary: {temporary}, destination: {destination}");
             } else if temporary {
-                assert_eq!(tokio::fs::read(&output).await?, b"content");
+                assert_eq!(tokio::fs::read(&output).await?, b"content", "temporary: {temporary}, destination: {destination}");
             } else {
-                assert!(!output.exists());
+                assert!(!output.exists(), "temporary: {temporary}, destination: {destination}");
             }
         }
         Ok(())
@@ -1086,131 +1061,37 @@ mod tests {
 
     #[tokio::test]
     async fn unavailable_parent_defers_only_its_subscription_on_open() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let state = dir.path().join("state");
-        let parent = dir.path().join("parent");
+        let fixture = Fixture::new()?;
+        let parent = fixture.path().join("parent");
         tokio::fs::create_dir(&parent).await?;
         let output = parent.join("output");
-        let store = FileSubscriberStore::open(&state, ids.clone(), clock.clone()).await?;
+        let store = fixture.open().await?;
         let id = rank_zero_subscription(&store, &output, b"content").await?;
         write_temporary(&store, &id, b"content").await?;
         store.begin_finalizing(&id).await?;
-        tokio::fs::rename(&parent, dir.path().join("unavailable")).await?;
+        tokio::fs::rename(&parent, fixture.path().join("unavailable")).await?;
         drop(store);
-        let store = FileSubscriberStore::open(&state, ids, clock).await?;
+        let store = fixture.open().await?;
         assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Finalizing);
-        let other_output = dir.path().join("other");
+        let other_output = fixture.path().join("other");
         let other_id = rank_zero_subscription(&store, &other_output, b"other content").await?;
         write_temporary(&store, &other_id, b"other content").await?;
         store.begin_finalizing(&other_id).await?;
         store.finalize(&other_id).await?;
         assert_eq!(tokio::fs::read(other_output).await?, b"other content");
-        tokio::fs::rename(dir.path().join("unavailable"), &parent).await?;
+        tokio::fs::rename(fixture.path().join("unavailable"), &parent).await?;
         store.finalize(&id).await?;
         assert_eq!(tokio::fs::read(output).await?, b"content");
         Ok(())
     }
 
     #[tokio::test]
-    async fn io_failures_keep_finalizing_until_placement_and_directory_sync_succeed() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        store.begin_finalizing(&id).await?;
-        store.output_failures.lock().insert(OutputStep::Rename, 1);
-        assert!(store.finalize(&id).await.is_err());
-        assert!(!output.exists());
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Finalizing);
-        store.output_failures.lock().insert(OutputStep::SyncDirectory, 1);
-        assert!(store.finalize(&id).await.is_err());
-        assert_eq!(tokio::fs::read(&output).await?, b"content");
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Finalizing);
-        store.finalize(&id).await?;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Completed);
-        Ok(())
-    }
-
-    struct RecordingSleeper {
-        durations: Mutex<Vec<Duration>>,
-        permits: tokio::sync::Semaphore,
-    }
-
-    #[async_trait::async_trait]
-    impl omnius_core_base::sleeper::Sleeper for RecordingSleeper {
-        async fn sleep(&self, duration: Duration) {
-            self.durations.lock().push(duration);
-            if let Ok(permit) = self.permits.acquire().await {
-                permit.forget();
-            }
-        }
-    }
-
-    impl RecordingSleeper {
-        fn new() -> Self {
-            Self {
-                durations: Mutex::new(Vec::new()),
-                permits: tokio::sync::Semaphore::new(0),
-            }
-        }
-        async fn wait_count(&self, count: usize) -> TestResult {
-            tokio::time::timeout(TEST_WATCHDOG, async {
-                while self.durations.lock().len() < count {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await?;
-            Ok(())
-        }
-    }
-
-    #[tokio::test]
-    async fn task_decoder_retries_finalizing_with_backoff_and_responds_to_shutdown() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock.clone()).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        store.begin_finalizing(&id).await?;
-        store.output_failures.lock().insert(OutputStep::Rename, 3);
-        let sleeper = Arc::new(RecordingSleeper::new());
-        let task = TaskDecoder::new(store.clone(), clock.clone(), sleeper.clone()).await?;
-        for count in 1..=3 {
-            sleeper.wait_count(count).await?;
-            assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Finalizing);
-            if count != 3 {
-                sleeper.permits.add_permits(1);
-            }
-        }
-        assert_eq!(*sleeper.durations.lock(), [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]);
-        let subscriber = FileSubscriber {
-            store: store.clone(),
-            task_decoder: task.clone(),
-        };
-        assert!(tokio::time::timeout(Duration::from_secs(1), subscriber.cancel(&id)).await?.is_err());
-        assert!(tokio::time::timeout(Duration::from_secs(1), subscriber.remove(&id)).await?.is_err());
-        tokio::time::timeout(Duration::from_secs(1), subscriber.shutdown()).await?;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Finalizing);
-        let task = TaskDecoder::new(store.clone(), clock, Arc::new(SleeperImpl)).await?;
-        wait_status(&store, &id, SubscribedFileStatus::Completed).await?;
-        task.shutdown().await;
-        assert_eq!(tokio::fs::read(&output).await?, b"content");
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn vanished_directory_stops_the_sweep_and_a_later_startup_sweep_deletes_the_temporary() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let state = dir.path().join("state");
-        let parent = dir.path().join("parent");
-        let unavailable = dir.path().join("unavailable");
+        let fixture = Fixture::new()?;
+        let parent = fixture.path().join("parent");
+        let unavailable = fixture.path().join("unavailable");
         tokio::fs::create_dir(&parent).await?;
-        let store = FileSubscriberStore::open(&state, ids.clone(), clock.clone()).await?;
+        let store = fixture.open().await?;
         let id = rank_zero_subscription(&store, &parent.join("output"), b"content").await?;
         write_temporary(&store, &id, b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
@@ -1220,9 +1101,9 @@ mod tests {
         assert!(!store.needs_sweep());
         drop(store);
         tokio::fs::rename(&unavailable, &parent).await?;
-        let store = FileSubscriberStore::open(&state, ids, clock.clone()).await?;
+        let store = fixture.open().await?;
         let sleeper = Arc::new(RecordingSleeper::new());
-        let task = TaskDecoder::new(store.clone(), clock, sleeper).await?;
+        let task = TaskDecoder::new(store.clone(), fixture.clock.clone(), sleeper).await?;
         tokio::time::timeout(TEST_WATCHDOG, async {
             while store.needs_sweep() || file.temporary_output_path().exists() {
                 tokio::task::yield_now().await;
@@ -1238,10 +1119,9 @@ mod tests {
 
     #[tokio::test]
     async fn remove_of_canceled_and_failed_rows_succeeds_after_vanished_directory() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let parent = dir.path().join("parent");
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let parent = fixture.path().join("parent");
         tokio::fs::create_dir(&parent).await?;
         let canceled = rank_zero_subscription(&store, &parent.join("canceled"), b"content").await?;
         write_temporary(&store, &canceled, b"content").await?;
@@ -1259,10 +1139,9 @@ mod tests {
 
     #[tokio::test]
     async fn discard_output_of_a_decoding_row_reports_a_vanished_directory() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let parent = dir.path().join("parent");
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let parent = fixture.path().join("parent");
         tokio::fs::create_dir(&parent).await?;
         let id = rank_zero_subscription(&store, &parent.join("file"), b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
@@ -1277,82 +1156,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_writer_of_one_destination_does_not_hold_the_finalization_lock() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
-        let writing = rank_zero_subscription(&store, &dir.path().join("writing"), b"writing").await?;
-        let writing_file = store.find_file(&writing).await?.unwrap();
-        let writer = store.create_output(&writing_file).await?.unwrap();
-        assert!(store.begin_finalizing(&writing).await?);
-
-        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
-        *store.finalize_waiting.lock().await = Some(entered_tx);
-        let blocked = tokio::spawn({
-            let store = store.clone();
-            let writing = writing.clone();
-            async move { store.finalize(&writing).await }
-        });
-        entered_rx.await?;
-        assert!(
-            store.finalization_lock.try_lock().is_ok(),
-            "a destination that is still being written must not hold the finalization lock"
-        );
-
-        let finishing = rank_zero_subscription(&store, &dir.path().join("finishing"), b"finishing").await?;
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            write_temporary(&store, &finishing, b"finishing").await?;
-            assert!(store.begin_finalizing(&finishing).await?);
-            store.finalize(&finishing).await?;
-            TestResult::Ok(())
-        })
-        .await??;
-        assert!(store.find_file(&finishing).await?.unwrap().status == SubscribedFileStatus::Completed);
-
-        drop(writer);
-        blocked.await??;
-        assert!(store.find_file(&writing).await?.unwrap().status == SubscribedFileStatus::Completed);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn task_decoder_retries_temporary_sweep_with_backoff() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock.clone()).await?;
-        let output = dir.path().join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        let file = store.find_file(&id).await?.unwrap();
-        store.cancel(&id).await?;
-        store.output_failures.lock().insert(OutputStep::DeleteTemporary, 4);
-        assert!(store.discard_output(&id).await.is_err());
-        let sleeper = Arc::new(RecordingSleeper::new());
-        let task = TaskDecoder::new(store.clone(), clock, sleeper.clone()).await?;
-        for count in 1..=3 {
-            sleeper.wait_count(count).await?;
-            sleeper.permits.add_permits(1);
-        }
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            while file.temporary_output_path().exists() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await?;
-        task.shutdown().await;
-        assert_eq!(*sleeper.durations.lock(), [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]);
-        assert!(!store.needs_sweep());
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn subscribe_rejects_reserved_names_but_accepts_similar_names() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
         for name in [".output.axus-0.000000000.aa.part", ".output.AXUS-0.000000000.AA.PART", ".output.AxUs-0.000000000.aA.Part"] {
-            let reserved = dir.path().join(name);
+            let reserved = fixture.path().join(name);
             let error = store.subscribe(&root, reserved.to_str().unwrap(), None, 0).await.unwrap_err();
             assert_eq!(*error.kind(), ErrorKind::InvalidFormat);
             assert!(error.to_string().contains("reserved"));
@@ -1365,18 +1174,17 @@ mod tests {
             ".output.axus-0.000000000.gg.part",
             ".output.axus-name.part",
         ] {
-            store.subscribe(&root, dir.path().join(name).to_str().unwrap(), None, 0).await?;
+            store.subscribe(&root, fixture.path().join(name).to_str().unwrap(), None, 0).await?;
         }
         Ok(())
     }
 
     #[tokio::test]
     async fn subscribe_rejects_another_subscriptions_temporary_output() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
-        let id = store.subscribe(&root, dir.path().join("foo").to_str().unwrap(), None, 0).await?;
+        let id = store.subscribe(&root, fixture.path().join("foo").to_str().unwrap(), None, 0).await?;
         let file = store.find_file(&id).await?.unwrap();
         let error = store.subscribe(&root, file.temporary_output_path().to_str().unwrap(), None, 0).await.unwrap_err();
         assert_eq!(*error.kind(), ErrorKind::InvalidFormat);
@@ -1388,15 +1196,14 @@ mod tests {
 
     #[tokio::test]
     async fn subscribe_rejects_existing_file_and_directory() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
-        let output = dir.path().join("file");
+        let output = fixture.path().join("file");
         tokio::fs::write(&output, b"original").await?;
         assert!(store.subscribe(&root, output.to_str().unwrap(), None, 0).await.is_err());
         assert_eq!(tokio::fs::read(&output).await?, b"original");
-        let output = dir.path().join("directory");
+        let output = fixture.path().join("directory");
         tokio::fs::create_dir(&output).await?;
         tokio::fs::write(output.join("child"), b"original").await?;
         assert!(store.subscribe(&root, output.to_str().unwrap(), None, 0).await.is_err());
@@ -1408,15 +1215,14 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn subscribe_rejects_symlink_and_dangling_symlink() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
-        let target = dir.path().join("target");
+        let target = fixture.path().join("target");
         tokio::fs::write(&target, b"original").await?;
         for name in ["link", "dangling"] {
-            let output = dir.path().join(name);
-            let destination = if name == "link" { target.clone() } else { dir.path().join("missing") };
+            let output = fixture.path().join(name);
+            let destination = if name == "link" { target.clone() } else { fixture.path().join("missing") };
             std::os::unix::fs::symlink(&destination, &output)?;
             assert!(store.subscribe(&root, output.to_str().unwrap(), None, 0).await.is_err());
             assert_eq!(tokio::fs::read_link(&output).await?, destination);
@@ -1428,13 +1234,12 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn subscribe_resolves_parent_before_reserving_output() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let parent = dir.path().join("parent");
+        let fixture = Fixture::new()?;
+        let parent = fixture.path().join("parent");
         tokio::fs::create_dir(&parent).await?;
-        let alias = dir.path().join("alias");
+        let alias = fixture.path().join("alias");
         std::os::unix::fs::symlink(&parent, &alias)?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("state"), ids, clock).await?;
+        let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
         let id = store.subscribe(&root, alias.join("output").to_str().unwrap(), None, 0).await?;
         let file = store.find_file(&id).await?.unwrap();
@@ -1447,14 +1252,13 @@ mod tests {
 
     #[tokio::test]
     async fn downloaded_progress_survives_reopen_with_block() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(dir.path(), ids.clone(), clock.clone()).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
         let id = store.subscribe(&root, "output", None, 0).await?;
         assert!(store.write_block(&root, &root, Bytes::from_static(b"root")).await?.rank_completed);
         drop(store);
-        let store = FileSubscriberStore::open(dir.path(), ids, clock).await?;
+        let store = fixture.open().await?;
         let file = store.find_file(&id).await?.unwrap();
         assert_eq!(file.block_count_downloaded, 1);
         assert!(file.status == SubscribedFileStatus::Decoding);
@@ -1465,9 +1269,8 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_subscriptions_share_progress_and_remove() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(dir.path(), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
         let first = store.subscribe(&root, "a", None, 0).await?;
         let second = store.subscribe(&root, "b", None, 0).await?;
@@ -1505,9 +1308,8 @@ mod tests {
 
     #[tokio::test]
     async fn reopen_removes_orphan_keys_and_preserves_referenced_blocks() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(dir.path(), ids.clone(), clock.clone()).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
         let orphan = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"orphan");
         store.subscribe(&root, "a", None, 0).await?;
@@ -1517,27 +1319,16 @@ mod tests {
             .put_value(util::gen_block_path(&orphan, &orphan), Bytes::from_static(b"orphan"), true)
             .await?;
         drop(store);
-        let store = FileSubscriberStore::open(dir.path(), ids, clock).await?;
+        let store = fixture.open().await?;
         assert!(store.read_block(&root, &root).await?.is_some());
         assert!(store.read_block(&orphan, &orphan).await?.is_none());
         Ok(())
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn cancel_during_decode_removes_partial_output() -> TestResult {
-        interrupt_decode(false).await
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn remove_during_decode_removes_partial_output() -> TestResult {
-        interrupt_decode(true).await
-    }
-
     async fn interrupt_decode(remove: bool) -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let output = dir.path().join("output");
-        let (ids, clock) = dependencies();
-        let store = FileSubscriberStore::open(&dir.path().join("subscriber"), ids, clock.clone()).await?;
+        let fixture = Fixture::new()?;
+        let output = fixture.output();
+        let store = fixture.open().await?;
         let bytes = Bytes::from(vec![7; 8192]);
         let hash = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, &bytes);
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
@@ -1554,7 +1345,7 @@ mod tests {
             )
             .await?;
         store.write_block(&root, &hash, bytes).await?;
-        let task_decoder = TaskDecoder::new(store.clone(), clock, Arc::new(SleeperImpl)).await?;
+        let task_decoder = fixture.start_decoder(&store).await?;
         let temporary = store.find_file(&id).await?.unwrap().temporary_output_path();
         let subscriber = FileSubscriber { store, task_decoder };
         tokio::time::timeout(TEST_WATCHDOG, async {
@@ -1574,8 +1365,8 @@ mod tests {
             subscriber.cancel(&id).await?;
         }
         subscriber.shutdown().await;
-        assert_eq!(tokio::fs::read(&output).await?, b"external");
-        assert!(!temporary.exists());
+        assert_eq!(tokio::fs::read(&output).await?, b"external", "remove: {remove}");
+        assert!(!temporary.exists(), "remove: {remove}");
         if remove {
             assert!(subscriber.store.find_file(&id).await?.is_none());
             assert!(subscriber.store.blocks_storage.get_keys()?.next().is_none());

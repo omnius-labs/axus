@@ -42,6 +42,7 @@ impl DaemonState {
         Self::build(conf, option).await
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub async fn for_test(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
         Self::build(conf, option).await

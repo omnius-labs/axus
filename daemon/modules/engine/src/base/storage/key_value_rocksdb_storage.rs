@@ -9,6 +9,7 @@ use crate::prelude::*;
 pub struct KeyValueRocksdbStorage {
     db: Arc<rocksdb::TransactionDB<rocksdb::MultiThreaded>>,
     tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     db_options: rocksdb::Options,
 }
@@ -29,6 +30,7 @@ impl KeyValueRocksdbStorage {
         db_opts.create_if_missing(true);
         db_opts.create_missing_column_families(true);
         db_opts.set_atomic_flush(true);
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         db_opts.enable_statistics();
 
@@ -55,6 +57,7 @@ impl KeyValueRocksdbStorage {
         Ok(Self {
             db,
             tsid_provider,
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             db_options: db_opts,
         })

@@ -52,10 +52,13 @@ pub struct FilePublisherStore {
     clock: Arc<dyn Clock + Send + Sync>,
     sweep_needed: AtomicBool,
     sweep_notify: Notify,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     sweep_failures: std::sync::atomic::AtomicUsize,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     delete_failures: std::sync::atomic::AtomicUsize,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     commit_pause: Mutex<Option<(bool, Arc<Notify>)>>,
 }
@@ -72,10 +75,13 @@ impl FilePublisherStore {
             clock,
             sweep_needed: AtomicBool::new(false),
             sweep_notify: Notify::new(),
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             sweep_failures: std::sync::atomic::AtomicUsize::new(0),
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             delete_failures: std::sync::atomic::AtomicUsize::new(0),
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             commit_pause: Mutex::new(None),
         });
@@ -442,6 +448,7 @@ impl FilePublisherStore {
     }
 
     async fn delete_prefix(&self, prefix: &str) -> Result<()> {
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         if self
             .delete_failures
@@ -470,6 +477,7 @@ impl FilePublisherStore {
     async fn sweep_locked(&self) -> Result<()> {
         // 参照をすべて読めた後にだけ、同じ mutex 内で key を削除する。
         let (roots, ids) = self.repo.get_block_references().await?;
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         if self.sweep_failures.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| count.checked_sub(1)).is_ok() {
             return Err(Error::new(ErrorKind::IoError).with_message("injected sweep deletion failure"));
@@ -558,9 +566,11 @@ impl FilePublisherStore {
                     )
                 })
                 .collect();
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             self.interrupt_block_commit(false).await;
             self.blocks_storage.rename_keys(&renames, &deletions).await?;
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             self.interrupt_block_commit(true).await;
             let committed_blocks: Vec<_> = blocks
@@ -599,6 +609,7 @@ impl FilePublisherStore {
         Ok(())
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     fn pause_block_commit(&self, after_commit: bool) -> Arc<Notify> {
         let reached = Arc::new(Notify::new());
@@ -606,6 +617,7 @@ impl FilePublisherStore {
         reached
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     async fn interrupt_block_commit(&self, after_commit: bool) {
         let reached = {

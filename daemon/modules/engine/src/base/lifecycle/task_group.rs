@@ -86,6 +86,7 @@ impl TaskGroup {
         }
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub async fn wait_for_tasks(&self) {
         let handles = {
@@ -97,6 +98,7 @@ impl TaskGroup {
         }
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub fn active_task_count(&self) -> usize {
         self.state.lock().handles.iter().filter(|handle| !handle.is_finished()).count()

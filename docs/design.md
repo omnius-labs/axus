@@ -28,7 +28,7 @@ This document assumes the vocabulary of [terms.md](./terms.md#2-terminology). Te
 | [profile.md](./design/profile.md#1-about-this-document) | Profile identity, the signed body, FileRefs, trust and block lists, messages, update rules |
 | [profile-exchanger.md](./design/profile-exchanger.md#1-about-this-document) | Lookup, exchange, serving, and refresh of Profiles |
 | [web-of-trust.md](./design/web-of-trust.md#1-about-this-document) | Evaluation of the trust and block lists and the states derived from them |
-| [rust.md](./coding/rust.md) | Rust coding conventions. The canonical is in core-rs |
+| [core-rs docs/coding/rust](https://github.com/omnius-labs/core-rs/tree/main/docs/coding/rust) | Rust structure and testing conventions. `daemon/refs/core-rs` pins the version that applies |
 | [README.md](../README.md) | Project overview, setup, development procedures |
 | [openapi.yaml](../daemon/openapi.yaml) | REST API paths, schemas, and status codes |
 | [entrypoints/interface](../daemon/entrypoints/interface) | Rust interface generated from OpenAPI |

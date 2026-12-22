@@ -208,6 +208,7 @@ UPDATE profiles
         self.db.close().await;
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub(crate) async fn deactivate_all(&self) -> Result<()> {
         sqlx::query("UPDATE profiles SET active = 0").execute(self.db.as_ref()).await?;

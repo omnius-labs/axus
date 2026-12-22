@@ -143,6 +143,7 @@ impl std::hash::Hash for NodeProfile {
     }
 }
 
+// omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
 #[cfg(test)]
 impl NodeProfile {
     /// test 用。新しい鍵で署名した NodeProfile を作る

@@ -39,10 +39,13 @@ pub struct FileSubscriberStore {
     finalization_notify: Notify,
     sweep_needed: AtomicBool,
     sweep_notify: Notify,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     output_failures: Mutex<std::collections::HashMap<OutputStep, usize>>,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     rename_pause: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     finalize_waiting: TokioMutex<Option<tokio::sync::oneshot::Sender<()>>>,
     tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
@@ -62,10 +65,13 @@ impl FileSubscriberStore {
             finalization_notify: Notify::new(),
             sweep_needed: AtomicBool::new(false),
             sweep_notify: Notify::new(),
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             output_failures: Mutex::new(std::collections::HashMap::new()),
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             rename_pause: Mutex::new(None),
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             finalize_waiting: TokioMutex::new(None),
             tsid_provider,
@@ -271,6 +277,7 @@ impl FileSubscriberStore {
     pub async fn sync_output(&self, output: &mut OutputWriter) -> Result<()> {
         use tokio::io::AsyncWriteExt as _;
         output.file.flush().await?;
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         self.inject_failure(OutputStep::SyncFile)?;
         output.file.sync_all().await?;
@@ -288,6 +295,7 @@ impl FileSubscriberStore {
         let result = self.repo.transition(id, &SubscribedFileStatus::Decoding, &SubscribedFileStatus::Finalizing, None).await;
         // commit の成否が不明でも、再読の後にだけ配置または回収を行う。
         self.finalization_notify.notify_one();
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         if matches!(result, Ok(true)) {
             self.inject_failure(OutputStep::FinalizingCommit)?;
@@ -307,6 +315,7 @@ impl FileSubscriberStore {
         let Some(file) = self.repo.find_file_by_id(id).await? else {
             return Ok(());
         };
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         {
             let mut waiting = self.finalize_waiting.lock().await;
@@ -337,6 +346,7 @@ impl FileSubscriberStore {
             (false, false) => self.fail_finalizing(&file, "temporary output is missing").await,
             (false, true) => self.complete_finalizing(&file).await,
             (true, false) => {
+                // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
                 #[cfg(test)]
                 self.inject_failure(OutputStep::Rename)?;
                 let result = self.rename_output(&file).await?;
@@ -356,6 +366,7 @@ impl FileSubscriberStore {
                     }
                     return Err(error.into());
                 }
+                // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
                 #[cfg(test)]
                 self.inject_failure(OutputStep::AfterRename)?;
                 self.complete_finalizing(&file).await
@@ -364,6 +375,7 @@ impl FileSubscriberStore {
     }
 
     async fn rename_output(&self, file: &SubscribedFile) -> Result<std::io::Result<()>> {
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         {
             let pause = self.rename_pause.lock().take();
@@ -385,9 +397,11 @@ impl FileSubscriberStore {
 
     async fn complete_finalizing(&self, file: &SubscribedFile) -> Result<()> {
         let directory = std::path::PathBuf::from(&file.output_directory);
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         self.inject_failure(OutputStep::SyncDirectory)?;
         tokio::task::spawn_blocking(move || OutputPublication::sync_directory(&directory)).await??;
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         self.inject_failure(OutputStep::Complete)?;
         if !self
@@ -445,6 +459,7 @@ impl FileSubscriberStore {
     /// Deletes the temporary output of a Canceled or Failed row. A destination directory that no longer exists
     /// took the temporary output with it, or has it on a disk that may never return, so nothing waits for it.
     async fn delete_abandoned_temporary_output(&self, file: &SubscribedFile) -> Result<()> {
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         self.inject_failure(OutputStep::DeleteTemporary)?;
         match tokio::fs::remove_file(file.temporary_output_path()).await {
@@ -463,6 +478,7 @@ impl FileSubscriberStore {
 
     /// Clears the way for a new temporary output, so a destination directory that is gone is an error here.
     async fn delete_temporary_output(&self, file: &SubscribedFile) -> Result<()> {
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         self.inject_failure(OutputStep::DeleteTemporary)?;
         match tokio::fs::remove_file(file.temporary_output_path()).await {
@@ -540,6 +556,7 @@ impl FileSubscriberStore {
         Ok(())
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     fn inject_failure(&self, step: OutputStep) -> Result<()> {
         let mut failures = self.output_failures.lock();
@@ -566,6 +583,7 @@ pub struct OutputWriter {
     _guard: OwnedMutexGuard<()>,
 }
 
+// omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum OutputStep {

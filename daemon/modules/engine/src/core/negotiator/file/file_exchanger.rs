@@ -117,6 +117,7 @@ impl FileExchanger {
         })
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub fn context(&self) -> &Arc<ExchangeContext> {
         &self.ctx

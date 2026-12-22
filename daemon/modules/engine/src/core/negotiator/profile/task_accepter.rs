@@ -62,6 +62,7 @@ impl TaskAccepter {
         v
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub async fn active_worker_count(&self) -> usize {
         self.tasks.active_task_count().saturating_sub(1)

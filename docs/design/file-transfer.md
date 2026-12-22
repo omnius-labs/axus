@@ -331,8 +331,8 @@ Two copies bound the waste to one block length per remaining block, and the canc
 
 ### 5.6 Selecting send targets by transfer volume
 
-FileExchanger records, per node ID, the received bytes of the blocks it stored and the sent bytes, in memory.
-The records are summed across Sessions and root hashes, and the ranking uses only the received bytes of the recent period.
+FileExchanger records, per node ID, the received bytes of the blocks it stored, in memory.
+The records are summed across Sessions and root hashes, and the ranking uses only those of the recent period.
 This prevents a node that provided many blocks in the past from staying prioritized after it stops providing.
 
 Choke is judged per node, and the same state is conveyed across all Sessions with that node.
@@ -775,7 +775,7 @@ Persisting excluded node IDs to the DB to keep the exclusion across restarts req
 #### Record transfer volume per node ID and narrow send targets with choke
 
 **Decision**
-FileExchanger records received and sent bytes per node ID in memory and unchokes the nodes with more received bytes first.
+FileExchanger records received bytes per node ID in memory and unchokes the nodes with more received bytes first.
 Requests from choked nodes are not served.
 
 **Rationale**

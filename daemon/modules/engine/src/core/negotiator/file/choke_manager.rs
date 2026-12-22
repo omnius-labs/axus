@@ -9,14 +9,13 @@ use rand::{
 };
 use tokio::time::Instant;
 
-/// Records the transferred bytes per node ID and decides which nodes are unchoked.
+/// Records the received bytes per node ID and decides which nodes are unchoked.
 /// Choke is judged per node, so every Session with the node conveys the same state.
 pub struct ChokeManager {
     window: Duration,
     unchoke_count: usize,
     rotation: Duration,
     received: HashMap<Vec<u8>, VecDeque<(Instant, u64)>>,
-    sent: HashMap<Vec<u8>, VecDeque<(Instant, u64)>>,
     unchoked: HashSet<Vec<u8>>,
     random_slot: Option<(Vec<u8>, Instant)>,
 }
@@ -28,7 +27,6 @@ impl ChokeManager {
             unchoke_count,
             rotation,
             received: HashMap::new(),
-            sent: HashMap::new(),
             unchoked: HashSet::new(),
             random_slot: None,
         }
@@ -37,10 +35,6 @@ impl ChokeManager {
     /// Records the bytes of a block whose content hash matched.
     pub fn record_received(&mut self, node_id: &[u8], bytes: u64, now: Instant) {
         self.received.entry(node_id.to_vec()).or_default().push_back((now, bytes));
-    }
-
-    pub fn record_sent(&mut self, node_id: &[u8], bytes: u64, now: Instant) {
-        self.sent.entry(node_id.to_vec()).or_default().push_back((now, bytes));
     }
 
     /// Everything is choked until the first decision, because Sessions start choking the peer.
@@ -52,12 +46,6 @@ impl ChokeManager {
     pub fn decide(&mut self, wanting: &[Vec<u8>], now: Instant, rng: &mut (impl Rng + ?Sized)) {
         let window = self.window;
         self.received.retain(|_, entries| {
-            while entries.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) >= window) {
-                entries.pop_front();
-            }
-            !entries.is_empty()
-        });
-        self.sent.retain(|_, entries| {
             while entries.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) >= window) {
                 entries.pop_front();
             }

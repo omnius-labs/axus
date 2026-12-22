@@ -64,10 +64,11 @@ mod tests {
     use crate::{
         model::NodeProfile,
         protocol::node::{MAX_FRAME_LENGTH, NodeMessageCodec},
+        test_support::TestNodeProfile,
     };
 
     fn profile() -> Arc<NodeProfile> {
-        Arc::new(NodeProfile::random_for_test(vec![OmniAddr::new("a".repeat(512)); NodeProfile::MAX_WIRE_ADDRS]))
+        Arc::new(TestNodeProfile::random(vec![OmniAddr::new("a".repeat(512)); NodeProfile::MAX_WIRE_ADDRS]))
     }
 
     fn key(i: usize) -> Arc<AssetKey> {

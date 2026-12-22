@@ -116,12 +116,6 @@ impl FileExchanger {
             task_upkeep,
         })
     }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub fn context(&self) -> &Arc<ExchangeContext> {
-        &self.ctx
-    }
 }
 
 #[cfg(test)]
@@ -152,10 +146,7 @@ mod tests {
     };
 
     use crate::{
-        base::{
-            connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, TcpProxyOption, TcpProxyType},
-            lifecycle::Shutdown as _,
-        },
+        base::connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, TcpProxyOption, TcpProxyType},
         core::{
             identity::NodeIdentity,
             negotiator::{NodeFinder, NodeFinderIntervals, NodeFinderOption, NodeFinderRepo, NodeProfileFetcherImpl},
@@ -166,7 +157,6 @@ mod tests {
         },
         generated::axus::file::{ExchangeMessage, MAX_PENDING_REQUESTS},
         model::NodeProfile,
-        prelude::*,
         protocol::file::ExchangeMessageCodec,
         test_support::{TEST_WATCHDOG, Watchdog},
     };
@@ -245,8 +235,19 @@ mod tests {
                 })
                 .await?,
             );
-            let session_accepter =
-                Arc::new(SessionAccepter::new(tcp_accepter, signer.clone(), clock.clone(), sleeper, rng.clone(), supported_types, SessionOption::default()).await);
+            let session_accepter = Arc::new(
+                SessionAccepter::new_with_limits(
+                    tcp_accepter,
+                    signer.clone(),
+                    clock.clone(),
+                    sleeper,
+                    rng.clone(),
+                    supported_types,
+                    SessionOption::default(),
+                    &[],
+                )
+                .await,
+            );
             let session_connector = Arc::new(SessionConnector::new(tcp_connector, signer.clone(), clock.clone(), rng, SessionOption::default()));
             let profile = NodeProfile::sign(&signer, addrs, clock.now())?;
 
@@ -369,7 +370,7 @@ mod tests {
         }
 
         fn ctx(&self) -> &Arc<ExchangeContext> {
-            self.exchanger.context()
+            &self.exchanger.ctx
         }
 
         fn knows(&self, peers: &[&NodeProfile]) {
@@ -935,15 +936,12 @@ mod tests {
         })
         .await?;
 
-        // The answer with no set bit releases the request and stops asking the peer for that rank for a while.
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        assert!(peer.request_count() >= 1);
-        // Holding nothing is not a violation.
-        assert!(!subscriber.ctx().is_excluded(&peer.id()));
-
+        // The answer with no set bit releases the request, so another peer can serve the same blocks.
         subscriber.knows(&[&peer.endpoint.profile, &publisher.endpoint.profile]);
         subscriber.wait_completed(&id).await?;
         assert_eq!(tokio::fs::read(&output).await?, content);
+        // Holding nothing is not a violation.
+        assert!(!subscriber.ctx().is_excluded(&peer.id()));
 
         token.cancel();
         let _ = serving.await;
@@ -1171,7 +1169,9 @@ mod tests {
         subscriber.knows(&[&stale]);
 
         let (id, output) = subscriber.subscribe(&root_hash, "output.bin").await?;
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // The nodes are dialed one after another, so the second lookup starts after the first dial has ended.
+        let locations = subscriber.locations.as_ref().unwrap();
+        Watchdog::wait_for("the end of the first dial", || async { locations.find_count() >= 2 }).await?;
         assert_eq!(subscriber.ctx().registry.count_by_root_hash(&root_hash), 0);
         assert_eq!(publisher.ctx().registry.count_by_root_hash(&root_hash), 0);
 

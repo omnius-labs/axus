@@ -35,8 +35,6 @@ pub struct SessionAccepter {
     tcp_accepter: Arc<dyn ConnectionTcpAccepter + Send + Sync>,
     /// One receiver per use, each behind its own lock, so that waiting to accept one use never blocks accepting another.
     receivers: Arc<HashMap<SessionType, TokioMutex<mpsc::Receiver<QueuedSession>>>>,
-    #[allow(dead_code)]
-    accept_limits: Arc<HashMap<SessionType, Arc<Semaphore>>>,
     task_accepter: TaskAccepter,
     accept_wait_timeout: Duration,
 }
@@ -49,20 +47,6 @@ struct QueuedSession {
 }
 
 impl SessionAccepter {
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub async fn new(
-        tcp_accepter: Arc<dyn ConnectionTcpAccepter + Send + Sync>,
-        signer: Arc<OmniSigner>,
-        clock: Arc<dyn Clock + Send + Sync>,
-        sleeper: Arc<dyn Sleeper + Send + Sync>,
-        rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
-        supported_types: &[SessionType],
-        option: SessionOption,
-    ) -> Self {
-        Self::new_with_limits(tcp_accepter, signer, clock, sleeper, rng, supported_types, option, &[]).await
-    }
-
     /// `accept_limits` bounds the established Sessions of a use, including the ones waiting in its queue.
     #[allow(clippy::too_many_arguments)]
     pub async fn new_with_limits(
@@ -89,31 +73,15 @@ impl SessionAccepter {
         }
 
         let accept_limits: Arc<HashMap<SessionType, Arc<Semaphore>>> = Arc::new(accept_limits.iter().cloned().collect());
-        let task_accepter = TaskAccepter::new(
-            Arc::new(TokioMutex::new(senders)),
-            tcp_accepter.clone(),
-            signer,
-            clock,
-            rng,
-            sleeper,
-            option,
-            accept_limits.clone(),
-        );
+        let task_accepter = TaskAccepter::new(Arc::new(TokioMutex::new(senders)), tcp_accepter.clone(), signer, clock, rng, sleeper, option, accept_limits);
         task_accepter.run().await;
 
         Self {
             tcp_accepter,
             receivers: Arc::new(receivers),
-            accept_limits,
             task_accepter,
             accept_wait_timeout,
         }
-    }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub fn accept_limit(&self, typ: &SessionType) -> Option<Arc<Semaphore>> {
-        self.accept_limits.get(typ).cloned()
     }
 
     pub async fn accept(&self, typ: &SessionType) -> Result<Session> {
@@ -355,7 +323,7 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    use std::{net::IpAddr, net::SocketAddr, sync::Arc, time::Duration};
+    use std::{net::IpAddr, net::SocketAddr, sync::Arc};
 
     use async_trait::async_trait;
     use parking_lot::Mutex;
@@ -365,7 +333,7 @@ mod tests {
     };
     use rand_core::UnwrapErr;
     use testresult::TestResult;
-    use tokio::net::TcpStream;
+    use tokio::{net::TcpStream, sync::Notify};
 
     use omnius_core_base::{clock::ClockUtc, sleeper::FakeSleeper};
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
@@ -382,27 +350,31 @@ mod tests {
     async fn shutdown_completes_while_waiting_for_a_connection() -> TestResult {
         let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
         let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let session_accepter = SessionAccepter::new(
-            Arc::new(PendingTcpAccepter),
+        let tcp_accepter = Arc::new(PendingTcpAccepter::default());
+        let session_accepter = SessionAccepter::new_with_limits(
+            tcp_accepter.clone(),
             signer,
             Arc::new(ClockUtc),
             Arc::new(FakeSleeper),
             rng,
             &[SessionType::NodeFinder],
             SessionOption::default(),
+            &[],
         )
         .await;
 
-        // 接続を待つ accept に入るまで待つ
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::timeout(TEST_WATCHDOG, tcp_accepter.waiting.notified()).await?;
 
         assert!(tokio::time::timeout(TEST_WATCHDOG, session_accepter.shutdown()).await.is_ok());
 
         Ok(())
     }
 
-    /// 接続が来ないまま accept を待ち続ける
-    struct PendingTcpAccepter;
+    /// Never receives a connection, and reports that the accept has started.
+    #[derive(Default)]
+    struct PendingTcpAccepter {
+        waiting: Notify,
+    }
 
     #[async_trait]
     impl Shutdown for PendingTcpAccepter {
@@ -412,6 +384,7 @@ mod tests {
     #[async_trait]
     impl ConnectionTcpAccepter for PendingTcpAccepter {
         async fn accept(&self) -> Result<(TcpStream, SocketAddr)> {
+            self.waiting.notify_one();
             std::future::pending().await
         }
 

@@ -16,12 +16,6 @@ use super::*;
 pub struct FilePublisherRepo {
     db: Arc<SqlitePool>,
     clock: Arc<dyn Clock + Send + Sync>,
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    commit_pause: parking_lot::Mutex<Option<(bool, Arc<tokio::sync::Notify>)>>,
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    fail_after_commit: std::sync::atomic::AtomicBool,
 }
 
 #[allow(unused)]
@@ -43,16 +37,7 @@ impl FilePublisherRepo {
         let db = Arc::new(SqlitePool::connect_with(options).await?);
         Self::migrate(&db).await?;
 
-        Ok(Self {
-            db,
-            clock,
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            commit_pause: parking_lot::Mutex::new(None),
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            fail_after_commit: std::sync::atomic::AtomicBool::new(false),
-        })
+        Ok(Self { db, clock })
     }
 
     async fn migrate(db: &SqlitePool) -> Result<()> {
@@ -179,43 +164,6 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
         Ok((roots.into_iter().collect(), ids.into_iter().collect()))
     }
 
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub(super) fn test_db(&self) -> &SqlitePool {
-        &self.db
-    }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub(super) fn pause_commit(&self, after_commit: bool) -> Arc<tokio::sync::Notify> {
-        let reached = Arc::new(tokio::sync::Notify::new());
-        *self.commit_pause.lock() = Some((after_commit, reached.clone()));
-        reached
-    }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    async fn interrupt_commit(&self, after_commit: bool) {
-        let reached = {
-            let mut pause = self.commit_pause.lock();
-            if pause.as_ref().is_some_and(|(after, _)| *after == after_commit) {
-                pause.take().map(|(_, reached)| reached)
-            } else {
-                None
-            }
-        };
-        if let Some(reached) = reached {
-            reached.notify_one();
-            std::future::pending::<()>().await;
-        }
-    }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub(super) fn fail_after_commit(&self) {
-        self.fail_after_commit.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
     pub async fn recover(&self) -> Result<()> {
         let mut tx = self.db.begin().await?;
         sqlx::query("DELETE FROM uncommitted_blocks").execute(&mut *tx).await?;
@@ -313,21 +261,6 @@ SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
         Ok(res)
     }
 
-    pub async fn find_committed_file_by_root_hash(&self, root_hash: &OmniHash) -> Result<Option<PublishedCommittedFile>> {
-        let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
-            r#"
-SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
-    FROM committed_files
-    WHERE root_hash = ?
-"#,
-        )
-        .bind(root_hash.to_string())
-        .fetch_optional(self.db.as_ref())
-        .await?;
-
-        res.map(|r| r.into()).transpose()
-    }
-
     pub async fn find_committed_file(&self, root_hash: &OmniHash, file_name: &str) -> Result<Option<PublishedCommittedFile>> {
         let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
             r#"
@@ -342,26 +275,6 @@ SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
         .await?;
 
         res.map(|r| r.into()).transpose()
-    }
-
-    pub async fn insert_committed_file(&self, item: &PublishedCommittedFile) -> Result<()> {
-        let row = PublishedCommittedFileRow::from(item)?;
-        sqlx::query(
-            r#"
-INSERT INTO committed_files (root_hash, file_name, block_size, attrs, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-"#,
-        )
-        .bind(row.root_hash)
-        .bind(row.file_name)
-        .bind(row.block_size)
-        .bind(row.attrs)
-        .bind(row.created_at)
-        .bind(row.updated_at)
-        .execute(self.db.as_ref())
-        .await?;
-
-        Ok(())
     }
 
     /// Which of the hashes belong to a committed file, in one query.
@@ -382,23 +295,6 @@ INSERT INTO committed_files (root_hash, file_name, block_size, attrs, created_at
         let rows: Vec<(String,)> = builder.build_query_as().fetch_all(self.db.as_ref()).await?;
         let found: HashSet<String> = rows.into_iter().map(|(hash,)| hash).collect();
         Ok(block_hashes.iter().map(|block_hash| found.contains(&block_hash.to_string())).collect())
-    }
-
-    pub async fn contains_committed_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<bool> {
-        let (res,): (i64,) = sqlx::query_as(
-            r#"
-SELECT COUNT(1)
-    FROM committed_blocks
-    WHERE root_hash = ? AND block_hash = ?
-    LIMIT 1
-"#,
-        )
-        .bind(root_hash.to_string())
-        .bind(block_hash.to_string())
-        .fetch_one(self.db.as_ref())
-        .await?;
-
-        Ok(res > 0)
     }
 
     async fn insert_publication_record(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, publication_id: &str, file: &PublishedCommittedFile, size: i64) -> Result<()> {
@@ -486,18 +382,7 @@ DELETE FROM uncommitted_blocks
         .execute(&mut *tx)
         .await?;
 
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        self.interrupt_commit(false).await;
         tx.commit().await?;
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        {
-            self.interrupt_commit(true).await;
-            if self.fail_after_commit.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                return Err(Error::new(ErrorKind::IoError).with_message("injected error after SQLite commit"));
-            }
-        }
 
         Ok(())
     }
@@ -543,18 +428,7 @@ DELETE FROM uncommitted_blocks
         .execute(&mut *tx)
         .await?;
 
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        self.interrupt_commit(false).await;
         tx.commit().await?;
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        {
-            self.interrupt_commit(true).await;
-            if self.fail_after_commit.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                return Err(Error::new(ErrorKind::IoError).with_message("injected error after SQLite commit"));
-            }
-        }
 
         Ok(())
     }
@@ -809,39 +683,6 @@ SELECT publication_id, root_hash, file_name, size, created_at, updated_at
             .fetch_one(self.db.as_ref())
             .await?;
         Ok(count)
-    }
-
-    pub async fn contains_uncommitted_block(&self, file_id: &str, block_hash: &OmniHash) -> Result<bool> {
-        let (res,): (i64,) = sqlx::query_as(
-            r#"
-SELECT COUNT(1)
-    FROM uncommitted_blocks
-    WHERE file_id = ? AND block_hash = ?
-    LIMIT 1
-"#,
-        )
-        .bind(file_id)
-        .bind(block_hash.to_string())
-        .fetch_one(self.db.as_ref())
-        .await?;
-
-        Ok(res > 0)
-    }
-
-    pub async fn get_uncommitted_blocks(&self, limit: i64) -> Result<Vec<PublishedUncommittedBlock>> {
-        let res: Vec<PublishedUncommittedBlockRow> = sqlx::query_as(
-            r#"
-SELECT file_id, block_hash, rank, `index`
-    FROM uncommitted_blocks
-    LIMIT ?
-"#,
-        )
-        .bind(limit)
-        .fetch_all(self.db.as_ref())
-        .await?;
-
-        let res: Vec<PublishedUncommittedBlock> = res.into_iter().filter_map(|r| r.into().ok()).collect();
-        Ok(res)
     }
 
     pub async fn find_uncommitted_blocks_by_file_id(&self, file_id: &str) -> Result<Vec<PublishedUncommittedBlock>> {
@@ -1128,11 +969,11 @@ mod tests {
         repo.insert_uncommitted_file(&uncommitted_file("new", "b", now)).await?;
         assert!(repo.replace_failed_file("old", &replacement).await.is_err());
         assert!(repo.contains_uncommitted_file("old").await?);
-        assert!(repo.contains_uncommitted_block("old", &block.block_hash).await?);
+        assert_eq!(repo.find_uncommitted_blocks_by_file_id("old").await?.len(), 1);
         repo.delete_uncommitted_file("new").await?;
         assert!(repo.replace_failed_file("old", &replacement).await?);
         assert!(!repo.contains_uncommitted_file("old").await?);
-        assert!(!repo.contains_uncommitted_block("old", &block.block_hash).await?);
+        assert!(repo.find_uncommitted_blocks_by_file_id("old").await?.is_empty());
         assert!(repo.find_uncommitted_file_by_id("new").await?.unwrap().status == PublishedUncommittedFileStatus::Pending);
         Ok(())
     }
@@ -1141,7 +982,7 @@ mod tests {
     async fn connections_use_durable_pragmas() -> TestResult {
         let dir = tempfile::tempdir()?;
         let (repo, _) = create_repo(dir.path()).await?;
-        // 同時に確保して、pool が新しく開く connection も確認する。
+        // Held at the same time, so the pool opens new connections as well.
         let mut connections = Vec::new();
         for _ in 0..3 {
             connections.push(repo.db.acquire().await?);
@@ -1183,11 +1024,9 @@ mod tests {
         };
         repo.insert_or_ignore_uncommitted_block(&block).await?;
         repo.insert_or_ignore_uncommitted_block(&block).await?;
-        assert!(repo.contains_uncommitted_block("1", &block.block_hash).await?);
-        assert_eq!(repo.get_uncommitted_blocks(10).await?.len(), 1);
         assert_eq!(repo.find_uncommitted_blocks_by_file_id("1").await?.len(), 1);
         repo.delete_uncommitted_blocks(std::slice::from_ref(&block)).await?;
-        assert!(!repo.contains_uncommitted_block("1", &block.block_hash).await?);
+        assert!(repo.find_uncommitted_blocks_by_file_id("1").await?.is_empty());
 
         repo.update_uncommitted_file_status("1", &PublishedUncommittedFileStatus::Pending, &PublishedUncommittedFileStatus::Processing)
             .await?;
@@ -1230,8 +1069,8 @@ mod tests {
         assert!(!repo.contains_uncommitted_file("1").await?);
         assert!(repo.find_uncommitted_blocks_by_file_id("1").await?.is_empty());
         assert!(repo.contains_committed_file(&root_hash).await?);
-        assert!(repo.contains_committed_block(&root_hash, &root_hash).await?);
-        let found = repo.find_committed_file_by_root_hash(&root_hash).await?.unwrap();
+        assert_eq!(repo.contains_committed_blocks(&root_hash, std::slice::from_ref(&root_hash)).await?, [true]);
+        let found = repo.find_committed_file(&root_hash, "a.txt").await?.unwrap();
         assert_eq!(found.file_name, "a.txt");
         assert_eq!(found.attrs.as_deref(), Some("attrs"));
 
@@ -1239,8 +1078,7 @@ mod tests {
         repo.commit_file_without_blocks(&committed_file(&root_hash, "b.txt", now), "2", 0).await?;
         assert!(!repo.contains_uncommitted_file("2").await?);
 
-        repo.insert_committed_file(&committed_file(&hash(b"other"), "c.txt", now)).await?;
-        assert_eq!(repo.get_committed_files().await?.len(), 3);
+        assert_eq!(repo.get_committed_files().await?.len(), 2);
 
         Ok(())
     }

@@ -73,7 +73,8 @@ Adding or migrating a directory name requires declaring a unit of migration and 
 
 ### 4.1 Logical keys
 
-[KeyValueRocksdbStorage](../../daemon/modules/engine/src/base/storage/key_value_rocksdb_storage.rs) separates `names`, which resolves a logical key to an internal ID, from `blocks` and `metas`, which resolve an internal ID to a body.
+[KeyValueRocksdbStorage](../../daemon/modules/engine/src/base/storage/key_value_rocksdb_storage.rs) separates `names`, which resolves a logical key to an internal ID, from `blocks`, which resolves an internal ID to a body.
+It also opens `metas`, which existing databases have, but nothing writes to it.
 A publish commit changes the logical key of a task from uncommitted to committed, reusing the same block bodies.
 
 The renames of multiple blocks in one commit are combined into a single RocksDB transaction, so a state where only some blocks moved does not remain.

@@ -208,13 +208,6 @@ UPDATE profiles
         self.db.close().await;
     }
 
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub(crate) async fn deactivate_all(&self) -> Result<()> {
-        sqlx::query("UPDATE profiles SET active = 0").execute(self.db.as_ref()).await?;
-        Ok(())
-    }
-
     /// Replaces the stored snapshot only when `profile` is newer.
     pub async fn replace_if_newer(&self, profile: &Profile) -> Result<ProfileReplaceResult> {
         let now = self.clock.now();

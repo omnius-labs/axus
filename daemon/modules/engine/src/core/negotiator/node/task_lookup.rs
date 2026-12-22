@@ -267,6 +267,7 @@ mod tests {
     use crate::{
         base::connection::ConnectionTcpConnector,
         core::session::{SessionConnector, model::SessionOption},
+        test_support::TestNodeProfile,
     };
 
     use super::*;
@@ -298,7 +299,7 @@ mod tests {
         let state_dir = dir.path().to_str().unwrap().to_string();
         std::mem::forget(dir);
 
-        let my_node_profile = Arc::new(Mutex::new(NodeProfile::random_for_test(vec![OmniAddr::new("self")])));
+        let my_node_profile = Arc::new(Mutex::new(TestNodeProfile::random(vec![OmniAddr::new("self")])));
         let sessions = Arc::new(SessionRegistry::new());
         let node_profile_repo = Arc::new(NodeFinderRepo::new(&state_dir, clock.clone()).await?);
         let location_cache = Arc::new(Mutex::new(LocationCache::new(clock.clone())));
@@ -377,15 +378,14 @@ mod tests {
         let connector = Arc::new(CountingConnector::default());
         let (lookup, communicator, repo) = create_lookup(clock.clone(), option(Duration::from_millis(100)), connector.clone()).await?;
 
-        // 既知 node を 1 つ用意する。接続はできずダイヤルだけが数えられる
-        let known = NodeProfile::random_for_test(vec![OmniAddr::new("known")]);
+        // The connector never connects and only counts the dials.
+        let known = TestNodeProfile::random(vec![OmniAddr::new("known")]);
         repo.insert_or_update_node_profiles(&[&known]).await?;
 
         let first = lookup.lookup(&asset_key()).await?;
         assert!(first.is_empty());
         assert_eq!(connector.count.load(Ordering::SeqCst), 1);
 
-        // cooldown の内側では、同じ key を問い合わせ直さない
         let second = lookup.lookup(&asset_key()).await?;
         assert!(second.is_empty());
         assert_eq!(connector.count.load(Ordering::SeqCst), 1, "a lookup inside the cooldown does not dial");
@@ -410,7 +410,7 @@ mod tests {
         let option = option(Duration::from_millis(100));
         let (lookup, communicator, repo) = create_lookup(clock, option.clone(), connector.clone()).await?;
 
-        let known = NodeProfile::random_for_test(vec![OmniAddr::new("known")]);
+        let known = TestNodeProfile::random(vec![OmniAddr::new("known")]);
         repo.insert_or_update_node_profiles(&[&known]).await?;
 
         let started = Instant::now();

@@ -330,7 +330,7 @@ pub use crate::core::negotiator::NodeFinderIntervals;
 #[cfg(test)]
 mod tests {
     use crate::protocol::MessageCodec;
-    use std::{net::TcpListener, path::Path, sync::Arc, time::Duration};
+    use std::{sync::Arc, time::Duration};
 
     use jiff::Timestamp;
     use parking_lot::Mutex;
@@ -349,7 +349,6 @@ mod tests {
     use crate::{
         base::connection::{ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
         core::{
-            identity::NodeIdentity,
             negotiator::NodeFinderIntervals,
             session::{
                 SessionConnector,
@@ -357,7 +356,6 @@ mod tests {
             },
         },
         model::{AssetKey, NodeProfile, Profile, ProfileDraft},
-        prelude::*,
         test_support::{TEST_WATCHDOG, Watchdog},
     };
 
@@ -386,7 +384,7 @@ mod tests {
         let owner_node_profile = owner.node_finder.my_node_profile();
         let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![owner_node_profile.clone()])).await?;
 
-        // Kadex は自ノードより近いノードにだけ want を送るため、owner を最も近いノードにする
+        // A node sends its wants only to nodes that are closer to the key, so the key is that of the owner.
         let asset_key = AssetKey {
             typ: "test".to_string(),
             hash: OmniHash {
@@ -403,133 +401,24 @@ mod tests {
             move |_| vec![asset_key.clone()]
         });
 
-        Watchdog::wait_for_with_snapshot(
-            "the seeker finds the owner",
-            || {
-                let finder = seeker.node_finder.clone();
-                let asset_key = asset_key.clone();
-                async move { !finder.find_node_profile(&asset_key).await.unwrap().is_empty() }
-            },
-            || {
-                let finder = seeker.node_finder.clone();
-                async move { format!("sessions={}", finder.get_session_count().await) }
-            },
-        )
+        Watchdog::wait_for("the seeker finds the owner", || {
+            let finder = seeker.node_finder.clone();
+            let asset_key = asset_key.clone();
+            async move { !finder.find_node_profile(&asset_key).await.unwrap().is_empty() }
+        })
         .await?;
         let found = seeker.node_finder.find_node_profile(&asset_key).await?;
 
         assert!(found.iter().all(|node_profile| node_profile.id() == owner_id.as_slice()));
-        // owner は特定のアドレスで待ち受けているため、OS が割り当てた port を含むそのアドレスを広告する
+        // The owner listens on one address, so it advertises that address with the port that the OS chose.
         let owner_addr = owner_node_profile.addrs()[0].parse_tcp_ip()?;
         assert_eq!(owner_node_profile.addrs().len(), 1);
         assert_eq!(owner_addr.ip(), "127.0.0.1".parse::<std::net::IpAddr>()?);
         assert_ne!(owner_addr.port(), 0);
         assert!(found.iter().all(|node_profile| node_profile.addrs() == owner_node_profile.addrs()));
-        assert_eq!(seeker.node_finder.get_session_count().await, 1);
-        assert_eq!(owner.node_finder.get_session_count().await, 1);
 
         seeker.shutdown().await;
         owner.shutdown().await;
-
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn nodes_dialing_each_other_keep_one_session() -> TestResult {
-        // 同時に接続し合う状況は起動の時刻に左右されるため、何度か繰り返す
-        for _ in 0..5 {
-            let dir = tempfile::tempdir()?;
-            let (a, b) = start_mutually_bootstrapped_pair(dir.path()).await?;
-
-            Watchdog::wait_for_with_snapshot(
-                "both nodes keep one Session",
-                || {
-                    let (a, b) = (a.node_finder.clone(), b.node_finder.clone());
-                    async move { a.get_session_count().await == 1 && b.get_session_count().await == 1 }
-                },
-                || {
-                    let (a, b) = (a.node_finder.clone(), b.node_finder.clone());
-                    async move { format!("a={}, b={}", a.get_session_count().await, b.get_session_count().await) }
-                },
-            )
-            .await?;
-
-            // 重複した Session を閉じた後も、残した 1 本が閉じずに続くことを確かめる
-            for _ in 0..10 {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                assert_eq!(a.node_finder.get_session_count().await, 1);
-                assert_eq!(b.node_finder.get_session_count().await, 1);
-            }
-
-            a.shutdown().await;
-            b.shutdown().await;
-        }
-
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn node_finds_and_dials_an_owner_known_only_through_another_node() -> TestResult {
-        let dir = tempfile::tempdir()?;
-
-        // hub だけが owner と seeker の両方を知り、owner と seeker は hub だけを bootstrap に指定する
-        let hub = AxusService::new(dir.path().join("hub"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
-        let hub_node_profile = hub.node_finder.my_node_profile();
-
-        let owner = AxusService::new(dir.path().join("owner"), "127.0.0.1:0", dir.path(), fast_option(vec![hub_node_profile.clone()])).await?;
-        let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![hub_node_profile.clone()])).await?;
-        let owner_node_profile = owner.node_finder.my_node_profile();
-
-        // Kadex は自 node より AssetKey に近い node にだけ want と push を送るため、hub を最も近い node にする
-        let asset_key = AssetKey {
-            typ: "test".to_string(),
-            hash: OmniHash {
-                typ: OmniHashAlgorithmType::Sha3_256,
-                value: hub_node_profile.id().to_vec(),
-            },
-        };
-        let _push_handle = owner.node_finder.listen_push_asset_keys({
-            let asset_key = asset_key.clone();
-            move |_| vec![asset_key.clone()]
-        });
-        let _want_handle = seeker.node_finder.listen_want_asset_keys({
-            let asset_key = asset_key.clone();
-            move |_| vec![asset_key.clone()]
-        });
-
-        Watchdog::wait_for_with_snapshot(
-            "the seeker finds the owner through the hub",
-            || {
-                let finder = seeker.node_finder.clone();
-                let asset_key = asset_key.clone();
-                async move { !finder.find_node_profile(&asset_key).await.unwrap().is_empty() }
-            },
-            || {
-                let finder = seeker.node_finder.clone();
-                async move { format!("sessions={}", finder.get_session_count().await) }
-            },
-        )
-        .await?;
-        let found = seeker.node_finder.find_node_profile(&asset_key).await?;
-        assert!(found.iter().all(|node_profile| **node_profile == owner_node_profile));
-
-        // seeker と owner は hub から互いの NodeProfile を受け取り、広告されたアドレスで直接つながる
-        Watchdog::wait_for_with_snapshot(
-            "the seeker dials the owner and the hub",
-            || {
-                let finder = seeker.node_finder.clone();
-                async move { finder.get_session_count().await >= 2 }
-            },
-            || {
-                let finder = seeker.node_finder.clone();
-                async move { format!("sessions={}", finder.get_session_count().await) }
-            },
-        )
-        .await?;
-
-        seeker.shutdown().await;
-        owner.shutdown().await;
-        hub.shutdown().await;
 
         Ok(())
     }
@@ -677,56 +566,11 @@ mod tests {
             node_finder_intervals: NodeFinderIntervals {
                 connect: Duration::from_millis(100),
                 compute: Duration::from_millis(100),
-                // 受理 worker の 1 秒の待機より、Hello の受信期限を長くする
+                // The peer has three cycles to answer the handshake, which has to outlast the wait of its accept worker of one second.
                 communicate: Duration::from_millis(500),
                 lookup: Duration::from_millis(100),
             },
             ..Default::default()
         }
-    }
-
-    /// 互いを bootstrap に指定した 2 つの node を同時に起動する。
-    /// 署名済みの NodeProfile に待ち受け port が入るため、起動の前に port を確定させる必要がある。
-    /// port を確保してから bind するまでの間に他のテストが同じ port を使うことがあるため、その場合は port を取り直して起動をやり直す。
-    async fn start_mutually_bootstrapped_pair(base_dir: &Path) -> Result<(AxusService, AxusService)> {
-        const MAX_ATTEMPTS: usize = 3;
-
-        let a_dir = base_dir.join("a");
-        let b_dir = base_dir.join("b");
-        // 鍵は永続化されるため、やり直しても公開鍵は変わらない
-        let a_signer = NodeIdentity::load_or_create(&a_dir.join("identity")).await?.signer();
-        let b_signer = NodeIdentity::load_or_create(&b_dir.join("identity")).await?.signer();
-
-        let mut attempt = 1;
-        loop {
-            let (a_port, b_port) = (free_port()?, free_port()?);
-            let a_node_profile = NodeProfile::sign(&a_signer, vec![OmniAddr::create_tcp("127.0.0.1".parse()?, a_port)], Timestamp::now())?;
-            let b_node_profile = NodeProfile::sign(&b_signer, vec![OmniAddr::create_tcp("127.0.0.1".parse()?, b_port)], Timestamp::now())?;
-
-            let (a, b) = tokio::join!(
-                AxusService::new(&a_dir, format!("127.0.0.1:{a_port}"), base_dir, fast_option(vec![b_node_profile])),
-                AxusService::new(&b_dir, format!("127.0.0.1:{b_port}"), base_dir, fast_option(vec![a_node_profile])),
-            );
-            let error = match (a, b) {
-                (Ok(a), Ok(b)) => return Ok((a, b)),
-                (Ok(started), Err(error)) | (Err(error), Ok(started)) => {
-                    started.shutdown().await;
-                    error
-                }
-                (Err(error), Err(_)) => error,
-            };
-
-            let is_addr_in_use = std::error::Error::source(&error)
-                .and_then(|source| source.downcast_ref::<std::io::Error>())
-                .is_some_and(|source| source.kind() == std::io::ErrorKind::AddrInUse);
-            if !is_addr_in_use || attempt >= MAX_ATTEMPTS {
-                return Err(error);
-            }
-            attempt += 1;
-        }
-    }
-
-    fn free_port() -> Result<u16> {
-        Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
     }
 }

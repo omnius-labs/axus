@@ -464,13 +464,13 @@ mod tests {
         core::session::model::{Session, SessionHandshakeType, SessionType},
         model::{AssetKey, NodeProfile},
         protocol::node::MAX_FRAME_LENGTH,
-        test_support::TEST_WATCHDOG,
+        test_support::{TEST_WATCHDOG, TestNodeProfile, Watchdog},
     };
 
     use super::*;
 
     fn node_profile() -> NodeProfile {
-        NodeProfile::random_for_test(vec![OmniAddr::new("addr")])
+        TestNodeProfile::random(vec![OmniAddr::new("addr")])
     }
 
     fn asset_key(value: u8) -> Arc<AssetKey> {
@@ -483,37 +483,66 @@ mod tests {
         })
     }
 
-    async fn create_task_communicator(state_dir: &str, intervals: NodeFinderIntervals) -> Result<(Arc<TaskCommunicator>, mpsc::Sender<SessionStatus>)> {
-        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
-        let (session_sender, session_receiver) = mpsc::channel(20);
-        let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
-        let rng = Arc::new(Mutex::new(rand::rngs::ChaCha20Rng::from_rng(&mut rand_core::UnwrapErr(rand::rngs::SysRng))));
-        let session_connector = Arc::new(SessionConnector::new(
-            Arc::new(UnusedTcpConnector),
-            signer,
-            clock.clone(),
-            rng,
-            crate::core::session::model::SessionOption::default(),
-        ));
-        let task = TaskCommunicator::new(
-            Arc::new(Mutex::new(node_profile())),
-            Arc::new(SessionRegistry::new()),
-            session_connector,
-            Arc::new(NodeFinderRepo::new(state_dir, clock.clone()).await?),
-            Arc::new(Mutex::new(LocationCache::new(clock.clone()))),
-            Arc::new(LookupRegistry::new()),
-            Arc::new(TokioMutex::new(session_receiver)),
-            clock,
-            Arc::new(SleeperImpl),
-            NodeFinderOption {
-                state_dir: state_dir.to_string(),
-                max_connected_session_count: 3,
-                max_accepted_session_count: 3,
-                intervals,
-            },
-        )
-        .await?;
-        Ok((task, session_sender))
+    /// A communicator with the peers of its Sessions held by the test.
+    struct Fixture {
+        task: Arc<TaskCommunicator>,
+        session_sender: mpsc::Sender<SessionStatus>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        /// The cycle is so long that only messages sent outside of it arrive.
+        async fn with_long_cycle() -> TestResult<Self> {
+            Self::new(Duration::from_secs(600)).await
+        }
+
+        async fn new(communicate: Duration) -> TestResult<Self> {
+            let dir = tempfile::tempdir()?;
+            let state_dir = dir.path().to_str().unwrap();
+            let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
+            let (session_sender, session_receiver) = mpsc::channel(20);
+            let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
+            let rng = Arc::new(Mutex::new(rand::rngs::ChaCha20Rng::from_rng(&mut rand_core::UnwrapErr(rand::rngs::SysRng))));
+            let session_connector = Arc::new(SessionConnector::new(
+                Arc::new(UnusedTcpConnector),
+                signer,
+                clock.clone(),
+                rng,
+                crate::core::session::model::SessionOption::default(),
+            ));
+            let task = TaskCommunicator::new(
+                Arc::new(Mutex::new(node_profile())),
+                Arc::new(SessionRegistry::new()),
+                session_connector,
+                Arc::new(NodeFinderRepo::new(state_dir, clock.clone()).await?),
+                Arc::new(Mutex::new(LocationCache::new(clock.clone()))),
+                Arc::new(LookupRegistry::new()),
+                Arc::new(TokioMutex::new(session_receiver)),
+                clock,
+                Arc::new(SleeperImpl),
+                NodeFinderOption {
+                    state_dir: state_dir.to_string(),
+                    max_connected_session_count: 3,
+                    max_accepted_session_count: 3,
+                    intervals: NodeFinderIntervals {
+                        communicate,
+                        ..NodeFinderIntervals::default()
+                    },
+                },
+            )
+            .await?;
+            Ok(Self { task, session_sender, _dir: dir })
+        }
+
+        /// Opens a Session, answers its handshake as the peer, and waits until the communicator uses it.
+        async fn connect(&self) -> TestResult<FramedStream> {
+            let before = self.task.sessions.statuses().await.len();
+            let (session, peer, peer_node_profile) = session_pair()?;
+            self.session_sender.send(SessionStatus::new(session)).await?;
+            tokio::time::timeout(TEST_WATCHDOG, answer_handshake(&peer, peer_node_profile)).await??;
+            Watchdog::wait_for("the new Session", || async { self.task.sessions.statuses().await.len() > before }).await?;
+            Ok(peer)
+        }
     }
 
     struct UnusedTcpConnector;
@@ -543,7 +572,7 @@ mod tests {
         Ok((session, FramedStream::new(peer_reader, peer_writer, MAX_FRAME_LENGTH), peer_node_profile))
     }
 
-    async fn answer_handshake(peer: FramedStream, node_profile: NodeProfile) -> Result<()> {
+    async fn answer_handshake(peer: &FramedStream, node_profile: NodeProfile) -> Result<()> {
         let hello: NodeMessage = peer.receiver.lock().await.recv_message_with::<NodeMessageCodec>().await?;
         assert!(matches!(hello, NodeMessage::Hello { .. }));
         peer.sender
@@ -563,304 +592,144 @@ mod tests {
         Ok(())
     }
 
+    async fn send(peer: &FramedStream, message: &NodeMessage) -> TestResult {
+        peer.sender.lock().await.send_message_with::<NodeMessageCodec>(message).await?;
+        Ok(())
+    }
+
+    async fn receive(peer: &FramedStream) -> TestResult<NodeMessage> {
+        Ok(tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv_message_with::<NodeMessageCodec>()).await??)
+    }
+
+    /// Reads until the communicator closes the Session.
+    async fn wait_closed(peer: &FramedStream) -> TestResult {
+        let error = tokio::time::timeout(TEST_WATCHDOG, async {
+            loop {
+                if let Err(error) = peer.receiver.lock().await.recv().await {
+                    break error;
+                }
+            }
+        })
+        .await?;
+        assert_eq!(error.kind(), &omnius_core_omnikit::ErrorKind::EndOfStream);
+        Ok(())
+    }
+
+    /// Checks that nothing arrives for a while. A message that is late on a slow machine is missed, but never fails the test.
+    async fn assert_silent(peer: &FramedStream) {
+        let received = tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv()).await;
+        assert!(received.is_err(), "an unexpected message arrived");
+    }
+
+    fn announce_location(hops: u32) -> NodeMessage {
+        NodeMessage::AnnounceLocations {
+            locations: HashMap::from([(
+                asset_key(1),
+                AnnounceLocation {
+                    hops,
+                    node_profiles: vec![Arc::new(node_profile())],
+                },
+            )]),
+        }
+    }
+
     #[tokio::test]
     async fn an_idle_session_stays_open_through_status() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let intervals = NodeFinderIntervals {
-            communicate: Duration::from_millis(200),
-            ..NodeFinderIntervals::default()
-        };
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), intervals).await?;
-        let (session, peer, peer_node_profile) = session_pair()?;
-        let answer = answer_handshake(peer.clone(), peer_node_profile);
-        session_sender.send(SessionStatus::new(session)).await?;
-        tokio::time::timeout(TEST_WATCHDOG, answer).await??;
-
-        let status: NodeMessage = tokio::time::timeout(Duration::from_secs(1), peer.receiver.lock().await.recv_message_with::<NodeMessageCodec>()).await??;
-        assert_eq!(status, NodeMessage::Status);
-
-        task.shutdown().await;
+        let fixture = Fixture::new(Duration::from_millis(200)).await?;
+        let peer = fixture.connect().await?;
+        assert_eq!(receive(&peer).await?, NodeMessage::Status);
+        fixture.task.shutdown().await;
         Ok(())
     }
 
     #[tokio::test]
     async fn closed_session_channel_stops_the_communicator() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), NodeFinderIntervals::default()).await?;
+        let Fixture { task, session_sender, _dir } = Fixture::with_long_cycle().await?;
         drop(session_sender);
 
-        let handle = task.tasks.wait_for_tasks();
-        tokio::time::timeout(TEST_WATCHDOG, handle).await?;
+        // The running task holds the other reference.
+        Watchdog::wait_for("the end of the communicator task", || async { Arc::strong_count(&task) == 1 }).await?;
         task.shutdown().await;
         Ok(())
     }
 
     #[tokio::test]
     async fn a_silent_peer_closes_after_the_receive_deadline() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let intervals = NodeFinderIntervals {
-            communicate: Duration::from_millis(200),
-            ..NodeFinderIntervals::default()
-        };
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), intervals).await?;
-        let (session, peer, peer_node_profile) = session_pair()?;
-        let answer = answer_handshake(peer.clone(), peer_node_profile);
-        session_sender.send(SessionStatus::new(session)).await?;
-        tokio::time::timeout(TEST_WATCHDOG, answer).await??;
-
-        // Status は届くが、相手からは何も送らないので受信期限で閉じる
-        let closed = tokio::time::timeout(TEST_WATCHDOG, async {
-            loop {
-                match peer.receiver.lock().await.recv().await {
-                    Ok(_) => continue,
-                    Err(e) => {
-                        assert_eq!(e.kind(), &omnius_core_omnikit::ErrorKind::EndOfStream);
-                        break;
-                    }
-                }
-            }
-        })
-        .await;
-        assert!(closed.is_ok(), "the silent Session is closed by the receive deadline");
-
-        task.shutdown().await;
+        let fixture = Fixture::new(Duration::from_millis(200)).await?;
+        let peer = fixture.connect().await?;
+        wait_closed(&peer).await?;
+        fixture.task.shutdown().await;
         Ok(())
     }
 
     #[tokio::test]
     async fn a_lookup_answer_can_be_sent_outside_the_cycle() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let intervals = NodeFinderIntervals {
-            communicate: Duration::from_secs(30),
-            ..NodeFinderIntervals::default()
-        };
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), intervals).await?;
-        let (session, peer, peer_node_profile) = session_pair()?;
-        let answer = answer_handshake(peer.clone(), peer_node_profile);
-        session_sender.send(SessionStatus::new(session)).await?;
-        tokio::time::timeout(TEST_WATCHDOG, answer).await??;
-
-        // 周期が 30 秒でも、outbox に積んだ広告はすぐ送られる
-        let statuses = wait_for_session(&task).await?;
+        let fixture = Fixture::with_long_cycle().await?;
+        let peer = fixture.connect().await?;
+        let (_, status) = fixture.task.sessions.statuses().await.into_iter().next().unwrap();
         let announcement = NodeMessage::AnnounceProfiles {
             node_profiles: vec![Arc::new(node_profile())],
         };
-        statuses.outbox.send(announcement.clone()).await?;
-        let received: NodeMessage = tokio::time::timeout(Duration::from_secs(1), peer.receiver.lock().await.recv_message_with::<NodeMessageCodec>()).await??;
-        assert_eq!(received, announcement);
-
-        task.shutdown().await;
+        status.outbox.send(announcement.clone()).await?;
+        assert_eq!(receive(&peer).await?, announcement);
+        fixture.task.shutdown().await;
         Ok(())
-    }
-
-    async fn wait_for_session(task: &Arc<TaskCommunicator>) -> Result<Arc<SessionStatus>> {
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            loop {
-                if let Some((_, status)) = task.sessions.statuses().await.into_iter().next() {
-                    break status;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .map_err(|e| Error::from_error(e, ErrorKind::NetworkError))
     }
 
     #[tokio::test]
     async fn a_relayed_announcement_carries_one_hop_less_to_the_other_session() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let intervals = NodeFinderIntervals {
-            communicate: Duration::from_secs(30),
-            ..NodeFinderIntervals::default()
-        };
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), intervals).await?;
-
-        // 送信元と中継先の 2 Session を確立する
-        let (session_a, peer_a, profile_a) = session_pair()?;
-        let (session_b, peer_b, profile_b) = session_pair()?;
-        let answer_a = answer_handshake(peer_a.clone(), profile_a);
-        let answer_b = answer_handshake(peer_b.clone(), profile_b);
-        session_sender.send(SessionStatus::new(session_a)).await?;
-        session_sender.send(SessionStatus::new(session_b)).await?;
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            answer_a.await?;
-            answer_b.await?;
-            while task.sessions.statuses().await.len() != 2 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            Ok::<(), Error>(())
-        })
-        .await??;
-
-        let asset_key = asset_key(1);
-        peer_a
-            .sender
-            .lock()
-            .await
-            .send_message_with::<NodeMessageCodec>(&NodeMessage::AnnounceLocations {
-                locations: HashMap::from([(
-                    asset_key.clone(),
-                    AnnounceLocation {
-                        hops: MAX_HOPS,
-                        node_profiles: vec![Arc::new(node_profile())],
-                    },
-                )]),
-            })
-            .await?;
-
-        // 中継先は 1 つ減った hop で受け取り、0 になったらそれ以上中継しない
-        let relayed: NodeMessage = tokio::time::timeout(Duration::from_secs(2), peer_b.receiver.lock().await.recv_message_with::<NodeMessageCodec>()).await??;
-        let NodeMessage::AnnounceLocations { locations } = relayed else {
+        let fixture = Fixture::with_long_cycle().await?;
+        let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
+        send(&sender, &announce_location(MAX_HOPS)).await?;
+        let NodeMessage::AnnounceLocations { locations } = receive(&other).await? else {
             panic!("the other Session receives the relayed announcement");
         };
-        assert_eq!(locations[&asset_key].hops, MAX_HOPS - 1);
-
-        task.shutdown().await;
+        assert_eq!(locations[&asset_key(1)].hops, MAX_HOPS - 1);
+        fixture.task.shutdown().await;
         Ok(())
     }
 
     #[tokio::test]
-    async fn a_zero_hop_announcement_reaches_no_other_session() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let intervals = NodeFinderIntervals {
-            communicate: Duration::from_secs(30),
-            ..NodeFinderIntervals::default()
-        };
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), intervals).await?;
+    async fn an_announcement_without_hops_is_kept_but_not_relayed() -> TestResult {
+        let fixture = Fixture::with_long_cycle().await?;
+        let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
+        send(&sender, &announce_location(0)).await?;
 
-        let (session_a, peer_a, profile_a) = session_pair()?;
-        let (session_b, peer_b, profile_b) = session_pair()?;
-        let answer_a = answer_handshake(peer_a.clone(), profile_a);
-        let answer_b = answer_handshake(peer_b.clone(), profile_b);
-        session_sender.send(SessionStatus::new(session_a)).await?;
-        session_sender.send(SessionStatus::new(session_b)).await?;
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            answer_a.await?;
-            answer_b.await?;
-            while task.sessions.statuses().await.len() != 2 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            Ok::<(), Error>(())
+        let cache = &fixture.task.location_cache;
+        Watchdog::wait_for("the stored location", || async { cache.lock().get(&asset_key(1)).len() == 1 }).await?;
+        assert_silent(&other).await;
+        fixture.task.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_profile_announcement_is_kept_but_not_relayed() -> TestResult {
+        let fixture = Fixture::with_long_cycle().await?;
+        let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
+        let announced = Arc::new(node_profile());
+        send(
+            &sender,
+            &NodeMessage::AnnounceProfiles {
+                node_profiles: vec![announced.clone()],
+            },
+        )
+        .await?;
+
+        let repo = &fixture.task.node_profile_repo;
+        Watchdog::wait_for("the stored profile", || async {
+            let known = repo.fetch_node_profiles().await.unwrap();
+            known.iter().any(|known| known.profile == *announced)
         })
-        .await??;
-
-        let asset_key = asset_key(1);
-        peer_a
-            .sender
-            .lock()
-            .await
-            .send_message_with::<NodeMessageCodec>(&NodeMessage::AnnounceLocations {
-                locations: HashMap::from([(
-                    asset_key.clone(),
-                    AnnounceLocation {
-                        hops: 0,
-                        node_profiles: vec![Arc::new(node_profile())],
-                    },
-                )]),
-            })
-            .await?;
-
-        // hop 0 は cache に入るだけで、他の Session へは中継されない
-        let leaked = tokio::time::timeout(Duration::from_millis(300), peer_b.receiver.lock().await.recv_message_with::<NodeMessageCodec>()).await;
-        assert!(leaked.is_err(), "a zero-hop announcement is not relayed");
-        assert_eq!(task.location_cache.lock().get(&asset_key).len(), 1);
-
-        task.shutdown().await;
+        .await?;
+        assert_silent(&other).await;
+        fixture.task.shutdown().await;
         Ok(())
     }
 
     #[tokio::test]
-    async fn a_profile_announcement_is_not_relayed() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let intervals = NodeFinderIntervals {
-            communicate: Duration::from_secs(30),
-            ..NodeFinderIntervals::default()
-        };
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), intervals).await?;
-
-        let (session_a, peer_a, profile_a) = session_pair()?;
-        let (session_b, peer_b, profile_b) = session_pair()?;
-        let answer_a = answer_handshake(peer_a.clone(), profile_a);
-        let answer_b = answer_handshake(peer_b.clone(), profile_b);
-        session_sender.send(SessionStatus::new(session_a)).await?;
-        session_sender.send(SessionStatus::new(session_b)).await?;
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            answer_a.await?;
-            answer_b.await?;
-            while task.sessions.statuses().await.len() != 2 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            Ok::<(), Error>(())
-        })
-        .await??;
-
-        peer_a
-            .sender
-            .lock()
-            .await
-            .send_message_with::<NodeMessageCodec>(&NodeMessage::AnnounceProfiles {
-                node_profiles: vec![Arc::new(node_profile())],
-            })
-            .await?;
-
-        // 送信元以外の Session には何も届かない
-        let leaked = tokio::time::timeout(Duration::from_millis(300), peer_b.receiver.lock().await.recv_message_with::<NodeMessageCodec>()).await;
-        assert!(leaked.is_err(), "a profile announcement is not relayed to another Session");
-
-        task.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn an_announcement_is_relayed_with_one_less_hop_and_stops_at_zero() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let intervals = NodeFinderIntervals {
-            communicate: Duration::from_secs(30),
-            ..NodeFinderIntervals::default()
-        };
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), intervals).await?;
-        let (session, peer, peer_node_profile) = session_pair()?;
-        let answer = answer_handshake(peer.clone(), peer_node_profile);
-        session_sender.send(SessionStatus::new(session)).await?;
-        tokio::time::timeout(TEST_WATCHDOG, answer).await??;
-        let status = wait_for_session(&task).await?;
-
-        // 自分が sender しかいないので、hop が 1 なら中継先が無い。hop 0 なら中継もしない。
-        let key = asset_key(1);
-        let announcement = NodeMessage::AnnounceLocations {
-            locations: HashMap::from([(
-                key.clone(),
-                AnnounceLocation {
-                    hops: 0,
-                    node_profiles: vec![Arc::new(node_profile())],
-                },
-            )]),
-        };
-        peer.sender.lock().await.send_message_with::<NodeMessageCodec>(&announcement).await?;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-
-        let locations = task.location_cache.lock().get(&key).to_vec();
-        assert_eq!(locations.len(), 1, "a zero-hop advertisement is kept but not relayed");
-        assert!(status.outbox.capacity() > 0);
-
-        task.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn the_hop_limit_is_enforced_on_receive() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let intervals = NodeFinderIntervals {
-            communicate: Duration::from_secs(30),
-            ..NodeFinderIntervals::default()
-        };
-        let (task, session_sender) = create_task_communicator(dir.path().to_str().unwrap(), intervals).await?;
-        let (session, peer, peer_node_profile) = session_pair()?;
-        let answer = answer_handshake(peer.clone(), peer_node_profile);
-        session_sender.send(SessionStatus::new(session)).await?;
-        tokio::time::timeout(TEST_WATCHDOG, answer).await??;
-
-        // 上限を超える hop は wire の段階で拒否され、Session が閉じる
+    async fn an_announcement_above_the_hop_limit_closes_the_session() -> TestResult {
+        let fixture = Fixture::with_long_cycle().await?;
+        let peer = fixture.connect().await?;
         let bytes = crate::generated::axus::node::NodeMessage::AnnounceLocations {
             locations: [(
                 (*asset_key(1)).clone(),
@@ -874,18 +743,8 @@ mod tests {
         }
         .export()?;
         peer.sender.lock().await.send(Bytes::from(bytes)).await?;
-
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            loop {
-                match peer.receiver.lock().await.recv().await {
-                    Ok(_) => continue,
-                    Err(_) => break,
-                }
-            }
-        })
-        .await?;
-
-        task.shutdown().await;
+        wait_closed(&peer).await?;
+        fixture.task.shutdown().await;
         Ok(())
     }
 }

@@ -56,10 +56,12 @@ mod tests {
         model::omni_addr::OmniAddr,
     };
 
+    use crate::test_support::TestNodeProfile;
+
     use super::*;
 
     fn known(id: u8, addrs: &[u8]) -> KnownNode {
-        let profile = NodeProfile::random_for_test(vec![OmniAddr::new("addr")]);
+        let profile = TestNodeProfile::random(vec![OmniAddr::new("addr")]);
         // The XOR distance uses the node ID, which is derived from the public key, so the test builds the entry around that key.
         let _ = (id, addrs);
         KnownNode {
@@ -84,7 +86,7 @@ mod tests {
 
     #[test]
     fn closeness_follows_the_byte_order_of_kadex() {
-        // 距離は A = [1, 0]、B = [0, 1]。バイト列の辞書順では B が近いが、Kadex は末尾バイトから読むので A が近い
+        // The distances are A = [1, 0] and B = [0, 1]. B is closer in byte order, but Kadex reads from the last byte, so A is closer.
         let target = [0u8, 0];
         let a = [1u8, 0];
         let b = [0u8, 1];

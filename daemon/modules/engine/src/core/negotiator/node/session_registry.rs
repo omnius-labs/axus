@@ -59,10 +59,6 @@ impl SessionRegistry {
         }
     }
 
-    pub async fn len(&self) -> usize {
-        self.sessions.read().await.len()
-    }
-
     pub async fn count_by_handshake_type(&self, handshake_type: &SessionHandshakeType) -> usize {
         self.sessions
             .read()
@@ -137,7 +133,7 @@ mod tests {
 
     #[tokio::test]
     async fn register_replaces_a_session_when_the_preferred_one_arrives_later() -> TestResult {
-        // SMALL 側から見ると、優先する Session は Connected である
+        // SMALL prefers the Session that it dialed itself, which is the Connected one.
         let registry = SessionRegistry::new();
         let existing = session_status(SessionHandshakeType::Accepted)?;
         let preferred = session_status(SessionHandshakeType::Connected)?;
@@ -147,14 +143,14 @@ mod tests {
 
         assert!(existing.cancellation_token.is_cancelled());
         assert!(!preferred.cancellation_token.is_cancelled());
-        assert_eq!(registry.len().await, 1);
+        assert_eq!(registry.ids().await.len(), 1);
 
         Ok(())
     }
 
     #[tokio::test]
     async fn register_rejects_a_session_when_the_preferred_one_is_already_registered() -> TestResult {
-        // SMALL 側から見ると、優先する Session は Connected である
+        // SMALL prefers the Session that it dialed itself, which is the Connected one.
         let registry = SessionRegistry::new();
         let preferred = session_status(SessionHandshakeType::Connected)?;
         let late = session_status(SessionHandshakeType::Accepted)?;
@@ -163,7 +159,7 @@ mod tests {
         assert_eq!(registry.register(SMALL, LARGE, &late).await, Registration::Rejected);
 
         assert!(!preferred.cancellation_token.is_cancelled());
-        assert_eq!(registry.len().await, 1);
+        assert_eq!(registry.ids().await.len(), 1);
 
         Ok(())
     }
@@ -178,10 +174,10 @@ mod tests {
         registry.register(SMALL, LARGE, &replacing).await;
 
         registry.unregister(LARGE, &replaced).await;
-        assert_eq!(registry.len().await, 1);
+        assert_eq!(registry.ids().await.len(), 1);
 
         registry.unregister(LARGE, &replacing).await;
-        assert_eq!(registry.len().await, 0);
+        assert_eq!(registry.ids().await.len(), 0);
 
         Ok(())
     }

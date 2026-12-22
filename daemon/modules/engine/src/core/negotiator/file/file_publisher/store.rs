@@ -52,15 +52,6 @@ pub struct FilePublisherStore {
     clock: Arc<dyn Clock + Send + Sync>,
     sweep_needed: AtomicBool,
     sweep_notify: Notify,
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    sweep_failures: std::sync::atomic::AtomicUsize,
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    delete_failures: std::sync::atomic::AtomicUsize,
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    commit_pause: Mutex<Option<(bool, Arc<Notify>)>>,
 }
 
 impl FilePublisherStore {
@@ -75,15 +66,6 @@ impl FilePublisherStore {
             clock,
             sweep_needed: AtomicBool::new(false),
             sweep_notify: Notify::new(),
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            sweep_failures: std::sync::atomic::AtomicUsize::new(0),
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            delete_failures: std::sync::atomic::AtomicUsize::new(0),
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            commit_pause: Mutex::new(None),
         });
         {
             let _guard = store.lock.lock().await;
@@ -448,15 +430,6 @@ impl FilePublisherStore {
     }
 
     async fn delete_prefix(&self, prefix: &str) -> Result<()> {
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        if self
-            .delete_failures
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| count.checked_sub(1))
-            .is_ok()
-        {
-            return Err(Error::new(ErrorKind::IoError).with_message("injected block deletion failure"));
-        }
         self.blocks_storage.delete_bulk(&self.keys_with_prefix(prefix)?).await
     }
 
@@ -477,11 +450,6 @@ impl FilePublisherStore {
     async fn sweep_locked(&self) -> Result<()> {
         // 参照をすべて読めた後にだけ、同じ mutex 内で key を削除する。
         let (roots, ids) = self.repo.get_block_references().await?;
-        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-        #[cfg(test)]
-        if self.sweep_failures.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| count.checked_sub(1)).is_ok() {
-            return Err(Error::new(ErrorKind::IoError).with_message("injected sweep deletion failure"));
-        }
         self.blocks_storage
             .shrink(move |key| {
                 let Ok(key) = std::str::from_utf8(key) else {
@@ -566,13 +534,7 @@ impl FilePublisherStore {
                     )
                 })
                 .collect();
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            self.interrupt_block_commit(false).await;
             self.blocks_storage.rename_keys(&renames, &deletions).await?;
-            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-            #[cfg(test)]
-            self.interrupt_block_commit(true).await;
             let committed_blocks: Vec<_> = blocks
                 .iter()
                 .map(|block| PublishedCommittedBlock {
@@ -607,31 +569,6 @@ impl FilePublisherStore {
             result?;
         }
         Ok(())
-    }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    fn pause_block_commit(&self, after_commit: bool) -> Arc<Notify> {
-        let reached = Arc::new(Notify::new());
-        *self.commit_pause.lock() = Some((after_commit, reached.clone()));
-        reached
-    }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    async fn interrupt_block_commit(&self, after_commit: bool) {
-        let reached = {
-            let mut pause = self.commit_pause.lock();
-            if pause.as_ref().is_some_and(|(after, _)| *after == after_commit) {
-                pause.take().map(|(_, reached)| reached)
-            } else {
-                None
-            }
-        };
-        if let Some(reached) = reached {
-            reached.notify_one();
-            std::future::pending::<()>().await;
-        }
     }
 
     pub async fn read_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Option<Bytes>> {
@@ -674,13 +611,70 @@ mod tests {
     use std::{sync::Arc, time::Duration};
     use testresult::TestResult;
 
-    use crate::test_support::TEST_WATCHDOG;
+    use crate::test_support::{RecordingSleeper, TEST_WATCHDOG};
 
-    fn dependencies() -> (Arc<Mutex<dyn TsidProvider + Send + Sync>>, Arc<dyn Clock + Send + Sync>) {
-        (
-            Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8))),
-            Arc::new(ClockUtc),
-        )
+    /// A state directory that a test can open more than once.
+    struct Fixture {
+        dir: tempfile::TempDir,
+        ids: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
+        clock: Arc<dyn Clock + Send + Sync>,
+    }
+
+    impl Fixture {
+        fn new() -> TestResult<Self> {
+            Ok(Self {
+                dir: tempfile::tempdir()?,
+                ids: Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8))),
+                clock: Arc::new(ClockUtc),
+            })
+        }
+
+        fn path(&self) -> &Path {
+            self.dir.path()
+        }
+
+        async fn open(&self) -> Result<Arc<FilePublisherStore>> {
+            FilePublisherStore::open(self.path(), self.ids.clone(), self.clock.clone()).await
+        }
+
+        async fn publisher(&self) -> Result<Arc<FilePublisher>> {
+            FilePublisher::new(self.path(), self.ids.clone(), self.clock.clone(), Arc::new(SleeperImpl)).await
+        }
+
+        /// Connects to the database of the store from outside, to put it in a state that the store does not produce itself.
+        async fn database(&self) -> TestResult<sqlx::SqliteConnection> {
+            use sqlx::Connection as _;
+            let options = sqlx::sqlite::SqliteConnectOptions::new().filename(self.path().join("repo").join("sqlite.db"));
+            Ok(sqlx::SqliteConnection::connect_with(&options).await?)
+        }
+
+        /// Makes every sweep fail before it deletes anything, because it cannot read the references.
+        async fn hide_references(&self) -> TestResult {
+            sqlx::raw_sql("ALTER TABLE committed_files RENAME TO hidden_files")
+                .execute(&mut self.database().await?)
+                .await?;
+            Ok(())
+        }
+
+        /// Makes the next COMMIT that records a committed file fail. A deferred foreign key lets every INSERT before it pass.
+        async fn reject_commits(&self) -> TestResult {
+            sqlx::raw_sql("CREATE TABLE commit_parent (id INTEGER PRIMARY KEY); CREATE TABLE commit_failure (id INTEGER REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER reject_commit AFTER INSERT ON committed_files BEGIN INSERT INTO commit_failure VALUES (1); END;")
+                .execute(&mut self.database().await?)
+                .await?;
+            Ok(())
+        }
+
+        async fn accept_commits(&self) -> TestResult {
+            sqlx::raw_sql("DROP TRIGGER reject_commit").execute(&mut self.database().await?).await?;
+            Ok(())
+        }
+
+        async fn restore_references(&self) -> TestResult {
+            sqlx::raw_sql("ALTER TABLE hidden_files RENAME TO committed_files")
+                .execute(&mut self.database().await?)
+                .await?;
+            Ok(())
+        }
     }
 
     async fn commit_dummy(store: &FilePublisherStore, id: &str) -> TestResult<OmniHash> {
@@ -741,18 +735,170 @@ mod tests {
         Ok(keys)
     }
 
-    async fn reject_metadata_commit(store: &FilePublisherStore) -> TestResult {
-        // 遅延外部 key 制約で INSERT を通し、SQLite の COMMIT 自体を失敗させる。
-        sqlx::raw_sql("CREATE TABLE commit_parent (id INTEGER PRIMARY KEY); CREATE TABLE commit_failure (id INTEGER REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER reject_commit AFTER INSERT ON committed_files BEGIN INSERT INTO commit_failure VALUES (1); END;")
-            .execute(store.repo.test_db()).await?;
+    #[tokio::test]
+    async fn a_failed_metadata_commit_deletes_the_moved_blocks_and_allows_a_retry() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let id = store.import("source", "a", 256, None, 0).await?;
+        let (file, root, blocks) = stage_blocks(&store, &id).await?;
+        fixture.reject_commits().await?;
+
+        let error = store.commit(&file, &root, &blocks).await.unwrap_err();
+
+        assert!(std::error::Error::source(&error).unwrap().to_string().contains("FOREIGN KEY constraint failed"));
+        assert!(stored_keys(&store)?.is_empty());
+        assert!(store.get_published_root_hashes().await?.is_empty());
+        assert!(!store.needs_sweep());
+        fixture.accept_commits().await?;
+        store.fail(&id, "commit failed").await?;
+        let retry = store.import("source", "a", 256, None, 0).await?;
+        let (file, root, blocks) = stage_blocks(&store, &retry).await?;
+        assert!(store.commit(&file, &root, &blocks).await?);
+        Ok(())
+    }
+
+    // Blocks of a published file that are deleted here are lost for good.
+    #[tokio::test]
+    async fn a_failure_after_a_commit_keeps_the_committed_blocks() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let first = store.import("source", "a", 256, None, 0).await?;
+        let (file, root, blocks) = stage_blocks(&store, &first).await?;
+        assert!(store.commit(&file, &root, &blocks).await?);
+        let committed = stored_keys(&store)?;
+        assert_eq!(committed.len(), 3);
+
+        store.fail(&first, "late failure").await?;
+        store.cleanup_blocks(&first).await?;
+        assert_eq!(stored_keys(&store)?, committed);
+
+        // The second file has the same content, so its failed commit sweeps while the blocks are in use.
+        let second = store.import("source", "b", 256, None, 0).await?;
+        let (file, _, blocks) = stage_blocks(&store, &second).await?;
+        fixture.reject_commits().await?;
+        assert!(store.commit(&file, &root, &blocks).await.is_err());
+        assert!(!store.needs_sweep());
+        assert_eq!(stored_keys(&store)?, committed);
+        assert_eq!(store.get_published_root_hashes().await?, [root]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_sweep_that_cannot_read_the_references_deletes_nothing_until_it_can() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        store.blocks_storage.put_value("U/missing/block", Bytes::from_static(b"value"), true).await?;
+        store.blocks_storage.put_value("C/missing/block", Bytes::from_static(b"value"), true).await?;
+        let keys = stored_keys(&store)?;
+
+        fixture.hide_references().await?;
+        assert!(store.sweep().await.is_err());
+        assert!(store.needs_sweep());
+        assert_eq!(stored_keys(&store)?, keys);
+
+        fixture.restore_references().await?;
+        store.sweep().await?;
+        assert!(!store.needs_sweep());
+        assert!(stored_keys(&store)?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_late_cleanup_of_a_failed_import_keeps_the_blocks_of_its_retry() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let id = store.import("source", "a", 256, None, 0).await?;
+        stage_blocks(&store, &id).await?;
+        store.fail(&id, "failed").await?;
+        let retry = store.import("source", "a", 256, None, 0).await?;
+        assert_ne!(retry, id);
+        let (file, root, blocks) = stage_blocks(&store, &retry).await?;
+
+        store.cleanup_blocks(&id).await?;
+        store.sweep().await?;
+
+        assert_eq!(stored_keys(&store)?.len(), 3);
+        assert!(store.commit(&file, &root, &blocks).await?);
+        assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")));
+        Ok(())
+    }
+
+    // A commit moves the blocks first and records the file second, so a crash leaves one of these states.
+    #[tokio::test]
+    async fn reopen_after_an_interrupted_commit_starts_over_and_after_a_commit_keeps_it() -> TestResult {
+        #[derive(Debug, PartialEq)]
+        enum Interrupted {
+            BeforeTheMove,
+            AfterTheMove,
+            AfterTheCommit,
+        }
+        for interrupted in [Interrupted::BeforeTheMove, Interrupted::AfterTheMove, Interrupted::AfterTheCommit] {
+            let fixture = Fixture::new()?;
+            let store = fixture.open().await?;
+            let id = store.import("source", "a", 256, None, 0).await?;
+            let (file, root, blocks) = stage_blocks(&store, &id).await?;
+            match interrupted {
+                Interrupted::BeforeTheMove => {}
+                Interrupted::AfterTheMove => {
+                    let hashes: HashSet<_> = blocks.iter().map(|block| &block.block_hash).collect();
+                    let renames: Vec<_> = hashes
+                        .into_iter()
+                        .map(|hash| (util::gen_uncommitted_block_path(&id, hash), util::gen_committed_block_path(&root, hash)))
+                        .collect();
+                    store.blocks_storage.rename_keys(&renames, &[]).await?;
+                }
+                Interrupted::AfterTheCommit => assert!(store.commit(&file, &root, &blocks).await?),
+            }
+            drop(store);
+
+            let store = fixture.open().await?;
+            let next = if interrupted == Interrupted::AfterTheCommit {
+                assert_eq!(stored_keys(&store)?.len(), 3, "{interrupted:?}");
+                store.import("source", "a", 256, None, 0).await?
+            } else {
+                assert!(stored_keys(&store)?.is_empty(), "{interrupted:?}");
+                assert!(store.get_published_root_hashes().await?.is_empty(), "{interrupted:?}");
+                id
+            };
+            let (file, root, blocks) = stage_blocks(&store, &next).await?;
+            assert!(store.commit(&file, &root, &blocks).await?, "{interrupted:?}");
+            assert_eq!(stored_keys(&store)?.len(), 3, "{interrupted:?}");
+            assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")), "{interrupted:?}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_encoder_retries_a_sweep_with_backoff() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        fixture.hide_references().await?;
+        assert!(store.sweep().await.is_err());
+
+        let sleeper = Arc::new(RecordingSleeper::new());
+        let task = TaskEncoder::new(store.clone(), fixture.clock.clone(), sleeper.clone()).await?;
+        for count in 1..=3 {
+            sleeper.wait_count(count).await?;
+            if count == 3 {
+                fixture.restore_references().await?;
+            }
+            sleeper.resume_one();
+        }
+        tokio::time::timeout(TEST_WATCHDOG, async {
+            while store.needs_sweep() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        task.shutdown().await;
+        assert_eq!(sleeper.durations(), [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]);
         Ok(())
     }
 
     #[tokio::test]
     async fn import_rejects_a_block_size_over_the_maximum_block_length() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         assert_eq!(
             store.import("source", "a", MAX_BLOCK_LENGTH + 1, None, 0).await.unwrap_err().kind(),
             &ErrorKind::InvalidFormat
@@ -764,9 +910,8 @@ mod tests {
 
     #[tokio::test]
     async fn rename_failure_keeps_active_blocks_and_sweeps_orphans() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let shared = store.import("shared", "shared", 256, None, 0).await?;
         let shared_root = commit_dummy(&store, &shared).await?;
         let id = store.import("source", "a", 256, None, 0).await?;
@@ -788,74 +933,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metadata_commit_failure_sweeps_moved_blocks() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        let id = store.import("source", "a", 256, None, 0).await?;
-        let (file, root, blocks) = stage_blocks(&store, &id).await?;
-        reject_metadata_commit(&store).await?;
-        let error = store.commit(&file, &root, &blocks).await.unwrap_err();
-        assert!(std::error::Error::source(&error).unwrap().to_string().contains("FOREIGN KEY constraint failed"));
-        assert!(stored_keys(&store)?.is_empty());
-        assert!(!store.repo.contains_committed_file(&root).await?);
-        assert!(!store.repo.contains_committed_block(&root, &root).await?);
-        assert!(store.repo.find_uncommitted_file_by_id(&id).await?.is_some());
-        assert!(!store.needs_sweep());
-        sqlx::query("DROP TRIGGER reject_commit").execute(store.repo.test_db()).await?;
-        store.fail(&id, "commit failed").await?;
-        let retry = store.import("source", "a", 256, None, 0).await?;
-        assert_ne!(retry, id);
-        let (file, next_root, blocks) = stage_blocks(&store, &retry).await?;
-        assert_eq!(next_root, root);
-        assert!(store.commit(&file, &root, &blocks).await?);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn uncertain_metadata_commit_preserves_shared_root() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        let id = store.import("source", "a", 256, None, 0).await?;
-        let (file, root, blocks) = stage_blocks(&store, &id).await?;
-        store.repo.fail_after_commit();
-        assert!(store.commit(&file, &root, &blocks).await.is_err());
-        assert!(store.repo.contains_committed_file(&root).await?);
-        let committed_keys = stored_keys(&store)?;
-        assert_eq!(committed_keys.len(), 3);
-        store.fail(&id, "late failure").await?;
-        store.cleanup_blocks(&id).await?;
-        let second = store.import("source", "b", 256, None, 0).await?;
-        let (file, _, blocks) = stage_blocks(&store, &second).await?;
-        store.repo.fail_after_commit();
-        assert!(store.commit(&file, &root, &blocks).await.is_err());
-        assert_eq!(stored_keys(&store)?, committed_keys);
-        assert_eq!(store.repo.get_committed_files().await?.len(), 2);
-        store.sweep().await?;
-        assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")));
-        store.remove(&root, "a").await?;
-        assert_eq!(stored_keys(&store)?, committed_keys);
-        store.remove(&root, "b").await?;
-        assert!(stored_keys(&store)?.is_empty());
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn duplicate_hashes_share_blocks_and_preserve_each_index() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let first = store.import("source", "a", 256, None, 0).await?;
         let (file, root, blocks) = stage_blocks(&store, &first).await?;
         store.blocks_storage.put_value(format!("C/{root}/stale"), Bytes::from_static(b"stale"), true).await?;
         assert!(store.commit(&file, &root, &blocks).await?);
         assert_eq!(stored_keys(&store)?.len(), 3);
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM committed_blocks").fetch_one(store.repo.test_db()).await?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM committed_blocks")
+            .fetch_one(&mut fixture.database().await?)
+            .await?;
         assert_eq!(count, 4);
         let second = store.import("source", "a", 512, Some("ignored"), 1).await?;
         let file = store.claim(&second).await?.unwrap();
-        // 共有する root の block を上書きしないことも確認する。
+        // The block of the shared root is not overwritten either.
         let block = PublishedUncommittedBlock {
             file_id: second.clone(),
             block_hash: root.clone(),
@@ -868,7 +960,9 @@ mod tests {
         assert_eq!(store.repo.get_committed_files().await?.len(), 1);
         assert_eq!(store.repo.get_committed_files().await?[0].block_size, 256);
         assert_eq!(stored_keys(&store)?.len(), 3);
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM committed_blocks").fetch_one(store.repo.test_db()).await?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM committed_blocks")
+            .fetch_one(&mut fixture.database().await?)
+            .await?;
         assert_eq!(count, 4);
         assert!(store.repo.find_uncommitted_file_by_id(&second).await?.is_none());
         Ok(())
@@ -876,9 +970,8 @@ mod tests {
 
     #[tokio::test]
     async fn sweep_uses_current_references_and_keeps_pending_and_processing() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let shared = store.import("shared", "shared", 256, None, 0).await?;
         let root = commit_dummy(&store, &shared).await?;
         let pending = store.import("pending", "pending", 256, None, 0).await?;
@@ -902,78 +995,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unreadable_sqlite_sweep_deletes_nothing() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        store.blocks_storage.put_value("U/missing/block", Bytes::from_static(b"value"), true).await?;
-        store.blocks_storage.put_value("C/missing/block", Bytes::from_static(b"value"), true).await?;
-        let keys = stored_keys(&store)?;
-        store.repo.test_db().close().await;
-        assert!(store.sweep().await.is_err());
-        assert!(store.needs_sweep());
-        assert_eq!(stored_keys(&store)?, keys);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn later_commit_replaces_orphans_before_delayed_sweep() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        let id = store.import("source", "a", 256, None, 0).await?;
-        let (file, root, blocks) = stage_blocks(&store, &id).await?;
-        reject_metadata_commit(&store).await?;
-        store.sweep_failures.store(1, Ordering::Relaxed);
-        assert!(store.commit(&file, &root, &blocks).await.is_err());
-        assert!(store.needs_sweep());
-        assert_eq!(stored_keys(&store)?.len(), 3);
-        sqlx::query("DROP TRIGGER reject_commit").execute(store.repo.test_db()).await?;
-        let next = store.import("source", "b", 256, None, 0).await?;
-        let (file, _, blocks) = stage_blocks(&store, &next).await?;
-        assert!(store.commit(&file, &root, &blocks).await?);
-        store.sweep().await?;
-        assert_eq!(stored_keys(&store)?.len(), 3);
-        assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn cancel_and_remove_retry_failed_block_deletions() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        let id = store.import("source", "a", 256, None, 0).await?;
-        stage_blocks(&store, &id).await?;
-        store.cancel(&id).await?;
-        store.delete_failures.store(1, Ordering::Relaxed);
-        store.sweep_failures.store(2, Ordering::Relaxed);
-        assert!(store.cleanup_blocks(&id).await.is_err());
-        assert!(store.needs_sweep());
-        assert!(store.sweep().await.is_err());
-        assert_eq!(stored_keys(&store)?.len(), 3);
-        store.sweep().await?;
-        assert!(stored_keys(&store)?.is_empty());
-        let next = store.import("source", "a", 256, None, 0).await?;
-        let root = commit_dummy(&store, &next).await?;
-        store.delete_failures.store(1, Ordering::Relaxed);
-        store.sweep_failures.store(1, Ordering::Relaxed);
-        assert!(store.remove(&root, "a").await.is_err());
-        assert!(store.needs_sweep());
-        assert_eq!(stored_keys(&store)?.len(), 1);
-        let next = store.import("source", "a", 256, None, 0).await?;
-        assert_eq!(commit_dummy(&store, &next).await?, root);
-        store.sweep().await?;
-        assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"block")));
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn commit_accepts_a_library_file_that_did_not_change() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        let source = dir.path().join("library.bin");
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let source = fixture.path().join("library.bin");
         tokio::fs::write(&source, b"before").await?;
         let file = import_library_file(&store, &source).await?;
         commit_claimed(&store, &file).await?;
@@ -982,10 +1007,9 @@ mod tests {
 
     #[tokio::test]
     async fn commit_rejects_a_library_file_that_changed_during_the_import() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        let source = dir.path().join("library.bin");
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let source = fixture.path().join("library.bin");
         tokio::fs::write(&source, b"before").await?;
         let file = import_library_file(&store, &source).await?;
         tokio::fs::write(&source, b"after the change").await?;
@@ -1002,139 +1026,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_reimport_new_id_survives_late_cleanup() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        let id = store.import("source", "a", 256, None, 0).await?;
-        stage_blocks(&store, &id).await?;
-        store.fail(&id, "failed").await?;
-        store.delete_failures.store(1, Ordering::Relaxed);
-        store.sweep_failures.store(1, Ordering::Relaxed);
-        let retry = store.import("source", "a", 256, None, 0).await?;
-        assert_ne!(retry, id);
-        assert!(store.needs_sweep());
-        let (file, root, blocks) = stage_blocks(&store, &retry).await?;
-        store.cleanup_blocks(&id).await?;
-        assert_eq!(stored_keys(&store)?.len(), 3);
-        store.sweep().await?;
-        assert_eq!(stored_keys(&store)?.len(), 3);
-        assert!(store.commit(&file, &root, &blocks).await?);
-        assert!(stored_keys(&store)?.iter().all(|key| key.starts_with("C/")));
-        assert!(store.repo.find_uncommitted_file_by_id(&id).await?.is_none());
-        assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")));
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn reopen_at_each_commit_boundary_recovers_and_republishes() -> TestResult {
-        for boundary in 0..4 {
-            let dir = tempfile::tempdir()?;
-            let (ids, clock) = dependencies();
-            let store = FilePublisherStore::open(dir.path(), ids.clone(), clock.clone()).await?;
-            let id = store.import("source", "a", 256, None, 0).await?;
-            let (file, root, blocks) = stage_blocks(&store, &id).await?;
-            let reached = match boundary {
-                0 => store.pause_block_commit(false),
-                1 => store.pause_block_commit(true),
-                2 => store.repo.pause_commit(false),
-                3 => store.repo.pause_commit(true),
-                _ => unreachable!(),
-            };
-            let running_store = store.clone();
-            let committing_root = root.clone();
-            let handle = tokio::spawn(async move { running_store.commit(&file, &committing_root, &blocks).await });
-            tokio::time::timeout(TEST_WATCHDOG, reached.notified()).await?;
-            handle.abort();
-            assert!(handle.await.unwrap_err().is_cancelled());
-            drop(store);
-            let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-            let next = if boundary == 3 {
-                assert!(store.repo.find_uncommitted_file_by_id(&id).await?.is_none());
-                assert_eq!(stored_keys(&store)?.len(), 3);
-                assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")));
-                store.import("source", "a", 256, None, 0).await?
-            } else {
-                assert!(stored_keys(&store)?.is_empty());
-                assert!(store.repo.find_uncommitted_file_by_id(&id).await?.unwrap().status == PublishedUncommittedFileStatus::Pending);
-                assert!(store.repo.find_uncommitted_blocks_by_file_id(&id).await?.is_empty());
-                assert!(store.get_published_root_hashes().await?.is_empty());
-                id
-            };
-            let (file, next_root, blocks) = stage_blocks(&store, &next).await?;
-            assert_eq!(next_root, root);
-            assert!(store.commit(&file, &root, &blocks).await?);
-            assert_eq!(stored_keys(&store)?.len(), 3);
-            assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")));
-        }
-        Ok(())
-    }
-
-    struct RecordingSleeper {
-        delays: Mutex<Vec<Duration>>,
-    }
-
-    #[async_trait::async_trait]
-    impl omnius_core_base::sleeper::Sleeper for RecordingSleeper {
-        async fn sleep(&self, delay: Duration) {
-            self.delays.lock().push(delay);
-            tokio::task::yield_now().await;
-        }
-    }
-
-    #[tokio::test]
-    async fn encoder_retries_sweep_with_increasing_delays() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock.clone()).await?;
-        let id = store.import("source", "a", 256, None, 0).await?;
-        stage_blocks(&store, &id).await?;
-        store.cancel(&id).await?;
-        store.delete_failures.store(1, Ordering::Relaxed);
-        store.sweep_failures.store(4, Ordering::Relaxed);
-        assert!(store.cleanup_blocks(&id).await.is_err());
-        let sleeper = Arc::new(RecordingSleeper { delays: Mutex::new(Vec::new()) });
-        let task = TaskEncoder::new(store.clone(), clock, sleeper.clone()).await?;
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            while store.needs_sweep() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await?;
-        task.shutdown().await;
-        assert_eq!(*sleeper.delays.lock(), vec![Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]);
-        assert!(stored_keys(&store)?.is_empty());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn reopen_recovers_after_repeated_sweep_failures() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids.clone(), clock.clone()).await?;
-        let id = store.import("source", "a", 256, None, 0).await?;
-        let (file, root, blocks) = stage_blocks(&store, &id).await?;
-        reject_metadata_commit(&store).await?;
-        store.sweep_failures.store(3, Ordering::Relaxed);
-        assert!(store.commit(&file, &root, &blocks).await.is_err());
-        assert!(store.sweep().await.is_err());
-        assert!(store.sweep().await.is_err());
-        assert_eq!(stored_keys(&store)?.len(), 3);
-        sqlx::query("DROP TRIGGER reject_commit").execute(store.repo.test_db()).await?;
-        drop(store);
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        assert!(stored_keys(&store)?.is_empty());
-        assert!(!store.needs_sweep());
-        let (file, _, blocks) = stage_blocks(&store, &id).await?;
-        assert!(store.commit(&file, &root, &blocks).await?);
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn reimport_after_commit_cancel_and_failure() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let first = store.import("source", "a", 256, None, 0).await?;
         assert_eq!(store.import("source", "a", 256, None, 0).await.unwrap_err().kind(), &ErrorKind::AlreadyExists);
         let root = commit_dummy(&store, &first).await?;
@@ -1166,9 +1060,8 @@ mod tests {
 
     #[tokio::test]
     async fn remove_preserves_shared_root_until_last_name() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
         let first = store.import("source", "a", 256, None, 0).await?;
         let root = commit_dummy(&store, &first).await?;
         let second = store.import("source", "b", 256, None, 0).await?;
@@ -1178,19 +1071,17 @@ mod tests {
         assert_eq!(store.repo.get_committed_files().await?.len(), 1);
         store.remove(&root, "b").await?;
         assert!(store.read_block(&root, &root).await?.is_none());
-        assert!(!store.repo.contains_committed_block(&root, &root).await?);
+        assert_eq!(store.repo.contains_committed_blocks(&root, std::slice::from_ref(&root)).await?, [false]);
         assert!(store.get_published_root_hashes().await?.is_empty());
         Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn interrupted_commit_recovers_and_republishes() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let state = dir.path().join("publisher");
-        let source = dir.path().join("source");
+        let fixture = Fixture::new()?;
+        let source = fixture.path().join("source");
         tokio::fs::write(&source, b"content").await?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(&state, ids.clone(), clock.clone()).await?;
+        let store = fixture.open().await?;
         let id = store.import(source.to_str().unwrap(), "source", 256, None, 0).await?;
         store.claim(&id).await?;
         let leaf = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"content");
@@ -1216,15 +1107,15 @@ mod tests {
         // Stop after one rename, before SQLite records the committed file.
         store
             .blocks_storage
-            .rename_key(util::gen_uncommitted_block_path(&id, &root), util::gen_committed_block_path(&root, &root), false)
+            .rename_keys(&[(util::gen_uncommitted_block_path(&id, &root), util::gen_committed_block_path(&root, &root))], &[])
             .await?;
         drop(store);
-        let store = FilePublisherStore::open(&state, ids.clone(), clock.clone()).await?;
+        let store = fixture.open().await?;
         assert!(store.blocks_storage.get_keys()?.next().is_none());
         assert!(store.repo.find_uncommitted_blocks_by_file_id(&id).await?.is_empty());
         assert!(store.repo.find_uncommitted_file_by_id(&id).await?.unwrap().status == PublishedUncommittedFileStatus::Pending);
         drop(store);
-        let publisher = FilePublisher::new(&state, ids, clock, Arc::new(SleeperImpl)).await?;
+        let publisher = fixture.publisher().await?;
         tokio::time::timeout(TEST_WATCHDOG, async {
             while publisher.get_published_root_hashes().await?.is_empty() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1239,11 +1130,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn cancel_during_encode_cleans_own_blocks() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let source = dir.path().join("source");
+        let fixture = Fixture::new()?;
+        let source = fixture.path().join("source");
         tokio::fs::write(&source, vec![42; 1024 * 1024]).await?;
-        let (ids, clock) = dependencies();
-        let publisher = FilePublisher::new(&dir.path().join("publisher"), ids, clock, Arc::new(SleeperImpl)).await?;
+        let publisher = fixture.publisher().await?;
         let id = publisher.import(source.to_str().unwrap(), "source", 256, None, 0).await?;
         tokio::time::timeout(TEST_WATCHDOG, async {
             while publisher.store.repo.find_uncommitted_blocks_by_file_id(&id).await?.is_empty() {
@@ -1267,10 +1157,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn failed_import_uses_new_id_and_wakes_encoder() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let source = dir.path().join("source");
-        let (ids, clock) = dependencies();
-        let publisher = FilePublisher::new(&dir.path().join("publisher"), ids, clock, Arc::new(SleeperImpl)).await?;
+        let fixture = Fixture::new()?;
+        let source = fixture.path().join("source");
+        let publisher = fixture.publisher().await?;
         let id = publisher.import(source.to_str().unwrap(), "source", 256, None, 0).await?;
         tokio::time::timeout(TEST_WATCHDOG, async {
             loop {
@@ -1298,10 +1187,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_publication_is_created_before_its_content_and_follows_the_offsets() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (ids, clock) = dependencies();
-        let store = FilePublisherStore::open(dir.path(), ids, clock).await?;
-        let staging = dir.path().join("uploads");
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let staging = fixture.path().join("uploads");
         let file = store.create_publication(&staging, "a.bin", 4, 256, None, 0).await?;
         assert_eq!(file.status, PublishedUncommittedFileStatus::Receiving);
         assert_eq!(

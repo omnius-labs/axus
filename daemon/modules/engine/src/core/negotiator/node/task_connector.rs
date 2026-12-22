@@ -213,6 +213,7 @@ mod tests {
         },
         model::NodeProfile,
         prelude::*,
+        test_support::TestNodeProfile,
     };
 
     use super::{DialedPeers, NodeFinderIntervals, NodeFinderOption, NodeFinderRepo, SessionRegistry, TaskConnector};
@@ -293,7 +294,7 @@ mod tests {
         let answering_signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "answering")?);
         let tcp_accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("127.0.0.1".parse()?, 0), false).await?;
         let addrs = tcp_accepter.get_advertised_addrs().await?;
-        let session_accepter = SessionAccepter::new(
+        let session_accepter = SessionAccepter::new_with_limits(
             Arc::new(tcp_accepter),
             answering_signer,
             clock.clone(),
@@ -301,6 +302,7 @@ mod tests {
             rng.clone(),
             &[SessionType::NodeFinder],
             SessionOption::default(),
+            &[],
         )
         .await;
 
@@ -360,7 +362,7 @@ mod tests {
         let peer_signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "peer")?);
         let tcp_accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("127.0.0.1".parse()?, 0), false).await?;
         let addrs = tcp_accepter.get_advertised_addrs().await?;
-        let session_accepter = SessionAccepter::new(
+        let session_accepter = SessionAccepter::new_with_limits(
             Arc::new(tcp_accepter),
             peer_signer.clone(),
             clock.clone(),
@@ -368,6 +370,7 @@ mod tests {
             rng.clone(),
             &[SessionType::NodeFinder],
             SessionOption::default(),
+            &[],
         )
         .await;
 
@@ -454,7 +457,7 @@ mod tests {
     }
 
     fn node_profile(port: u16) -> NodeProfile {
-        NodeProfile::random_for_test(vec![OmniAddr::create_tcp("127.0.0.1".parse().unwrap(), port)])
+        TestNodeProfile::random(vec![OmniAddr::create_tcp("127.0.0.1".parse().unwrap(), port)])
     }
 
     #[derive(Default)]

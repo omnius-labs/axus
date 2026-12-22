@@ -42,13 +42,8 @@ impl DaemonState {
         Self::build(conf, option).await
     }
 
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub async fn for_test(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
-        Self::build(conf, option).await
-    }
-
-    async fn build(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
+    /// Opens the state with an option that does not come from the configuration alone.
+    pub(crate) async fn build(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
         let state_dir = conf.core.state_dir.clone();
         tokio::fs::create_dir_all(&state_dir).await?;
         tokio::fs::create_dir_all(state_dir.join("uploads")).await?;
@@ -97,13 +92,10 @@ mod tests {
 
     use super::*;
 
-    #[tokio::test]
-    async fn new_builds_axus_service_and_shuts_down_test() -> TestResult {
-        let state_dir = tempfile::tempdir()?;
-
-        let conf = DaemonConfig {
+    fn config(state_dir: &std::path::Path) -> DaemonConfig {
+        DaemonConfig {
             core: CoreConfig {
-                state_dir: state_dir.path().to_path_buf(),
+                state_dir: state_dir.to_path_buf(),
             },
             api: ApiConfig {
                 listen_addr: "127.0.0.1:0".to_string(),
@@ -120,83 +112,30 @@ mod tests {
                 json: false,
             },
             storage: StorageConfig {
-                download_dir: state_dir.path().join("downloads"),
+                download_dir: state_dir.join("downloads"),
                 library_roots: vec![],
             },
             web: WebConfig { dir: None, insecure_cookie: true },
-        };
+        }
+    }
 
-        let state = DaemonState::new(conf).await?;
+    #[tokio::test]
+    async fn a_valid_configuration_starts_and_shuts_down() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let state = DaemonState::new(config(dir.path())).await?;
         state.shutdown().await;
-
         Ok(())
     }
 
     #[tokio::test]
-    async fn new_fails_when_p2p_listen_addr_is_invalid_test() -> TestResult {
-        let state_dir = tempfile::tempdir()?;
-
-        let conf = DaemonConfig {
-            core: CoreConfig {
-                state_dir: state_dir.path().to_path_buf(),
-            },
-            api: ApiConfig {
-                listen_addr: "127.0.0.1:0".to_string(),
-                max_upload_size: 0,
-            },
-            p2p: P2pConfig {
-                listen_addr: "not-an-addr".to_string(),
-                advertise_addrs: vec![],
-                use_upnp: false,
-                bootstrap_nodes: vec![],
-            },
-            logging: LoggingConfig {
-                level: "info".to_string(),
-                json: false,
-            },
-            storage: StorageConfig {
-                download_dir: state_dir.path().join("downloads"),
-                library_roots: vec![],
-            },
-            web: WebConfig { dir: None, insecure_cookie: true },
-        };
-
-        assert!(DaemonState::new(conf).await.is_err());
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn new_fails_when_bootstrap_node_is_invalid_test() -> TestResult {
-        let state_dir = tempfile::tempdir()?;
-
-        let conf = DaemonConfig {
-            core: CoreConfig {
-                state_dir: state_dir.path().to_path_buf(),
-            },
-            api: ApiConfig {
-                listen_addr: "127.0.0.1:0".to_string(),
-                max_upload_size: 0,
-            },
-            p2p: P2pConfig {
-                listen_addr: "127.0.0.1:0".to_string(),
-                advertise_addrs: vec![],
-                use_upnp: false,
-                bootstrap_nodes: vec!["axus:node/not-a-node-profile".to_string()],
-            },
-            logging: LoggingConfig {
-                level: "info".to_string(),
-                json: false,
-            },
-            storage: StorageConfig {
-                download_dir: state_dir.path().join("downloads"),
-                library_roots: vec![],
-            },
-            web: WebConfig { dir: None, insecure_cookie: true },
-        };
-
-        assert!(DaemonState::new(conf).await.is_err());
-
+    async fn an_invalid_p2p_configuration_does_not_start() -> TestResult {
+        for (listen_addr, bootstrap_nodes) in [("not-an-addr", vec![]), ("127.0.0.1:0", vec!["axus:node/not-a-node-profile".to_string()])] {
+            let dir = tempfile::tempdir()?;
+            let mut conf = config(dir.path());
+            conf.p2p.listen_addr = listen_addr.to_string();
+            conf.p2p.bootstrap_nodes = bootstrap_nodes.clone();
+            assert!(DaemonState::new(conf).await.is_err(), "{listen_addr} {bootstrap_nodes:?}");
+        }
         Ok(())
     }
 }

@@ -53,10 +53,12 @@ mod tests {
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
     use testresult::TestResult;
 
+    use crate::test_support::TestNodeProfile;
+
     use super::*;
 
     fn profile(name: &str) -> Arc<NodeProfile> {
-        Arc::new(NodeProfile::random_for_test(vec![OmniAddr::new(name)]))
+        Arc::new(TestNodeProfile::random(vec![OmniAddr::new(name)]))
     }
 
     #[tokio::test]

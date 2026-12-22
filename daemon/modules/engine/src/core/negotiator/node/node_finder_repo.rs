@@ -292,16 +292,22 @@ mod tests {
     use crate::{
         model::NodeProfile,
         protocol::{MessageCodec as _, NodeProfileCodec},
+        test_support::TestNodeProfile,
     };
 
     use super::NodeFinderRepo;
 
-    #[tokio::test]
-    async fn connections_use_durable_pragmas() -> TestResult {
+    async fn create_repo() -> TestResult<(tempfile::TempDir, Arc<FakeClockUtc>, NodeFinderRepo)> {
         let dir = tempfile::tempdir()?;
         let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
-        let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock).await?;
-        // 同時に確保して、pool が新しく開く connection も確認する。
+        let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?;
+        Ok((dir, clock, repo))
+    }
+
+    #[tokio::test]
+    async fn connections_use_durable_pragmas() -> TestResult {
+        let (_dir, _, repo) = create_repo().await?;
+        // Held at the same time, so the pool opens new connections as well.
         let mut connections = Vec::new();
         for _ in 0..3 {
             connections.push(repo.db.acquire().await?);
@@ -323,10 +329,8 @@ mod tests {
     #[tokio::test]
     async fn invalid_stored_profiles_are_skipped_without_deleting_rows() -> TestResult {
         use crate::{generated::axus::model as wire, protocol::uri::UriConverter};
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
-        let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock).await?;
-        let valid = NodeProfile::random_for_test(vec![OmniAddr::new("addr")]);
+        let (_dir, _, repo) = create_repo().await?;
+        let valid = TestNodeProfile::random(vec![OmniAddr::new("addr")]);
         repo.insert_or_update_node_profiles(&[&valid]).await?;
 
         let unsigned = UriConverter::encode(
@@ -341,7 +345,7 @@ mod tests {
             "node",
             &wire::NodeProfile {
                 signature: vec![0; 64],
-                ..NodeProfileCodec::to_wire(&NodeProfile::random_for_test(vec![]))
+                ..NodeProfileCodec::to_wire(&TestNodeProfile::random(vec![]))
             },
         )?;
         for (node_id, uri) in [(vec![2u8], unsigned), (vec![3u8], forged)] {
@@ -361,14 +365,12 @@ mod tests {
 
     #[tokio::test]
     async fn newer_profile_replaces_the_stored_profile_of_the_same_node() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
-        let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock).await?;
+        let (_dir, _, repo) = create_repo().await?;
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?;
         let at = |seconds: i64| Timestamp::from_second(seconds).unwrap();
         let first = NodeProfile::sign(&signer, vec![OmniAddr::new("old")], at(100))?;
         let second = NodeProfile::sign(&signer, vec![OmniAddr::new("new")], at(200))?;
-        let other = NodeProfile::random_for_test(vec![OmniAddr::new("other")]);
+        let other = TestNodeProfile::random(vec![OmniAddr::new("other")]);
 
         repo.insert_or_update_node_profiles(&[&first, &other]).await?;
         repo.mark_reachable(second.id()).await?;
@@ -383,9 +385,7 @@ mod tests {
 
     #[tokio::test]
     async fn older_or_equal_profile_does_not_replace_the_stored_profile() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
-        let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock).await?;
+        let (_dir, _, repo) = create_repo().await?;
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?;
         let at = |seconds: i64| Timestamp::from_second(seconds).unwrap();
         let current = NodeProfile::sign(&signer, vec![OmniAddr::new("current")], at(200))?;
@@ -401,16 +401,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_entry_seen_longest_ago_is_evicted_first() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
-        let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?;
-        let profiles: Vec<NodeProfile> = (0..3).map(|_| NodeProfile::random_for_test(vec![OmniAddr::new("test")])).collect();
+        let (_dir, clock, repo) = create_repo().await?;
+        let profiles: Vec<NodeProfile> = (0..3).map(|_| TestNodeProfile::random(vec![OmniAddr::new("test")])).collect();
         for profile in &profiles {
             repo.insert_or_update_node_profiles(&[profile]).await?;
             clock.advance(std::time::Duration::from_secs(10));
         }
 
-        // 2 番目の node だけ、最後に到達できた時刻を新しくする
+        // Only the second node was reached recently.
         repo.mark_reachable(profiles[1].id()).await?;
         repo.shrink(2).await?;
 
@@ -422,16 +420,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_profile_seen_only_through_gossip_is_evicted_before_a_reached_one() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
-        let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?;
+        let (_dir, clock, repo) = create_repo().await?;
 
-        // 先に到達済みの node、後から gossip だけで知った node
-        let reached = NodeProfile::random_for_test(vec![OmniAddr::new("reached")]);
+        let reached = TestNodeProfile::random(vec![OmniAddr::new("reached")]);
         repo.insert_or_update_node_profiles(&[&reached]).await?;
         repo.mark_reachable(reached.id()).await?;
         clock.advance(std::time::Duration::from_secs(10));
-        let gossiped = NodeProfile::random_for_test(vec![OmniAddr::new("gossiped")]);
+        let gossiped = TestNodeProfile::random(vec![OmniAddr::new("gossiped")]);
         repo.insert_or_update_node_profiles(&[&gossiped]).await?;
 
         let stored = repo.fetch_node_profiles().await?;
@@ -447,10 +442,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_dial_delays_the_next_attempt() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
-        let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?;
-        let profile = NodeProfile::random_for_test(vec![OmniAddr::new("test")]);
+        let (_dir, clock, repo) = create_repo().await?;
+        let profile = TestNodeProfile::random(vec![OmniAddr::new("test")]);
         repo.insert_or_update_node_profiles(&[&profile]).await?;
 
         let known = repo.fetch_node_profiles().await?.remove(0);
@@ -473,35 +466,6 @@ mod tests {
         let known = repo.fetch_node_profiles().await?.remove(0);
         assert!(known.is_due(clock.now()), "reaching the node clears the failure count");
         assert_eq!(known.fail_count, 0);
-        Ok(())
-    }
-
-    #[tokio::test]
-    pub async fn simple_test() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().as_os_str().to_str().unwrap();
-
-        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>().unwrap()));
-        let repo = NodeFinderRepo::new(path, clock).await?;
-
-        let vs: Vec<NodeProfile> = vec![
-            NodeProfile::random_for_test(vec![OmniAddr::new("test")]),
-            NodeProfile::random_for_test(vec![OmniAddr::new("test")]),
-        ];
-        let vs_ref: Vec<&NodeProfile> = vs.iter().collect();
-        repo.insert_or_update_node_profiles(&vs_ref).await?;
-
-        let res: Vec<NodeProfile> = repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect();
-        assert_eq!(res, vs);
-
-        repo.shrink(1).await?;
-        let res: Vec<NodeProfile> = repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect();
-        assert_eq!(res, vs.into_iter().skip(1).collect::<Vec<_>>());
-
-        repo.shrink(0).await?;
-        let res = repo.fetch_node_profiles().await?;
-        assert!(res.is_empty());
-
         Ok(())
     }
 }

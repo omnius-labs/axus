@@ -1,11 +1,17 @@
 use std::{io, path::Path};
 
+/// Moves the temporary output of a subscription to its destination.
+pub trait OutputPlacement: Send + Sync {
+    /// Renames `source` to `destination`, and fails without a change when `destination` has an entry.
+    fn rename(&self, source: &Path, destination: &Path) -> io::Result<()>;
+}
+
 /// 購読の一時出力を、既存 entry を置き換えずに配置する。
 pub struct OutputPublication;
 
-impl OutputPublication {
+impl OutputPlacement for OutputPublication {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub fn rename(source: &Path, destination: &Path) -> io::Result<()> {
+    fn rename(&self, source: &Path, destination: &Path) -> io::Result<()> {
         use std::{ffi::CString, os::unix::ffi::OsStrExt as _};
         let source = CString::new(source.as_os_str().as_bytes())?;
         let destination = CString::new(destination.as_os_str().as_bytes())?;
@@ -21,7 +27,7 @@ impl OutputPublication {
     }
 
     #[cfg(target_os = "windows")]
-    pub fn rename(source: &Path, destination: &Path) -> io::Result<()> {
+    fn rename(&self, source: &Path, destination: &Path) -> io::Result<()> {
         use std::os::windows::ffi::OsStrExt as _;
         use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
         let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -35,7 +41,9 @@ impl OutputPublication {
         }
         Ok(())
     }
+}
 
+impl OutputPublication {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn sync_directory(directory: &Path) -> io::Result<()> {
         std::fs::File::open(directory)?.sync_all()
@@ -97,12 +105,12 @@ mod tests {
         let source = dir.path().join("source");
         let destination = dir.path().join("destination");
         std::fs::write(&source, b"new")?;
-        OutputPublication::rename(&source, &destination)?;
+        OutputPublication.rename(&source, &destination)?;
         OutputPublication::sync_directory(dir.path())?;
         assert!(!source.exists());
         assert_eq!(std::fs::read(&destination)?, b"new");
         std::fs::write(&source, b"next")?;
-        assert!(OutputPublication::rename(&source, &destination).is_err());
+        assert!(OutputPublication.rename(&source, &destination).is_err());
         assert_eq!(std::fs::read(&source)?, b"next");
         assert_eq!(std::fs::read(&destination)?, b"new");
         Ok(())
@@ -116,7 +124,7 @@ mod tests {
         std::fs::write(&source, b"new")?;
         std::fs::create_dir(&destination)?;
         std::fs::write(destination.join("child"), b"original")?;
-        assert!(OutputPublication::rename(&source, &destination).is_err());
+        assert!(OutputPublication.rename(&source, &destination).is_err());
         assert_eq!(std::fs::read(destination.join("child"))?, b"original");
         assert_eq!(std::fs::read(&source)?, b"new");
         Ok(())
@@ -134,7 +142,7 @@ mod tests {
             let destination = dir.path().join(name);
             let target = if name == "link" { target.clone() } else { dir.path().join("missing") };
             std::os::unix::fs::symlink(&target, &destination)?;
-            assert!(OutputPublication::rename(&source, &destination).is_err());
+            assert!(OutputPublication.rename(&source, &destination).is_err());
             assert_eq!(std::fs::read_link(&destination)?, target);
         }
         assert_eq!(std::fs::read(&source)?, b"new");

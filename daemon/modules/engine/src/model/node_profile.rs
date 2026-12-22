@@ -143,16 +143,6 @@ impl std::hash::Hash for NodeProfile {
     }
 }
 
-// omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-#[cfg(test)]
-impl NodeProfile {
-    /// test 用。新しい鍵で署名した NodeProfile を作る
-    pub(crate) fn random_for_test(addrs: Vec<OmniAddr>) -> Self {
-        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test").unwrap();
-        Self::sign(&signer, addrs, Timestamp::now()).unwrap()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use jiff::Timestamp;
@@ -170,6 +160,7 @@ mod tests {
             tests::{PROFILE_UPDATED_TIME, legacy, legacy_profile, signer},
             uri::UriConverter,
         },
+        test_support::TestNodeProfile,
     };
 
     fn at(seconds: i64) -> Timestamp {
@@ -178,7 +169,7 @@ mod tests {
 
     #[test]
     fn id_is_the_hash_of_the_public_key() {
-        let node_profile = NodeProfile::random_for_test(vec![]);
+        let node_profile = TestNodeProfile::random(vec![]);
         let expected = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, node_profile.public_key()).value;
 
         assert_eq!(node_profile.id(), expected.as_slice());
@@ -187,7 +178,7 @@ mod tests {
 
     #[test]
     fn cached_id_does_not_affect_equality() {
-        let cached = NodeProfile::random_for_test(vec![]);
+        let cached = TestNodeProfile::random(vec![]);
         let fresh = cached.clone();
         let _ = cached.id();
 
@@ -199,7 +190,7 @@ mod tests {
         let public_key = signer().sign(&[])?.public_key;
         let message = NodeProfile::signing_message(&public_key, &[OmniAddr::new("a"), OmniAddr::new("b")], PROFILE_UPDATED_TIME)?;
 
-        // "axus.node-profile.v1\0" の後に、署名を除いた NodeProfile を符号化した bytes が続く
+        // "axus.node-profile.v1\0", followed by the encoded NodeProfile without its signature.
         let expected = format!("617875732e6e6f64652d70726f66696c652e763100a300582c{}018261616162021a6553f100", hex::encode(&public_key));
         assert_eq!(hex::encode(message), expected);
         Ok(())
@@ -218,7 +209,7 @@ mod tests {
     #[test]
     fn verification_rejects_any_changed_field() -> TestResult {
         let profile = NodeProfile::sign(&signer(), vec![OmniAddr::new("a")], at(PROFILE_UPDATED_TIME))?;
-        let other_key = NodeProfile::random_for_test(vec![]).public_key().to_vec();
+        let other_key = TestNodeProfile::random(vec![]).public_key().to_vec();
         let mut flipped = profile.signature().to_vec();
         flipped[0] ^= 1;
 
@@ -276,7 +267,7 @@ mod tests {
 
     #[test]
     fn wire_rejects_an_invalid_signature() -> TestResult {
-        let profile = NodeProfile::random_for_test(vec![]);
+        let profile = TestNodeProfile::random(vec![]);
         let forged = legacy::NodeProfile::new(profile.public_key().to_vec(), vec![], profile.updated_time(), vec![0; 64]);
 
         assert!(matches!(

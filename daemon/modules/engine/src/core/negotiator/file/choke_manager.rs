@@ -43,11 +43,6 @@ impl ChokeManager {
         self.sent.entry(node_id.to_vec()).or_default().push_back((now, bytes));
     }
 
-    #[allow(unused)]
-    pub fn sent_bytes(&self, node_id: &[u8]) -> u64 {
-        self.sent.get(node_id).map_or(0, |entries| entries.iter().map(|(_, bytes)| bytes).sum())
-    }
-
     /// Everything is choked until the first decision, because Sessions start choking the peer.
     pub fn is_choked(&self, node_id: &[u8]) -> bool {
         !self.unchoked.contains(node_id)
@@ -174,21 +169,5 @@ mod tests {
 
         manager.decide(&nodes(8), now + Duration::from_secs(10), &mut rng);
         assert!(!manager.is_choked(&[chosen[0]]));
-    }
-
-    #[test]
-    fn sent_bytes_accumulate_per_node_and_the_record_is_pruned() {
-        let mut manager = manager();
-        let now = Instant::now();
-        manager.record_sent(&[1], 10, now);
-        manager.record_sent(&[1], 5, now);
-
-        assert_eq!(manager.sent_bytes(&[1]), 15);
-        assert_eq!(manager.sent_bytes(&[2]), 0);
-
-        // The decision drops what the period no longer covers, as it does for the received bytes.
-        let mut rng = ChaCha20Rng::seed_from_u64(1);
-        manager.decide(&nodes(1), now + Duration::from_secs(11 * 60), &mut rng);
-        assert_eq!(manager.sent_bytes(&[1]), 0);
     }
 }

@@ -261,21 +261,6 @@ SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
         Ok(res)
     }
 
-    pub async fn find_committed_file_by_root_hash(&self, root_hash: &OmniHash) -> Result<Option<PublishedCommittedFile>> {
-        let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
-            r#"
-SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
-    FROM committed_files
-    WHERE root_hash = ?
-"#,
-        )
-        .bind(root_hash.to_string())
-        .fetch_optional(self.db.as_ref())
-        .await?;
-
-        res.map(|r| r.into()).transpose()
-    }
-
     pub async fn find_committed_file(&self, root_hash: &OmniHash, file_name: &str) -> Result<Option<PublishedCommittedFile>> {
         let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
             r#"
@@ -290,26 +275,6 @@ SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
         .await?;
 
         res.map(|r| r.into()).transpose()
-    }
-
-    pub async fn insert_committed_file(&self, item: &PublishedCommittedFile) -> Result<()> {
-        let row = PublishedCommittedFileRow::from(item)?;
-        sqlx::query(
-            r#"
-INSERT INTO committed_files (root_hash, file_name, block_size, attrs, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
-"#,
-        )
-        .bind(row.root_hash)
-        .bind(row.file_name)
-        .bind(row.block_size)
-        .bind(row.attrs)
-        .bind(row.created_at)
-        .bind(row.updated_at)
-        .execute(self.db.as_ref())
-        .await?;
-
-        Ok(())
     }
 
     /// Which of the hashes belong to a committed file, in one query.
@@ -330,23 +295,6 @@ INSERT INTO committed_files (root_hash, file_name, block_size, attrs, created_at
         let rows: Vec<(String,)> = builder.build_query_as().fetch_all(self.db.as_ref()).await?;
         let found: HashSet<String> = rows.into_iter().map(|(hash,)| hash).collect();
         Ok(block_hashes.iter().map(|block_hash| found.contains(&block_hash.to_string())).collect())
-    }
-
-    pub async fn contains_committed_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<bool> {
-        let (res,): (i64,) = sqlx::query_as(
-            r#"
-SELECT COUNT(1)
-    FROM committed_blocks
-    WHERE root_hash = ? AND block_hash = ?
-    LIMIT 1
-"#,
-        )
-        .bind(root_hash.to_string())
-        .bind(block_hash.to_string())
-        .fetch_one(self.db.as_ref())
-        .await?;
-
-        Ok(res > 0)
     }
 
     async fn insert_publication_record(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, publication_id: &str, file: &PublishedCommittedFile, size: i64) -> Result<()> {
@@ -737,39 +685,6 @@ SELECT publication_id, root_hash, file_name, size, created_at, updated_at
         Ok(count)
     }
 
-    pub async fn contains_uncommitted_block(&self, file_id: &str, block_hash: &OmniHash) -> Result<bool> {
-        let (res,): (i64,) = sqlx::query_as(
-            r#"
-SELECT COUNT(1)
-    FROM uncommitted_blocks
-    WHERE file_id = ? AND block_hash = ?
-    LIMIT 1
-"#,
-        )
-        .bind(file_id)
-        .bind(block_hash.to_string())
-        .fetch_one(self.db.as_ref())
-        .await?;
-
-        Ok(res > 0)
-    }
-
-    pub async fn get_uncommitted_blocks(&self, limit: i64) -> Result<Vec<PublishedUncommittedBlock>> {
-        let res: Vec<PublishedUncommittedBlockRow> = sqlx::query_as(
-            r#"
-SELECT file_id, block_hash, rank, `index`
-    FROM uncommitted_blocks
-    LIMIT ?
-"#,
-        )
-        .bind(limit)
-        .fetch_all(self.db.as_ref())
-        .await?;
-
-        let res: Vec<PublishedUncommittedBlock> = res.into_iter().filter_map(|r| r.into().ok()).collect();
-        Ok(res)
-    }
-
     pub async fn find_uncommitted_blocks_by_file_id(&self, file_id: &str) -> Result<Vec<PublishedUncommittedBlock>> {
         let res: Vec<PublishedUncommittedBlockRow> = sqlx::query_as(
             r#"
@@ -1054,11 +969,11 @@ mod tests {
         repo.insert_uncommitted_file(&uncommitted_file("new", "b", now)).await?;
         assert!(repo.replace_failed_file("old", &replacement).await.is_err());
         assert!(repo.contains_uncommitted_file("old").await?);
-        assert!(repo.contains_uncommitted_block("old", &block.block_hash).await?);
+        assert_eq!(repo.find_uncommitted_blocks_by_file_id("old").await?.len(), 1);
         repo.delete_uncommitted_file("new").await?;
         assert!(repo.replace_failed_file("old", &replacement).await?);
         assert!(!repo.contains_uncommitted_file("old").await?);
-        assert!(!repo.contains_uncommitted_block("old", &block.block_hash).await?);
+        assert!(repo.find_uncommitted_blocks_by_file_id("old").await?.is_empty());
         assert!(repo.find_uncommitted_file_by_id("new").await?.unwrap().status == PublishedUncommittedFileStatus::Pending);
         Ok(())
     }
@@ -1109,11 +1024,9 @@ mod tests {
         };
         repo.insert_or_ignore_uncommitted_block(&block).await?;
         repo.insert_or_ignore_uncommitted_block(&block).await?;
-        assert!(repo.contains_uncommitted_block("1", &block.block_hash).await?);
-        assert_eq!(repo.get_uncommitted_blocks(10).await?.len(), 1);
         assert_eq!(repo.find_uncommitted_blocks_by_file_id("1").await?.len(), 1);
         repo.delete_uncommitted_blocks(std::slice::from_ref(&block)).await?;
-        assert!(!repo.contains_uncommitted_block("1", &block.block_hash).await?);
+        assert!(repo.find_uncommitted_blocks_by_file_id("1").await?.is_empty());
 
         repo.update_uncommitted_file_status("1", &PublishedUncommittedFileStatus::Pending, &PublishedUncommittedFileStatus::Processing)
             .await?;
@@ -1156,8 +1069,8 @@ mod tests {
         assert!(!repo.contains_uncommitted_file("1").await?);
         assert!(repo.find_uncommitted_blocks_by_file_id("1").await?.is_empty());
         assert!(repo.contains_committed_file(&root_hash).await?);
-        assert!(repo.contains_committed_block(&root_hash, &root_hash).await?);
-        let found = repo.find_committed_file_by_root_hash(&root_hash).await?.unwrap();
+        assert_eq!(repo.contains_committed_blocks(&root_hash, std::slice::from_ref(&root_hash)).await?, [true]);
+        let found = repo.find_committed_file(&root_hash, "a.txt").await?.unwrap();
         assert_eq!(found.file_name, "a.txt");
         assert_eq!(found.attrs.as_deref(), Some("attrs"));
 
@@ -1165,8 +1078,7 @@ mod tests {
         repo.commit_file_without_blocks(&committed_file(&root_hash, "b.txt", now), "2", 0).await?;
         assert!(!repo.contains_uncommitted_file("2").await?);
 
-        repo.insert_committed_file(&committed_file(&hash(b"other"), "c.txt", now)).await?;
-        assert_eq!(repo.get_committed_files().await?.len(), 3);
+        assert_eq!(repo.get_committed_files().await?.len(), 2);
 
         Ok(())
     }

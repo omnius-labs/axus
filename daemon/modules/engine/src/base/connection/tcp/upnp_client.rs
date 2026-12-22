@@ -76,32 +76,6 @@ impl UpnpClient {
         Err(Error::new(ErrorKind::UpnpError).with_message("failed to delete port mapping"))
     }
 
-    #[allow(unused)]
-    pub async fn get_generic_port_mapping_entry(index: i32) -> Result<HashMap<String, String>> {
-        for urn in URNS.iter() {
-            let name = "GetGenericPortMappingEntry";
-            let args = format!(
-                r#"\
-<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-<s:Body>
-  <u:{name} xmlns:u="{urn}">
-   <NewPortMappingIndex>{index}</NewPortMappingIndex>
-  </u:{name}>
-</s:Body>
-/s:Envelope>
-"#
-            );
-
-            let res = Self::action(urn, name, args.as_str()).await;
-            if res.is_err() {
-                continue;
-            }
-            return Ok(res.unwrap());
-        }
-
-        Err(Error::new(ErrorKind::UpnpError).with_message("failed to get generic port mapping"))
-    }
-
     pub async fn get_external_ip_address() -> Result<HashMap<String, String>> {
         for urn in URNS.iter() {
             let name = "GetExternalIPAddress";
@@ -147,43 +121,5 @@ impl UpnpClient {
         }
 
         Err(Error::new(ErrorKind::UpnpError).with_message(format!("failed to UPnP action: {name}")))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    #[ignore]
-    async fn add_port_mapping_test() {
-        let res = UpnpClient::add_port_mapping("TCP", 10000, 10000, "axus-daemon-rs-test").await;
-        println!("{res:?}");
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn delete_port_mapping_test() {
-        let res = UpnpClient::delete_port_mapping("TCP", 10000).await;
-        println!("{res:?}");
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn get_generic_port_mapping_entry_test() {
-        for i in 0..5 {
-            let res = UpnpClient::get_generic_port_mapping_entry(i).await;
-            if res.is_err() {
-                return;
-            }
-            println!("{res:?}");
-        }
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn get_external_ip_address_test() {
-        let res = UpnpClient::get_external_ip_address().await;
-        println!("{res:?}");
     }
 }

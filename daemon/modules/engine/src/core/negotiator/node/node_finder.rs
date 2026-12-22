@@ -133,11 +133,6 @@ impl NodeFinder {
     }
 
     #[allow(unused)]
-    pub async fn get_session_count(&self) -> usize {
-        self.sessions.len().await
-    }
-
-    #[allow(unused)]
     pub fn my_node_profile(&self) -> NodeProfile {
         self.my_node_profile.lock().clone()
     }
@@ -295,5 +290,189 @@ impl Shutdown for NodeFinder {
         }
 
         self.session_accepter.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use jiff::Timestamp;
+    use rand::{
+        SeedableRng as _,
+        rngs::{ChaCha20Rng, SysRng},
+    };
+    use rand_core::UnwrapErr;
+    use testresult::TestResult;
+
+    use omnius_core_base::{clock::ClockUtc, sleeper::SleeperImpl};
+    use omnius_core_omnikit::{
+        generated::{
+            omni_hash::{OmniHash, OmniHashAlgorithmType},
+            omni_sign::{OmniSignType, OmniSigner},
+        },
+        model::omni_addr::OmniAddr,
+    };
+
+    use crate::{
+        base::connection::{ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+        core::session::model::{SessionOption, SessionType},
+        test_support::Watchdog,
+    };
+
+    use super::*;
+
+    /// A node whose address is already open, so its profile can be given to other nodes before it starts.
+    struct Endpoint {
+        tcp_accepter: ConnectionTcpAccepterImpl,
+        signer: Arc<OmniSigner>,
+        profile: NodeProfile,
+    }
+
+    impl Endpoint {
+        async fn open() -> TestResult<Self> {
+            let tcp_accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("127.0.0.1".parse()?, 0), false).await?;
+            let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
+            let profile = NodeProfile::sign(&signer, tcp_accepter.get_advertised_addrs().await?, Timestamp::now())?;
+            Ok(Self { tcp_accepter, signer, profile })
+        }
+
+        async fn start(self, bootstrap: &[&NodeProfile]) -> TestResult<TestNode> {
+            let dir = tempfile::tempdir()?;
+            let state_dir = dir.path().to_str().unwrap();
+            let clock = Arc::new(ClockUtc);
+            let sleeper = Arc::new(SleeperImpl);
+            let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
+            let repo = NodeFinderRepo::new(state_dir, clock.clone()).await?;
+            repo.insert_or_update_node_profiles(bootstrap).await?;
+            let session_accepter = SessionAccepter::new_with_limits(
+                Arc::new(self.tcp_accepter),
+                self.signer.clone(),
+                clock.clone(),
+                sleeper.clone(),
+                rng.clone(),
+                &[SessionType::NodeFinder],
+                SessionOption::default(),
+                &[],
+            )
+            .await;
+            let proxy = TcpProxyOption {
+                typ: TcpProxyType::None,
+                addr: None,
+            };
+            let session_connector = SessionConnector::new(
+                Arc::new(ConnectionTcpConnectorImpl::new(proxy).await?),
+                self.signer,
+                clock.clone(),
+                rng.clone(),
+                SessionOption::default(),
+            );
+            let session_accepter = Arc::new(session_accepter);
+            let finder = NodeFinder::new(
+                self.profile,
+                Arc::new(session_connector),
+                session_accepter.clone(),
+                Arc::new(repo),
+                Arc::new(NodeProfileFetcherImpl::new(&[])),
+                clock,
+                sleeper,
+                rng,
+                NodeFinderOption {
+                    state_dir: state_dir.to_string(),
+                    max_connected_session_count: 8,
+                    max_accepted_session_count: 8,
+                    intervals: NodeFinderIntervals {
+                        connect: Duration::from_millis(100),
+                        compute: Duration::from_millis(100),
+                        // The peer has three cycles to answer the handshake, which has to outlast the wait of its accept worker of one second.
+                        communicate: Duration::from_millis(500),
+                        lookup: Duration::from_millis(100),
+                    },
+                },
+            )
+            .await?;
+            Ok(TestNode {
+                finder,
+                session_accepter,
+                _dir: dir,
+            })
+        }
+    }
+
+    struct TestNode {
+        finder: NodeFinder,
+        session_accepter: Arc<SessionAccepter>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl TestNode {
+        async fn peers(&self) -> HashSet<Vec<u8>> {
+            self.finder.sessions.ids().await.into_iter().collect()
+        }
+
+        async fn shutdown(&self) {
+            self.finder.shutdown().await;
+            self.session_accepter.shutdown().await;
+        }
+    }
+
+    // Dialing each other is a race: each side has to close the same one of the two Sessions.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn nodes_that_dial_each_other_keep_one_session() -> TestResult {
+        // The order of the dials depends on the timing of the start, so the test starts several pairs.
+        for _ in 0..5 {
+            let (a, b) = (Endpoint::open().await?, Endpoint::open().await?);
+            let (a_profile, b_profile) = (a.profile.clone(), b.profile.clone());
+            let (a_bootstrap, b_bootstrap) = ([&b_profile], [&a_profile]);
+            let (a, b) = tokio::try_join!(a.start(&a_bootstrap), b.start(&b_bootstrap))?;
+
+            Watchdog::wait_for("a Session on both nodes", || async { a.peers().await.len() == 1 && b.peers().await.len() == 1 }).await?;
+            // The Session that stays has to outlive the one that is closed.
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!((a.peers().await.len(), b.peers().await.len()), (1, 1));
+            }
+            tokio::join!(a.shutdown(), b.shutdown());
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_node_finds_and_dials_an_owner_that_only_another_node_knows() -> TestResult {
+        let (hub, owner, seeker) = (Endpoint::open().await?, Endpoint::open().await?, Endpoint::open().await?);
+        let (hub_profile, owner_profile) = (hub.profile.clone(), owner.profile.clone());
+        let hub = hub.start(&[]).await?;
+        let owner = owner.start(&[&hub_profile]).await?;
+        let seeker = seeker.start(&[&hub_profile]).await?;
+
+        // A node sends its wants and its advertisements only to nodes that are closer to the key, so the key is that of the hub.
+        let asset_key = AssetKey {
+            typ: "test".to_string(),
+            hash: OmniHash {
+                typ: OmniHashAlgorithmType::Sha3_256,
+                value: hub_profile.id().to_vec(),
+            },
+        };
+        let _push = owner.finder.listen_push_asset_keys({
+            let asset_key = asset_key.clone();
+            move |_| vec![asset_key.clone()]
+        });
+        let _want = seeker.finder.listen_want_asset_keys({
+            let asset_key = asset_key.clone();
+            move |_| vec![asset_key.clone()]
+        });
+
+        Watchdog::wait_for("the location of the owner", || async {
+            !seeker.finder.find_node_profile(&asset_key).await.unwrap().is_empty()
+        })
+        .await?;
+        let found = seeker.finder.find_node_profile(&asset_key).await?;
+        assert!(found.iter().all(|profile| **profile == owner_profile));
+
+        let expected = HashSet::from([hub_profile.id().to_vec(), owner_profile.id().to_vec()]);
+        Watchdog::wait_for("a Session with the hub and the owner", || async { seeker.peers().await == expected }).await?;
+
+        tokio::join!(seeker.shutdown(), owner.shutdown(), hub.shutdown());
+        Ok(())
     }
 }

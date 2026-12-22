@@ -49,6 +49,7 @@ struct QueuedSession {
 }
 
 impl SessionAccepter {
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub async fn new(
         tcp_accepter: Arc<dyn ConnectionTcpAccepter + Send + Sync>,
@@ -109,6 +110,7 @@ impl SessionAccepter {
         }
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub fn accept_limit(&self, typ: &SessionType) -> Option<Arc<Semaphore>> {
         self.accept_limits.get(typ).cloned()

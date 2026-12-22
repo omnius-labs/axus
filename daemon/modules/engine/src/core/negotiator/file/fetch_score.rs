@@ -268,6 +268,7 @@ mod tests {
     }
 }
 
+// omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
 #[cfg(test)]
 impl FetchScore {
     /// The nodes still recorded, for the test that checks a departed node is forgotten.

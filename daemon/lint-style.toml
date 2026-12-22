@@ -1,4 +1,4 @@
-# Paths excluded from checking. Corresponds to the table in "1.2 Scope" of docs/coding/rust.md.
+# Paths excluded from the check: other repositories and generated code. The rules are in refs/core-rs/docs/coding/rust/.
 exclude = [
   "refs",
   "entrypoints/interface",

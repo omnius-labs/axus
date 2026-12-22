@@ -69,6 +69,7 @@ pub struct ProfileExchanger {
 }
 
 impl ProfileExchanger {
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn new(

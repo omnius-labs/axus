@@ -71,11 +71,13 @@ impl LocationCache {
         }
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub fn profile_count(&self) -> usize {
         self.profile_count

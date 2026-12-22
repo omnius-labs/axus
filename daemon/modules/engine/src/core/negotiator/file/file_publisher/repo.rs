@@ -16,8 +16,10 @@ use super::*;
 pub struct FilePublisherRepo {
     db: Arc<SqlitePool>,
     clock: Arc<dyn Clock + Send + Sync>,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     commit_pause: parking_lot::Mutex<Option<(bool, Arc<tokio::sync::Notify>)>>,
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     fail_after_commit: std::sync::atomic::AtomicBool,
 }
@@ -44,8 +46,10 @@ impl FilePublisherRepo {
         Ok(Self {
             db,
             clock,
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             commit_pause: parking_lot::Mutex::new(None),
+            // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
             #[cfg(test)]
             fail_after_commit: std::sync::atomic::AtomicBool::new(false),
         })
@@ -175,11 +179,13 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
         Ok((roots.into_iter().collect(), ids.into_iter().collect()))
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub(super) fn test_db(&self) -> &SqlitePool {
         &self.db
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub(super) fn pause_commit(&self, after_commit: bool) -> Arc<tokio::sync::Notify> {
         let reached = Arc::new(tokio::sync::Notify::new());
@@ -187,6 +193,7 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
         reached
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     async fn interrupt_commit(&self, after_commit: bool) {
         let reached = {
@@ -203,6 +210,7 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
         }
     }
 
+    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
     #[cfg(test)]
     pub(super) fn fail_after_commit(&self) {
         self.fail_after_commit.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -478,9 +486,11 @@ DELETE FROM uncommitted_blocks
         .execute(&mut *tx)
         .await?;
 
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         self.interrupt_commit(false).await;
         tx.commit().await?;
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         {
             self.interrupt_commit(true).await;
@@ -533,9 +543,11 @@ DELETE FROM uncommitted_blocks
         .execute(&mut *tx)
         .await?;
 
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         self.interrupt_commit(false).await;
         tx.commit().await?;
+        // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
         #[cfg(test)]
         {
             self.interrupt_commit(true).await;

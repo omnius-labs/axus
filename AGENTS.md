@@ -2,8 +2,9 @@
 
 This repository is English-based. Write documentation, comments, and commit messages in English.
 
-Read [docs/coding/rust.md](./docs/coding/rust.md) before changing Rust.
-The canonical copy of that document lives in core-rs. If you change chapters 2 to 4, update core-rs at the same time.
+Read [structure.md](./daemon/refs/core-rs/docs/coding/rust/structure.md) before changing Rust, and [testing.md](./daemon/refs/core-rs/docs/coding/rust/testing.md) before adding or changing tests.
+Both are in the core-rs submodule, so run `git submodule update --init` if they are missing, and change them in core-rs.
+They apply to the crates that `daemon/lint-style.toml` does not exclude.
 
 Verify with the following commands.
 

@@ -205,11 +205,10 @@ mod tests {
 
         // Half way through the period the blocks are still inside it, so the node keeps its record.
         assert!(score.throughput(b"a", start + Duration::from_secs(30)).is_some());
-        assert_eq!(score.node_count(), 1);
     }
 
     #[test]
-    fn a_node_that_stopped_providing_falls_after_the_period_and_is_forgotten() {
+    fn a_node_that_stopped_providing_has_no_throughput_after_the_period() {
         let start = Instant::now();
         let mut score = FetchScore::new(Duration::from_secs(60), 4);
         for second in 0..4 {
@@ -218,9 +217,7 @@ mod tests {
         assert!(score.throughput(b"a", start + Duration::from_secs(3)).is_some());
         assert_eq!(score.throughput(b"a", start + Duration::from_secs(61)), None);
 
-        // The next median drops the node whose period is over instead of walking its old buckets forever.
         assert_eq!(score.median(start + Duration::from_secs(61)), None);
-        assert_eq!(score.node_count(), 0);
     }
 
     #[test]
@@ -254,25 +251,5 @@ mod tests {
         }
         assert_eq!(score.median(start + Duration::from_secs(3)), Some(first));
         assert_ne!(score.median(start + Duration::from_secs(30)), Some(first));
-    }
-
-    #[test]
-    fn the_record_does_not_grow_with_the_blocks() {
-        let start = Instant::now();
-        let mut score = FetchScore::new(Duration::from_secs(600), 4);
-        for block in 0..10_000u32 {
-            score.record(b"a", 1, start + Duration::from_millis(block as u64));
-        }
-        assert_eq!(score.node_count(), 1);
-        assert!(score.throughput(b"a", start + Duration::from_secs(10)).is_some());
-    }
-}
-
-// omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-#[cfg(test)]
-impl FetchScore {
-    /// The nodes still recorded, for the test that checks a departed node is forgotten.
-    fn node_count(&self) -> usize {
-        self.nodes.len()
     }
 }

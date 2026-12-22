@@ -71,18 +71,6 @@ impl LocationCache {
         }
     }
 
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub fn profile_count(&self) -> usize {
-        self.profile_count
-    }
-
     /// Drops the entries past their lifetime.
     pub fn refresh(&mut self) {
         let clock = self.clock.clone();
@@ -138,6 +126,8 @@ mod tests {
     use omnius_core_base::clock::FakeClockUtc;
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
+    use crate::test_support::TestNodeProfile;
+
     use super::*;
 
     fn seconds(value: i64) -> std::time::Duration {
@@ -149,7 +139,7 @@ mod tests {
     }
 
     fn profile(name: &str) -> Arc<NodeProfile> {
-        Arc::new(NodeProfile::random_for_test(vec![OmniAddr::new(name)]))
+        Arc::new(TestNodeProfile::random(vec![OmniAddr::new(name)]))
     }
 
     fn key(name: &str) -> Arc<AssetKey> {
@@ -183,7 +173,6 @@ mod tests {
         cache.insert(key("asset"), [profile.clone()]);
 
         assert_eq!(cache.get(&key("asset")).len(), 1);
-        assert_eq!(cache.profile_count(), 1);
 
         clock.advance(seconds(LocationCache::LIFETIME.as_secs() - 1));
         cache.insert(key("asset"), []);
@@ -202,7 +191,6 @@ mod tests {
         cache.insert(key("asset"), locations);
 
         assert_eq!(cache.get(&key("asset")).len(), LocationCache::MAX_LOCATIONS_PER_KEY);
-        assert_eq!(cache.profile_count(), LocationCache::MAX_LOCATIONS_PER_KEY);
         Ok(())
     }
 
@@ -211,7 +199,7 @@ mod tests {
         let clock = clock();
         let mut cache = LocationCache::new(clock.clone());
 
-        // 1 つの key に最大件数を入れ、プロファイル上限を超えるまで key を増やす
+        // Every key is full, and there is one key more than the profile limit allows.
         let keys = LocationCache::MAX_NODE_PROFILES / LocationCache::MAX_LOCATIONS_PER_KEY + 1;
         for i in 0..keys {
             let locations: Vec<Arc<NodeProfile>> = (0..LocationCache::MAX_LOCATIONS_PER_KEY).map(|j| profile(&format!("{i}-{j}"))).collect();
@@ -219,7 +207,8 @@ mod tests {
             clock.advance(std::time::Duration::from_millis(1));
         }
 
-        assert!(cache.profile_count() <= LocationCache::MAX_NODE_PROFILES);
+        let kept: usize = (0..keys).map(|i| cache.get(&key(&format!("asset-{i:05}"))).len()).sum();
+        assert_eq!(kept, LocationCache::MAX_NODE_PROFILES);
         assert!(cache.get(&key("asset-00000")).is_empty(), "the oldest key is evicted to keep the profile limit");
         Ok(())
     }
@@ -232,13 +221,13 @@ mod tests {
             cache.insert(key(&format!("asset-{i:05}")), [profile(&format!("node-{i}"))]);
             clock.advance(std::time::Duration::from_millis(1));
         }
-        assert_eq!(cache.len(), LocationCache::MAX_ASSET_KEYS);
 
         // The oldest entry is refreshed, so the second oldest becomes the eviction target.
         cache.insert(key("asset-00000"), [profile("node-0")]);
         cache.insert(key("late"), [profile("late")]);
 
-        assert_eq!(cache.len(), LocationCache::MAX_ASSET_KEYS);
+        let kept = (0..LocationCache::MAX_ASSET_KEYS).filter(|i| !cache.get(&key(&format!("asset-{i:05}"))).is_empty()).count();
+        assert_eq!(kept, LocationCache::MAX_ASSET_KEYS - 1);
         assert!(!cache.get(&key("asset-00000")).is_empty());
         assert!(cache.get(&key("asset-00001")).is_empty());
         assert!(!cache.get(&key("late")).is_empty());

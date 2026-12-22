@@ -150,6 +150,7 @@ mod tests {
     use jiff::Timestamp;
     use omnius_core_base::clock::{Clock as _, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
+    use sqlx::Connection as _;
     use testresult::TestResult;
 
     use super::{FetchedProfileReplaceResult, ProfileStore};
@@ -239,8 +240,11 @@ mod tests {
         clock.advance(std::time::Duration::from_secs(10));
         let second = service.create("Second").await?;
         let anonymous = service.active().await?.unwrap();
-        service.repo.deactivate_all().await?;
         drop(service);
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("sqlite.db"));
+        let mut database = sqlx::SqliteConnection::connect_with(&options).await?;
+        sqlx::query("UPDATE profiles SET active = 0").execute(&mut database).await?;
+        database.close().await?;
 
         let reopened = open(dir.path(), &clock).await?;
         assert_eq!(reopened.active().await?, Some(anonymous));

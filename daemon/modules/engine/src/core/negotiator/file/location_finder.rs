@@ -70,6 +70,7 @@ pub struct FixedLocationFinder {
     my_node_id: Vec<u8>,
     locations: Mutex<Vec<Arc<NodeProfile>>>,
     asset_keys: Mutex<Vec<AssetKey>>,
+    find_count: Mutex<usize>,
 }
 
 #[cfg(test)]
@@ -79,7 +80,12 @@ impl FixedLocationFinder {
             my_node_id,
             locations: Mutex::new(Vec::new()),
             asset_keys: Mutex::new(Vec::new()),
+            find_count: Mutex::new(0),
         }
+    }
+
+    pub fn find_count(&self) -> usize {
+        *self.find_count.lock()
     }
 
     pub fn set_locations(&self, node_profiles: Vec<NodeProfile>) {
@@ -103,6 +109,7 @@ impl LocationFinder for FixedLocationFinder {
     }
 
     async fn find(&self, _asset_key: &AssetKey) -> Result<Vec<Arc<NodeProfile>>> {
+        *self.find_count.lock() += 1;
         Ok(self.locations.lock().clone())
     }
 }

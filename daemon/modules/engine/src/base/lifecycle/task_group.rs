@@ -85,24 +85,6 @@ impl TaskGroup {
             }
         }
     }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub async fn wait_for_tasks(&self) {
-        let handles = {
-            let mut state = self.state.lock();
-            std::mem::take(&mut state.handles)
-        };
-        for handle in handles {
-            let _ = handle.await;
-        }
-    }
-
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    pub fn active_task_count(&self) -> usize {
-        self.state.lock().handles.iter().filter(|handle| !handle.is_finished()).count()
-    }
 }
 
 impl Drop for TaskGroup {
@@ -113,16 +95,15 @@ impl Drop for TaskGroup {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
-        time::Duration,
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
     };
 
     use testresult::TestResult;
     use tokio::sync::oneshot;
+
+    use crate::test_support::TEST_WATCHDOG;
 
     use super::TaskGroup;
 
@@ -134,7 +115,7 @@ mod tests {
         let done_in_task = done.clone();
         assert!(group.spawn(async move {
             token.cancelled().await;
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::task::yield_now().await;
             done_in_task.store(true, Ordering::SeqCst);
         }));
 
@@ -157,45 +138,26 @@ mod tests {
         }));
 
         drop(group);
-        tokio::time::timeout(Duration::from_secs(1), rx).await??;
+        tokio::time::timeout(TEST_WATCHDOG, rx).await??;
 
         Ok(())
     }
 
     #[tokio::test]
     async fn concurrent_shutdowns_wait_for_the_same_tasks() -> TestResult {
-        let group = Arc::new(TaskGroup::new());
-        let token = group.token();
-        let (canceled_tx, canceled_rx) = oneshot::channel();
-        let done = Arc::new(AtomicBool::new(false));
-        let done_in_task = done.clone();
+        let group = TaskGroup::new();
+        let (finish, finished) = oneshot::channel::<()>();
         assert!(group.spawn(async move {
-            token.cancelled().await;
-            let _ = canceled_tx.send(());
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            done_in_task.store(true, Ordering::SeqCst);
+            let _ = finished.await;
         }));
 
-        let first = {
-            let group = group.clone();
-            tokio::spawn(async move {
-                group.shutdown().await;
-            })
-        };
-        tokio::time::timeout(Duration::from_secs(1), canceled_rx).await??;
-        let second = {
-            let group = group.clone();
-            tokio::spawn(async move {
-                group.shutdown().await;
-            })
-        };
+        let mut first = std::pin::pin!(group.shutdown());
+        let mut second = std::pin::pin!(group.shutdown());
+        assert!(futures::poll!(first.as_mut()).is_pending());
+        assert!(futures::poll!(second.as_mut()).is_pending(), "a second shutdown returned before the task finished");
 
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        assert!(!second.is_finished(), "a second shutdown returned before the task finished");
-        first.await?;
-        second.await?;
-        assert!(done.load(Ordering::SeqCst));
-
+        finish.send(()).unwrap();
+        tokio::time::timeout(TEST_WATCHDOG, async { tokio::join!(first, second) }).await?;
         Ok(())
     }
 
@@ -210,7 +172,7 @@ mod tests {
         }));
 
         group.cancel();
-        tokio::time::timeout(Duration::from_secs(1), rx).await??;
+        tokio::time::timeout(TEST_WATCHDOG, rx).await??;
         assert!(group.spawn(async {}));
         group.shutdown().await;
 

@@ -3,11 +3,18 @@
 use std::{future::Future, time::Duration};
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use testresult::TestResult;
 use tokio::{sync::Semaphore, time::Instant};
 
 use omnius_core_base::sleeper::Sleeper;
+use omnius_core_omnikit::{
+    generated::omni_sign::{OmniSignType, OmniSigner},
+    model::omni_addr::OmniAddr,
+};
+
+use crate::model::NodeProfile;
 
 /// The safety net of a wait in an integration test. It exists to catch a hang, not to assert speed, so it is far
 /// larger than any operation the tests perform.
@@ -83,5 +90,16 @@ impl RecordingSleeper {
     /// Waits until the code under test has started its `count`-th sleep.
     pub(crate) async fn wait_count(&self, count: usize) -> TestResult {
         Watchdog::wait_for("the next sleep", || async { self.durations.lock().len() >= count }).await
+    }
+}
+
+/// Builds node profiles whose key does not matter to the test.
+pub(crate) struct TestNodeProfile;
+
+impl TestNodeProfile {
+    /// A profile signed with a new key.
+    pub(crate) fn random(addrs: Vec<OmniAddr>) -> NodeProfile {
+        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test").unwrap();
+        NodeProfile::sign(&signer, addrs, Timestamp::now()).unwrap()
     }
 }

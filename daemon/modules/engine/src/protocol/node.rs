@@ -137,10 +137,12 @@ mod tests {
     };
     use testresult::TestResult;
 
+    use crate::test_support::TestNodeProfile;
+
     use super::*;
 
     fn profile() -> Arc<NodeProfile> {
-        Arc::new(NodeProfile::random_for_test(vec![OmniAddr::new("addr")]))
+        Arc::new(TestNodeProfile::random(vec![OmniAddr::new("addr")]))
     }
 
     fn asset_key(value: u8) -> Arc<AssetKey> {
@@ -222,7 +224,7 @@ mod tests {
                 encoder.write_array(max + 1)?;
             }
             let elements_start = bytes.len();
-            // 要素は decode できない null とし、件数だけで拒否することを確かめる
+            // The elements are nulls that cannot be decoded, so only the count can cause the rejection.
             bytes.resize(elements_start + (max + 1) * 2, 0xf6);
             let mut decoder = RocketPackBytesDecoder::new(&bytes);
             let error = NodeMessageCodec::unpack(&mut decoder).unwrap_err();

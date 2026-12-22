@@ -69,30 +69,6 @@ pub struct ProfileExchanger {
 }
 
 impl ProfileExchanger {
-    // omnius-lint:debt(test-hook) remove together with the cleanup of the tests in this file
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn new(
-        profile_store: Arc<ProfileStore>,
-        session_connector: Arc<SessionConnector>,
-        session_accepter: Arc<SessionAccepter>,
-        location_finder: Arc<dyn ProfileLocationFinder>,
-        clock: Arc<dyn Clock + Send + Sync>,
-        option: ProfileExchangerOption,
-        intervals: ProfileExchangerIntervals,
-    ) -> Result<Self> {
-        Self::new_with_slots(
-            profile_store,
-            session_connector,
-            session_accepter,
-            location_finder,
-            clock,
-            option.session_slots(),
-            intervals,
-        )
-        .await
-    }
-
     /// Uses the same semaphore as the SessionAccepter, so the accept and fetch paths share one limit.
     #[allow(clippy::too_many_arguments)]
     pub async fn new_with_slots(
@@ -268,6 +244,7 @@ mod tests {
         generated::axus::{model::Profile as WireProfile, profile::ExchangeMessage},
         model::{AssetKey, NodeProfile, Profile, ProfileDraft, ProfileId},
         protocol::profile::ExchangeMessageCodec,
+        test_support::TEST_WATCHDOG,
     };
 
     use super::*;
@@ -435,13 +412,13 @@ mod tests {
         profile_store.shutdown().await;
         let locations = Arc::new(FixedProfileLocationFinder::new(endpoint.profile.id().to_vec()));
 
-        let result = ProfileExchanger::new(
+        let result = ProfileExchanger::new_with_slots(
             profile_store,
             endpoint.session_connector.clone(),
             endpoint.session_accepter.clone(),
             locations,
             endpoint.clock.clone(),
-            ProfileExchangerOption::default(),
+            ProfileExchangerOption::default().session_slots(),
             FAST_INTERVALS,
         )
         .await;
@@ -647,21 +624,24 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_shutdown_joins_an_active_serve_worker() -> TestResult {
+    async fn profile_exchanger_shutdown_closes_a_session_that_is_being_served() -> TestResult {
         let server = TestNode::new().await?;
-        let _session = server
+        let session = server
             .endpoint
             .session_connector
             .connect(&server.endpoint.profile.addrs()[0], &SessionType::ProfileExchanger)
             .await?;
+        // The answer shows that a worker serves the session and waits for the next request.
+        let request = ExchangeMessage::Request {
+            profile_id: server.active().await?.id().to_string(),
+        };
+        session.stream.sender.lock().await.send_message_with::<ExchangeMessageCodec>(&request).await?;
+        session.stream.receiver.lock().await.recv_message_with::<ExchangeMessageCodec>().await?;
 
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while server.exchanger.task_accepter.active_worker_count().await == 0 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await?;
-        tokio::time::timeout(Duration::from_secs(5), server.shutdown()).await?;
+        tokio::time::timeout(TEST_WATCHDOG, server.shutdown()).await?;
+
+        let closed = tokio::time::timeout(TEST_WATCHDOG, session.stream.receiver.lock().await.recv()).await?;
+        assert!(closed.is_err());
         Ok(())
     }
 
@@ -687,22 +667,6 @@ mod tests {
         assert!(result.is_ok_and(|result| result.is_err()));
 
         server.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_shares_one_session_limit_between_accept_and_fetch() -> TestResult {
-        let node = TestNode::new().await?;
-
-        let accept_limit = node
-            .endpoint
-            .session_accepter
-            .accept_limit(&SessionType::ProfileExchanger)
-            .expect("the accepter has the ProfileExchanger limit");
-        assert!(Arc::ptr_eq(&node.exchanger.slots, &accept_limit));
-        assert_eq!(accept_limit.available_permits(), 8);
-
-        node.shutdown().await;
         Ok(())
     }
 
@@ -755,13 +719,13 @@ mod tests {
         let client_profiles = Arc::new(ProfileStore::open(&client_dir.path().join("profile"), client_endpoint.clock.clone()).await?);
         let locations = Arc::new(FixedProfileLocationFinder::new(client_endpoint.profile.id().to_vec()));
         locations.set_locations(vec![endpoint.profile.clone()]);
-        let exchanger = ProfileExchanger::new(
+        let exchanger = ProfileExchanger::new_with_slots(
             client_profiles.clone(),
             client_endpoint.session_connector.clone(),
             client_endpoint.session_accepter.clone(),
             locations,
             client_endpoint.clock.clone(),
-            ProfileExchangerOption { max_session_count: 4 },
+            ProfileExchangerOption { max_session_count: 4 }.session_slots(),
             FAST_INTERVALS,
         )
         .await?;

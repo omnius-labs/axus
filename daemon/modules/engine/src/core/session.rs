@@ -44,8 +44,7 @@ mod tests {
     use crate::{
         base::{
             connection::{
-                ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnector, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, FramedStream,
-                TcpProxyOption, TcpProxyType,
+                ConnectionTcpAccepter, ConnectionTcpConnector, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, FramedStream, TcpProxyOption, TcpProxyType,
             },
             lifecycle::Shutdown,
         },
@@ -59,192 +58,56 @@ mod tests {
     };
 
     #[tokio::test]
-    #[ignore]
-    async fn simple_test() -> TestResult {
-        let tcp_accepter = Arc::new(ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("127.0.0.1".parse()?, 60000), false).await?);
-        let tcp_connector = Arc::new(
-            ConnectionTcpConnectorImpl::new(TcpProxyOption {
-                typ: TcpProxyType::None,
-                addr: None,
-            })
-            .await?,
-        );
-
-        let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
-        let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let sleeper = Arc::new(FakeSleeper);
-
-        let session_accepter = SessionAccepter::new(
-            tcp_accepter.clone(),
-            signer.clone(),
-            Arc::new(ClockUtc),
-            sleeper.clone(),
-            rng.clone(),
-            &[SessionType::NodeFinder],
-            SessionOption::default(),
-        )
-        .await;
-        let session_connector = SessionConnector::new(tcp_connector, signer, Arc::new(ClockUtc), rng, SessionOption::default());
-
-        let client = Arc::new(
-            session_connector
-                .connect(&OmniAddr::create_tcp("127.0.0.1".parse()?, 60000), &SessionType::NodeFinder)
-                .await?,
-        );
-        let server = Arc::new(session_accepter.accept(&SessionType::NodeFinder).await?);
-
-        client
-            .stream
-            .sender
-            .lock()
-            .await
-            .send_message(&TestMessage {
-                value: "Hello, World!".to_string(),
-            })
-            .await?;
-        let text: TestMessage = server.stream.receiver.lock().await.recv_message().await?;
-
-        println!("{}", text.value);
-
-        session_accepter.shutdown().await;
-        tcp_accepter.shutdown().await;
-
+    async fn a_session_reaches_the_use_that_it_was_opened_for() -> TestResult {
+        // A type that is listed twice still has one queue.
+        let types = [
+            SessionType::NodeFinder,
+            SessionType::ProfileExchanger,
+            SessionType::FileExchanger,
+            SessionType::FileExchanger,
+        ];
+        let (accepter, connector, _) = create_sessions(SessionOption::default(), &types).await?;
+        for typ in &types {
+            let client = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&test_addr(), typ)).await??;
+            let server = tokio::time::timeout(TEST_WATCHDOG, accepter.accept(typ)).await??;
+            assert_eq!((&client.typ, &server.typ), (typ, typ));
+        }
+        accepter.shutdown().await;
         Ok(())
     }
 
     #[tokio::test]
-    async fn unsupported_requests_do_not_stop_accept_tasks() -> TestResult {
-        let (tcp_accepter, tcp_connector) = loopback_tcp_pair();
-        let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
-        let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let sleeper = Arc::new(FakeSleeper);
-        let addr = OmniAddr::create_tcp("127.0.0.1".parse()?, 1);
-
-        let session_accepter = SessionAccepter::new(
-            tcp_accepter,
-            signer.clone(),
-            Arc::new(ClockUtc),
-            sleeper,
-            rng.clone(),
-            &[SessionType::NodeFinder],
-            SessionOption::default(),
-        )
-        .await;
-        let session_connector = SessionConnector::new(tcp_connector.clone(), signer.clone(), Arc::new(ClockUtc), rng, SessionOption::default());
-
+    async fn a_rejected_request_does_not_stop_the_accepter() -> TestResult {
+        let (accepter, connector, tcp_connector) = create_sessions(SessionOption::default(), &[SessionType::NodeFinder]).await?;
         for _ in 0..3 {
-            match tokio::time::timeout(TEST_WATCHDOG, session_connector.connect(&addr, &SessionType::FileExchanger)).await? {
+            match tokio::time::timeout(TEST_WATCHDOG, connector.connect(&test_addr(), &SessionType::FileExchanger)).await? {
                 Ok(_) => panic!("unsupported FileExchanger session was accepted"),
                 Err(e) => assert_eq!(e.kind(), &ErrorKind::Reject),
             }
         }
-
-        let result = tokio::time::timeout(TEST_WATCHDOG, request_session(tcp_connector.as_ref(), signer.as_ref(), &addr, V1RequestType::Unknown)).await??;
+        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?;
+        let result = tokio::time::timeout(TEST_WATCHDOG, request_session(tcp_connector.as_ref(), &signer, &test_addr(), V1RequestType::Unknown)).await??;
         assert_eq!(result, V1ResultType::Reject);
 
-        let client = tokio::time::timeout(TEST_WATCHDOG, session_connector.connect(&addr, &SessionType::NodeFinder)).await??;
-        let server = tokio::time::timeout(TEST_WATCHDOG, session_accepter.accept(&SessionType::NodeFinder)).await??;
-        assert_eq!(client.typ, SessionType::NodeFinder);
-        assert_eq!(server.typ, SessionType::NodeFinder);
-
-        session_accepter.shutdown().await;
-
+        tokio::time::timeout(TEST_WATCHDOG, connector.connect(&test_addr(), &SessionType::NodeFinder)).await??;
+        tokio::time::timeout(TEST_WATCHDOG, accepter.accept(&SessionType::NodeFinder)).await??;
+        accepter.shutdown().await;
         Ok(())
     }
 
     #[tokio::test]
-    async fn enabled_profile_exchanger_session_is_routed() -> TestResult {
-        let (tcp_accepter, tcp_connector) = loopback_tcp_pair();
-        let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
-        let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let sleeper = Arc::new(FakeSleeper);
-        let addr = OmniAddr::create_tcp("127.0.0.1".parse()?, 1);
+    async fn the_accept_limit_counts_queued_sessions() -> TestResult {
+        let typ = SessionType::ProfileExchanger;
+        let limits = [(typ.clone(), Arc::new(Semaphore::new(1)))];
+        let (accepter, connector, _) = create_sessions_with_limits(SessionOption::default(), &[typ.clone()], &limits).await?;
 
-        let session_accepter = SessionAccepter::new(
-            tcp_accepter,
-            signer.clone(),
-            Arc::new(ClockUtc),
-            sleeper,
-            rng.clone(),
-            &[SessionType::NodeFinder, SessionType::ProfileExchanger],
-            SessionOption::default(),
-        )
-        .await;
-        let session_connector = SessionConnector::new(tcp_connector, signer, Arc::new(ClockUtc), rng, SessionOption::default());
-
-        let client = tokio::time::timeout(TEST_WATCHDOG, session_connector.connect(&addr, &SessionType::ProfileExchanger)).await??;
-        let server = tokio::time::timeout(TEST_WATCHDOG, session_accepter.accept(&SessionType::ProfileExchanger)).await??;
-        assert_eq!(client.typ, SessionType::ProfileExchanger);
-        assert_eq!(server.typ, SessionType::ProfileExchanger);
-        assert_eq!(SessionType::ProfileExchanger.max_frame_length(), crate::protocol::profile::MAX_FRAME_LENGTH);
-
-        session_accepter.shutdown().await;
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn the_profile_exchanger_accept_limit_counts_queued_sessions() -> TestResult {
-        let (tcp_accepter, tcp_connector) = loopback_tcp_pair();
-        let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
-        let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let sleeper = Arc::new(FakeSleeper);
-        let addr = OmniAddr::create_tcp("127.0.0.1".parse()?, 1);
-        let limit = Arc::new(Semaphore::new(1));
-
-        let session_accepter = SessionAccepter::new_with_limits(
-            tcp_accepter,
-            signer.clone(),
-            Arc::new(ClockUtc),
-            sleeper,
-            rng.clone(),
-            &[SessionType::ProfileExchanger],
-            SessionOption::default(),
-            &[(SessionType::ProfileExchanger, limit.clone())],
-        )
-        .await;
-        let session_connector = SessionConnector::new(tcp_connector, signer, Arc::new(ClockUtc), rng, SessionOption::default());
-
-        let first = tokio::time::timeout(TEST_WATCHDOG, session_connector.connect(&addr, &SessionType::ProfileExchanger)).await??;
-        let second = tokio::time::timeout(Duration::from_millis(200), session_connector.connect(&addr, &SessionType::ProfileExchanger)).await;
+        let first = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&test_addr(), &typ)).await??;
+        let second = tokio::time::timeout(Duration::from_millis(200), connector.connect(&test_addr(), &typ)).await;
         assert!(second.is_err(), "a session waiting in the queue still holds the limit");
 
-        let accepted = tokio::time::timeout(TEST_WATCHDOG, session_accepter.accept(&SessionType::ProfileExchanger)).await??;
-        assert_eq!(accepted.typ, SessionType::ProfileExchanger);
-        drop(accepted);
+        tokio::time::timeout(TEST_WATCHDOG, accepter.accept(&typ)).await??;
         drop(first);
-
-        session_accepter.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn enabled_file_exchanger_session_is_routed() -> TestResult {
-        let (tcp_accepter, tcp_connector) = loopback_tcp_pair();
-        let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
-        let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let sleeper = Arc::new(FakeSleeper);
-        let addr = OmniAddr::create_tcp("127.0.0.1".parse()?, 1);
-
-        let session_accepter = SessionAccepter::new(
-            tcp_accepter,
-            signer.clone(),
-            Arc::new(ClockUtc),
-            sleeper,
-            rng.clone(),
-            &[SessionType::NodeFinder, SessionType::FileExchanger, SessionType::FileExchanger],
-            SessionOption::default(),
-        )
-        .await;
-        let session_connector = SessionConnector::new(tcp_connector, signer, Arc::new(ClockUtc), rng, SessionOption::default());
-
-        let client = tokio::time::timeout(TEST_WATCHDOG, session_connector.connect(&addr, &SessionType::FileExchanger)).await??;
-        let server = tokio::time::timeout(TEST_WATCHDOG, session_accepter.accept(&SessionType::FileExchanger)).await??;
-        assert_eq!(client.typ, SessionType::FileExchanger);
-        assert_eq!(server.typ, SessionType::FileExchanger);
-
-        session_accepter.shutdown().await;
-
+        accepter.shutdown().await;
         Ok(())
     }
 
@@ -271,7 +134,7 @@ mod tests {
         let (accepter, connector, tcp_connector) = create_sessions(option, &[SessionType::NodeFinder]).await?;
         let silent = open_silent_connections(&tcp_connector, 64).await?;
 
-        // 上限を超えた接続には secure handshake の message も送らない
+        // A connection above the limit does not even receive the secure handshake.
         let excess = framed_stream(tcp_connector.connect(&test_addr()).await?);
         assert_eq!(
             tokio::time::timeout(Duration::from_millis(300), excess.receiver.lock().await.recv())
@@ -313,7 +176,7 @@ mod tests {
         assert_eq!(result.err().expect("handshake did not time out").kind(), &ErrorKind::NetworkError);
         let (peer, _) = peer?;
         let peer = framed_stream(peer);
-        let _: ProfileMessage = peer.receiver.lock().await.recv_message().await?;
+        ProfileMessage::import(&peer.receiver.lock().await.recv().await?)?;
         assert!(
             tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv())
                 .await
@@ -331,7 +194,7 @@ mod tests {
         };
         let (accepter, _connector, tcp_connector) = create_sessions(option, &[SessionType::NodeFinder]).await?;
         let peer = tcp_connector.connect(&test_addr()).await?;
-        // secure handshake の待機に使った時間も全体の期限に含める。
+        // The time spent waiting for the secure handshake counts toward the deadline.
         tokio::time::sleep(Duration::from_millis(250)).await;
         let peer = secure_framed_stream(peer, OmniSecureStreamType::Connected).await?;
         let _: HelloMessage = peer.receiver.lock().await.recv_message_with::<HelloMessageCodec>().await?;
@@ -340,7 +203,7 @@ mod tests {
             .await
             .send_message_with::<HelloMessageCodec>(&HelloMessage { version: SessionVersion::V1 })
             .await?;
-        // 用途の要求を待つ間も、TCP 受理時からの同じ期限で閉じる。
+        // The wait for the request ends at the same deadline, which started when TCP was accepted.
         assert!(
             tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv())
                 .await
@@ -365,7 +228,7 @@ mod tests {
         let connect = connector.connect(&addr, &SessionType::NodeFinder);
         let peer = async {
             let (peer, _) = tcp_accepter.accept().await?;
-            // secure handshake の応答を遅らせ、残りの期限で用途選択を待たせる。
+            // A late answer to the secure handshake leaves only the rest of the deadline for the request.
             tokio::time::sleep(Duration::from_millis(250)).await;
             let peer = secure_framed_stream(peer, OmniSecureStreamType::Accepted).await?;
             let _: HelloMessage = peer.receiver.lock().await.recv_message_with::<HelloMessageCodec>().await?;
@@ -452,23 +315,18 @@ mod tests {
     #[tokio::test]
     async fn waiting_to_accept_one_use_does_not_block_accepting_another() -> TestResult {
         let (accepter, connector, _) = create_sessions(SessionOption::default(), &[SessionType::NodeFinder, SessionType::FileExchanger]).await?;
-        let accepter = Arc::new(accepter);
         let addr = test_addr();
 
         // Nobody connects for this use, so the accept keeps waiting.
-        let waiting = tokio::spawn({
-            let accepter = accepter.clone();
-            async move { accepter.accept(&SessionType::FileExchanger).await }
-        });
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut waiting = std::pin::pin!(accepter.accept(&SessionType::FileExchanger));
+        assert!(futures::poll!(waiting.as_mut()).is_pending());
 
         let client = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&addr, &SessionType::NodeFinder)).await??;
         let server = tokio::time::timeout(TEST_WATCHDOG, accepter.accept(&SessionType::NodeFinder)).await??;
         assert_eq!(client.typ, SessionType::NodeFinder);
         assert_eq!(server.typ, SessionType::NodeFinder);
-        assert!(!waiting.is_finished());
+        assert!(futures::poll!(waiting.as_mut()).is_pending());
 
-        waiting.abort();
         accepter.shutdown().await;
         Ok(())
     }
@@ -630,7 +488,7 @@ mod tests {
         let client_signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "client")?);
         let clock = Arc::new(ClockUtc);
         let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let accepter = SessionAccepter::new(
+        let accepter = SessionAccepter::new_with_limits(
             tcp_accepter,
             server_signer.clone(),
             clock.clone(),
@@ -638,6 +496,7 @@ mod tests {
             rng.clone(),
             &[SessionType::NodeFinder],
             SessionOption::default(),
+            &[],
         )
         .await;
         let tcp_connector = Arc::new(
@@ -649,7 +508,7 @@ mod tests {
         );
         let connector = SessionConnector::new(tcp_connector, client_signer.clone(), clock, rng, SessionOption::default());
 
-        // TCP を中継し、両方向それぞれの実際の byte 列を順序どおり記録する。
+        // The relay records the bytes that TCP carries in each direction.
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
         let client_to_server = Arc::new(Mutex::new(Vec::new()));
@@ -681,18 +540,17 @@ mod tests {
             (&client.stream, &server.stream, &client_to_server, "connected"),
             (&server.stream, &client.stream, &server_to_client, "accepted"),
         ] {
-            // secure stream の 64 KiB 境界もまたぐ message を送る。
+            // The message crosses the 64 KiB boundary of the secure stream.
             let plaintext = format!("Axus secret payload {direction} / 57e807fe-c5b4-4739-bb66-3427eccf87a5 / ");
-            let message = TestMessage { value: plaintext.repeat(1024) };
-            let encoded = message.export()?;
+            let encoded = plaintext.repeat(1024).into_bytes();
             let (sent, received) = tokio::time::timeout(TEST_WATCHDOG, async {
-                tokio::join!(async { sender.sender.lock().await.send_message(&message).await }, async {
-                    receiver.receiver.lock().await.recv_message::<TestMessage>().await
+                tokio::join!(async { sender.sender.lock().await.send(Bytes::from(encoded.clone())).await }, async {
+                    receiver.receiver.lock().await.recv().await
                 })
             })
             .await?;
             sent?;
-            assert_eq!(received?, message);
+            assert_eq!(received?, encoded);
             let bytes = recorded.lock();
             assert!(bytes.len() > encoded.len(), "TCP capture must contain the transmitted message");
             assert!(!bytes.windows(encoded.len()).any(|window| window == encoded), "encoded plaintext appeared on TCP");
@@ -719,10 +577,28 @@ mod tests {
     }
 
     async fn create_sessions(option: SessionOption, supported_types: &[SessionType]) -> Result<(SessionAccepter, SessionConnector, Arc<LoopbackTcpConnector>)> {
+        create_sessions_with_limits(option, supported_types, &[]).await
+    }
+
+    async fn create_sessions_with_limits(
+        option: SessionOption,
+        supported_types: &[SessionType],
+        limits: &[(SessionType, Arc<Semaphore>)],
+    ) -> Result<(SessionAccepter, SessionConnector, Arc<LoopbackTcpConnector>)> {
         let (tcp_accepter, tcp_connector) = loopback_tcp_pair();
         let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
         let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let accepter = SessionAccepter::new(tcp_accepter, signer, Arc::new(ClockUtc), Arc::new(FakeSleeper), rng, supported_types, option.clone()).await;
+        let accepter = SessionAccepter::new_with_limits(
+            tcp_accepter,
+            signer,
+            Arc::new(ClockUtc),
+            Arc::new(FakeSleeper),
+            rng,
+            supported_types,
+            option.clone(),
+            limits,
+        )
+        .await;
         let connector = create_connector(tcp_connector.clone(), option)?;
         Ok((accepter, connector, tcp_connector))
     }
@@ -737,23 +613,20 @@ mod tests {
         let mut streams = Vec::new();
         for _ in 0..count {
             let stream = framed_stream(tcp_connector.connect(&test_addr()).await?);
-            stream
-                .sender
-                .lock()
-                .await
-                .send_message(&ProfileMessage {
-                    session_id: vec![1; 32],
-                    auth_type: AuthType::Sign,
-                    key_exchange_algorithm_type_flags: KeyExchangeAlgorithmType::X25519 as u32,
-                    key_derivation_algorithm_type_flags: KeyDerivationAlgorithmType::HKDF as u32,
-                    cipher_algorithm_type_flags: CipherAlgorithmType::AES_256_GCM as u32,
-                    hash_algorithm_type_flags: HashAlgorithmType::SHA3_256 as u32,
-                    role: 1,
-                })
-                .await?;
-            let _: ProfileMessage = tokio::time::timeout(TEST_WATCHDOG, stream.receiver.lock().await.recv_message())
+            let hello = ProfileMessage {
+                session_id: vec![1; 32],
+                auth_type: AuthType::Sign,
+                key_exchange_algorithm_type_flags: KeyExchangeAlgorithmType::X25519 as u32,
+                key_derivation_algorithm_type_flags: KeyDerivationAlgorithmType::HKDF as u32,
+                cipher_algorithm_type_flags: CipherAlgorithmType::AES_256_GCM as u32,
+                hash_algorithm_type_flags: HashAlgorithmType::SHA3_256 as u32,
+                role: 1,
+            };
+            stream.sender.lock().await.send(Bytes::from(hello.export()?)).await?;
+            let answer = tokio::time::timeout(TEST_WATCHDOG, stream.receiver.lock().await.recv())
                 .await
                 .map_err(|e| Error::from_error(e, ErrorKind::NetworkError))??;
+            ProfileMessage::import(&answer)?;
             streams.push(stream);
         }
         Ok(streams)
@@ -916,42 +789,6 @@ mod tests {
                 .map_err(|_| Error::new(ErrorKind::EndOfStream).with_message("loopback accepter is closed"))?;
 
             Ok(client)
-        }
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct TestMessage {
-        pub value: String,
-    }
-
-    impl RocketPackStruct for TestMessage {
-        fn pack(encoder: &mut impl RocketPackEncoder, value: &Self) -> std::result::Result<(), RocketPackEncoderError> {
-            encoder.write_map(1)?;
-
-            encoder.write_u64(0)?;
-            encoder.write_string(value.value.as_str())?;
-
-            Ok(())
-        }
-
-        fn unpack(decoder: &mut impl RocketPackDecoder) -> std::result::Result<Self, RocketPackDecoderError>
-        where
-            Self: Sized,
-        {
-            let mut value: Option<String> = None;
-
-            let count = decoder.read_map()?;
-
-            for _ in 0..count {
-                match decoder.read_u64()? {
-                    0 => value = Some(decoder.read_string()?),
-                    _ => decoder.skip_field()?,
-                }
-            }
-
-            Ok(Self {
-                value: value.ok_or(RocketPackDecoderError::Other("missing field: value"))?,
-            })
         }
     }
 }

@@ -1015,7 +1015,7 @@ mod tests {
                 bootstrap_node_profiles: bootstrap_nodes,
                 ..Default::default()
             };
-            let state = Arc::new(DaemonState::for_test(conf, option).await?);
+            let state = Arc::new(DaemonState::build(conf, option).await?);
             let router = ApiServer::router(state.clone());
             let mut daemon = Self {
                 _dir: dir,
@@ -1042,7 +1042,7 @@ mod tests {
         }
 
         async fn restart(dir: TempDir, conf: DaemonConfig, cookie: Option<String>) -> TestResult<Self> {
-            let state = Arc::new(DaemonState::for_test(conf, AxusServiceOption::default()).await?);
+            let state = Arc::new(DaemonState::build(conf, AxusServiceOption::default()).await?);
             let router = ApiServer::router(state.clone());
             Ok(Self { _dir: dir, state, router, cookie })
         }
@@ -1074,7 +1074,7 @@ mod tests {
                 },
                 web: WebConfig { dir: None, insecure_cookie: true },
             };
-            let state = Arc::new(DaemonState::for_test(conf, AxusServiceOption::default()).await?);
+            let state = Arc::new(DaemonState::build(conf, AxusServiceOption::default()).await?);
             let router = ApiServer::router(state.clone());
             Ok(Self {
                 _dir: dir,

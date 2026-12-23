@@ -350,10 +350,6 @@ impl ExchangeContext {
         slowest + ((MAX_PENDING_REQUESTS as usize - slowest) as f64 * ratio) as usize
     }
 
-    pub fn record_sent(&self, node_id: &[u8], bytes: u64) {
-        self.choke.lock().record_sent(node_id, bytes, Instant::now());
-    }
-
     /// Chooses the nodes to unchoke among the nodes that want our blocks.
     pub fn decide_choke(&self) {
         let wanting = self.registry.wanting_node_ids();

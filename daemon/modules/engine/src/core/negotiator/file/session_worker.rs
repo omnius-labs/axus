@@ -208,17 +208,10 @@ impl SessionWorker {
             let Some(message) = message else {
                 continue;
             };
-            let bytes = match &message {
-                ExchangeMessage::Block { value, .. } => Some(value.len() as u64),
-                _ => None,
-            };
             // A peer that stops reading must not hold the Session forever.
             match timeout(self.ctx.intervals.request_timeout, self.send(&message)).await {
                 Ok(Ok(())) => {}
                 _ => break,
-            }
-            if let Some(bytes) = bytes {
-                self.ctx.record_sent(&self.session.node_id, bytes);
             }
         }
         token.cancel();

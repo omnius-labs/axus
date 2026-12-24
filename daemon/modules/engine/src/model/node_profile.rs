@@ -155,16 +155,29 @@ mod tests {
     use super::NodeProfile;
     use crate::{
         prelude::*,
-        protocol::{
-            MessageCodec, NodeProfileCodec,
-            tests::{PROFILE_UPDATED_TIME, legacy, legacy_profile, signer},
-            uri::UriConverter,
+        protocol::{MessageCodec, NodeProfileCodec},
+        test_support::{
+            TestNodeProfile,
+            legacy::{self, Legacy},
         },
-        test_support::TestNodeProfile,
     };
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).unwrap()
+    }
+
+    fn signed(addrs: Vec<OmniAddr>) -> crate::result::Result<NodeProfile> {
+        NodeProfile::sign(&TestNodeProfile::signer(), addrs, at(TestNodeProfile::FIXED_UPDATED_TIME))
+    }
+
+    fn addrs(count: usize) -> Vec<OmniAddr> {
+        (0..count).map(|i| OmniAddr::new(format!("addr-{i}"))).collect()
+    }
+
+    /// A profile as the frozen codec packs it, without a valid signature.
+    fn unsigned(addrs: Vec<OmniAddr>) -> TestResult<legacy::NodeProfile> {
+        let public_key = TestNodeProfile::signer().sign(&[])?.public_key;
+        Ok(legacy::NodeProfile::new(public_key, addrs, TestNodeProfile::FIXED_UPDATED_TIME, vec![0; 64]))
     }
 
     #[test]
@@ -172,7 +185,6 @@ mod tests {
         let node_profile = TestNodeProfile::random(vec![]);
         let expected = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, node_profile.public_key()).value;
 
-        assert_eq!(node_profile.id(), expected.as_slice());
         assert_eq!(node_profile.id(), expected.as_slice());
     }
 
@@ -186,29 +198,18 @@ mod tests {
     }
 
     #[test]
-    fn signing_message_is_fixed() -> TestResult {
-        let public_key = signer().sign(&[])?.public_key;
-        let message = NodeProfile::signing_message(&public_key, &[OmniAddr::new("a"), OmniAddr::new("b")], PROFILE_UPDATED_TIME)?;
-
-        // "axus.node-profile.v1\0", followed by the encoded NodeProfile without its signature.
-        let expected = format!("617875732e6e6f64652d70726f66696c652e763100a300582c{}018261616162021a6553f100", hex::encode(&public_key));
-        assert_eq!(hex::encode(message), expected);
-        Ok(())
-    }
-
-    #[test]
-    fn signed_profile_is_verified_after_a_wire_roundtrip() -> TestResult {
-        let profile = NodeProfile::sign(&signer(), vec![OmniAddr::new("a")], at(PROFILE_UPDATED_TIME))?;
+    fn a_signed_profile_is_verified_after_a_round_trip() -> TestResult {
+        let profile = signed(vec![OmniAddr::new("a"), OmniAddr::new("b")])?;
 
         assert_eq!(NodeProfileCodec::decode(&NodeProfileCodec::encode(&profile)?)?, profile);
         assert_eq!(profile.to_uri()?.parse::<NodeProfile>()?, profile);
-        assert_eq!(profile.updated_time(), PROFILE_UPDATED_TIME);
+        assert_eq!(profile.updated_time(), TestNodeProfile::FIXED_UPDATED_TIME);
         Ok(())
     }
 
     #[test]
     fn verification_rejects_any_changed_field() -> TestResult {
-        let profile = NodeProfile::sign(&signer(), vec![OmniAddr::new("a")], at(PROFILE_UPDATED_TIME))?;
+        let profile = signed(vec![OmniAddr::new("a")])?;
         let other_key = TestNodeProfile::random(vec![]).public_key().to_vec();
         let mut flipped = profile.signature().to_vec();
         flipped[0] ^= 1;
@@ -234,113 +235,74 @@ mod tests {
     #[test]
     fn verification_rejects_a_signature_without_the_domain_prefix() -> TestResult {
         use crate::generated::axus::model as wire;
-        let public_key = signer().sign(&[])?.public_key;
+        let public_key = TestNodeProfile::signer().sign(&[])?.public_key;
         let payload = wire::NodeProfileSigningPayload {
             public_key: public_key.clone(),
             addrs: vec!["a".to_owned()],
-            updated_time: PROFILE_UPDATED_TIME,
+            updated_time: TestNodeProfile::FIXED_UPDATED_TIME,
         };
-        let signature = signer().sign(&payload.export()?)?.value;
+        let signature = TestNodeProfile::signer().sign(&payload.export()?)?.value;
 
-        assert!(NodeProfile::verified(public_key, vec![OmniAddr::new("a")], PROFILE_UPDATED_TIME, signature).is_err());
+        assert!(NodeProfile::verified(public_key, vec![OmniAddr::new("a")], TestNodeProfile::FIXED_UPDATED_TIME, signature).is_err());
         Ok(())
     }
 
     #[test]
-    fn sign_rejects_values_that_the_wire_cannot_carry() {
-        let too_many = (0..=NodeProfile::MAX_WIRE_ADDRS).map(|i| OmniAddr::new(format!("addr-{i}"))).collect();
-        assert!(NodeProfile::sign(&signer(), too_many, at(PROFILE_UPDATED_TIME)).is_err());
-        assert!(NodeProfile::sign(&signer(), vec![OmniAddr::new("a".repeat(513))], at(PROFILE_UPDATED_TIME)).is_err());
-        assert!(NodeProfile::sign(&signer(), vec![OmniAddr::new("a".repeat(512)); NodeProfile::MAX_WIRE_ADDRS], at(PROFILE_UPDATED_TIME)).is_ok());
-    }
-
-    #[test]
-    fn update_time_may_be_ahead_of_now_by_the_allowed_skew_only() {
-        let now = at(1_000_000);
-        let skew = NodeProfile::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64;
-        let signed_at = |seconds: i64| NodeProfile::sign(&signer(), vec![], at(seconds)).unwrap();
-
-        assert!(signed_at(1_000_000 - 86_400 * 365).is_updated_within_skew(now));
-        assert!(signed_at(1_000_000 + skew).is_updated_within_skew(now));
-        assert!(!signed_at(1_000_000 + skew + 1).is_updated_within_skew(now));
-    }
-
-    #[test]
     fn wire_rejects_an_invalid_signature() -> TestResult {
-        let profile = TestNodeProfile::random(vec![]);
-        let forged = legacy::NodeProfile::new(profile.public_key().to_vec(), vec![], profile.updated_time(), vec![0; 64]);
-
         assert!(matches!(
-            NodeProfileCodec::decode(&forged.export()?),
+            NodeProfileCodec::decode(&unsigned(vec![])?.export()?),
             Err(RocketPackDecoderError::Other("invalid node profile signature"))
         ));
         Ok(())
     }
 
     #[test]
-    fn wire_accepts_eight_addresses_and_rejects_nine() -> TestResult {
-        for count in [NodeProfile::MAX_WIRE_ADDRS, NodeProfile::MAX_WIRE_ADDRS + 1] {
-            let addrs: Vec<_> = (0..count).map(|i| OmniAddr::new(format!("addr-{i}"))).collect();
-            if count == NodeProfile::MAX_WIRE_ADDRS {
-                let profile = NodeProfile::sign(&signer(), addrs, at(PROFILE_UPDATED_TIME))?;
-                assert_eq!(NodeProfileCodec::decode(&legacy_profile(&profile).export()?)?, profile);
-            } else {
-                let oversized = legacy::NodeProfile::new(signer().sign(&[])?.public_key, addrs, PROFILE_UPDATED_TIME, vec![0; 64]);
-                assert!(matches!(
-                    NodeProfileCodec::decode(&oversized.export()?),
-                    Err(RocketPackDecoderError::LengthOutOfRange {
-                        context: "NodeProfile.addrs",
-                        actual: 9,
-                        ..
-                    })
-                ));
+    fn sign_and_decode_accept_the_same_address_lengths() -> TestResult {
+        // The limit counts bytes, so multi-byte characters reach it sooner.
+        for (addr, accepted) in [
+            ("a".repeat(512), true),
+            ("a".repeat(513), false),
+            (format!("{}aa", "日".repeat(170)), true),
+            ("日".repeat(171), false),
+        ] {
+            let length = addr.len();
+            let profile = signed(vec![OmniAddr::new(addr.clone())]);
+            assert_eq!(profile.is_ok(), accepted, "{length} bytes");
+            let wire = unsigned(vec![OmniAddr::new(addr)])?.export()?;
+            assert_eq!(crate::generated::axus::model::NodeProfile::import(&wire).is_ok(), accepted, "{length} bytes");
+            if let Ok(profile) = profile {
+                assert_eq!(NodeProfileCodec::decode(&Legacy::profile(&profile).export()?)?, profile);
             }
         }
         Ok(())
     }
 
     #[test]
-    fn wire_rejects_the_address_count_before_reading_addresses() -> TestResult {
-        use omnius_core_rocketpack::{RocketPackBytesDecoder, RocketPackBytesEncoder};
-        let mut bytes = Vec::new();
-        let mut encoder = RocketPackBytesEncoder::new(&mut bytes);
-        encoder.write_map(1)?;
-        encoder.write_u64(1)?;
-        encoder.write_array(NodeProfile::MAX_WIRE_ADDRS + 1)?;
-        let addresses_start = bytes.len();
-        bytes.resize(addresses_start + NodeProfile::MAX_WIRE_ADDRS + 1, 0xf6);
-        let mut decoder = RocketPackBytesDecoder::new(&bytes);
+    fn sign_and_decode_accept_the_same_number_of_addresses() -> TestResult {
+        let profile = signed(addrs(NodeProfile::MAX_WIRE_ADDRS))?;
+        assert_eq!(NodeProfileCodec::decode(&Legacy::profile(&profile).export()?)?, profile);
+
+        assert!(signed(addrs(NodeProfile::MAX_WIRE_ADDRS + 1)).is_err());
         assert!(matches!(
-            NodeProfileCodec::unpack(&mut decoder),
-            Err(RocketPackDecoderError::LengthOutOfRange { context: "NodeProfile.addrs", .. })
+            NodeProfileCodec::decode(&unsigned(addrs(NodeProfile::MAX_WIRE_ADDRS + 1))?.export()?),
+            Err(RocketPackDecoderError::LengthOutOfRange {
+                context: "NodeProfile.addrs",
+                actual: 9,
+                ..
+            })
         ));
-        assert_eq!(decoder.position(), addresses_start);
         Ok(())
     }
 
     #[test]
-    fn uri_accepts_eight_addresses_and_rejects_nine() -> TestResult {
-        for count in [NodeProfile::MAX_WIRE_ADDRS, NodeProfile::MAX_WIRE_ADDRS + 1] {
-            let addrs: Vec<_> = (0..count).map(|i| OmniAddr::new(format!("addr-{i}"))).collect();
-            if count == NodeProfile::MAX_WIRE_ADDRS {
-                let profile = NodeProfile::sign(&signer(), addrs, at(PROFILE_UPDATED_TIME))?;
-                assert_eq!(profile.to_uri()?.parse::<NodeProfile>()?, profile);
-            } else {
-                let oversized = legacy::NodeProfile::new(signer().sign(&[])?.public_key, addrs, PROFILE_UPDATED_TIME, vec![0; 64]);
-                assert!(UriConverter::encode("node", &oversized)?.parse::<NodeProfile>().is_err());
-            }
+    fn update_time_may_be_ahead_of_now_by_the_allowed_skew_only() -> TestResult {
+        let now = at(1_000_000);
+        let skew = NodeProfile::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64;
+
+        for (seconds, accepted) in [(1_000_000 - 86_400 * 365, true), (1_000_000 + skew, true), (1_000_000 + skew + 1, false)] {
+            let profile = NodeProfile::sign(&TestNodeProfile::signer(), vec![], at(seconds))?;
+            assert_eq!(profile.is_updated_within_skew(now), accepted, "{seconds}");
         }
-        Ok(())
-    }
-
-    #[test]
-    fn uri_with_a_tampered_signature_is_rejected() -> TestResult {
-        let profile = NodeProfile::sign(&signer(), vec![OmniAddr::new("a")], at(PROFILE_UPDATED_TIME))?;
-        let mut signature = profile.signature().to_vec();
-        signature[0] ^= 1;
-        let forged = legacy::NodeProfile::new(profile.public_key().to_vec(), profile.addrs().to_vec(), profile.updated_time(), signature);
-
-        assert!(UriConverter::encode("node", &forged)?.parse::<NodeProfile>().is_err());
         Ok(())
     }
 }

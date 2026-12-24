@@ -60,6 +60,7 @@ mod tests {
 
     use super::NodeIdentity;
 
+    // Data loss: a node that loses its key gets another node ID.
     #[tokio::test]
     async fn load_or_create_restores_the_saved_key() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -75,6 +76,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: a damaged key must be reported, not replaced.
     #[tokio::test]
     async fn load_or_create_rejects_a_broken_key() -> TestResult {
         let dir = tempfile::tempdir()?;

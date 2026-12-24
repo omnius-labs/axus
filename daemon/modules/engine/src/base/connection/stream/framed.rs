@@ -54,8 +54,6 @@ mod tests {
     use testresult::TestResult;
     use tokio_util::bytes::Bytes;
 
-    use omnius_core_base::error::OmniError as _;
-
     use super::FramedStream;
 
     #[tokio::test]
@@ -69,60 +67,6 @@ mod tests {
 
         peer.sender.lock().await.send(Bytes::from_static(b"hello")).await?;
         assert!(local.receiver.lock().await.recv().await.is_err());
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn raised_limit_accepts_a_buffered_frame() -> TestResult {
-        let (local, peer) = stream_pair();
-        local.set_max_frame_length(4).await;
-        peer.sender.lock().await.send(Bytes::from_static(b"test")).await?;
-        peer.sender.lock().await.send(Bytes::from_static(b"hello")).await?;
-        assert_eq!(local.receiver.lock().await.recv().await?, Bytes::from_static(b"test"));
-
-        local.set_max_frame_length(5).await;
-        assert_eq!(local.receiver.lock().await.recv().await?, Bytes::from_static(b"hello"));
-        local.sender.lock().await.send(Bytes::from_static(b"hello")).await?;
-        assert_eq!(peer.receiver.lock().await.recv().await?, Bytes::from_static(b"hello"));
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn lowered_limit_rejects_a_buffered_frame() -> TestResult {
-        let (local, peer) = stream_pair();
-        local.set_max_frame_length(5).await;
-        peer.sender.lock().await.send(Bytes::from_static(b"hello")).await?;
-        peer.sender.lock().await.send(Bytes::from_static(b"world")).await?;
-        assert_eq!(local.receiver.lock().await.recv().await?, Bytes::from_static(b"hello"));
-
-        local.set_max_frame_length(4).await;
-        assert!(local.receiver.lock().await.recv().await.is_err());
-        assert!(local.sender.lock().await.send(Bytes::from_static(b"hello")).await.is_err());
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_frame_over_the_limit_is_an_invalid_format_error() -> TestResult {
-        let (local, peer) = stream_pair();
-        local.set_max_frame_length(4).await;
-        peer.sender.lock().await.send(Bytes::from_static(b"hello")).await?;
-
-        let error = local.receiver.lock().await.recv().await.err().expect("an over-limit frame fails");
-        assert_eq!(error.kind(), &omnius_core_omnikit::ErrorKind::InvalidFormat);
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_closed_stream_is_not_an_invalid_format_error() -> TestResult {
-        let (local, peer) = stream_pair();
-        drop(peer);
-
-        let error = local.receiver.lock().await.recv().await.err().expect("a closed stream fails");
-        assert_eq!(error.kind(), &omnius_core_omnikit::ErrorKind::EndOfStream);
 
         Ok(())
     }

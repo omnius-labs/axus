@@ -128,7 +128,7 @@ impl NodeMessageCodec {
 
 #[cfg(test)]
 mod tests {
-    use omnius_core_rocketpack::{RocketPackBytesDecoder, RocketPackBytesEncoder};
+    use omnius_core_rocketpack::RocketPackBytesEncoder;
 
     use crate::model::AssetKey;
     use omnius_core_omnikit::{
@@ -137,7 +137,7 @@ mod tests {
     };
     use testresult::TestResult;
 
-    use crate::test_support::TestNodeProfile;
+    use crate::test_support::{TestNodeProfile, legacy::Legacy};
 
     use super::*;
 
@@ -156,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn every_variant_roundtrips() -> TestResult {
+    fn every_variant_round_trips() -> TestResult {
         let messages = vec![
             NodeMessage::Hello {
                 version: BitFlags::from(NodeFinderVersion::V1),
@@ -167,6 +167,15 @@ mod tests {
             NodeMessage::Status,
             NodeMessage::AnnounceProfiles {
                 node_profiles: vec![profile(), profile()],
+            },
+            NodeMessage::LookupRequest {
+                lookup_id: 1,
+                asset_key: (*asset_key(2)).clone(),
+            },
+            NodeMessage::LookupResponse {
+                lookup_id: 1,
+                locations: vec![profile()],
+                closer_nodes: vec![profile()],
             },
             NodeMessage::AnnounceLocations {
                 locations: HashMap::from([(
@@ -185,6 +194,43 @@ mod tests {
             assert_eq!(NodeMessageCodec::decode(&bytes)?, message);
         }
         Ok(())
+    }
+
+    // Compatibility: nodes of both versions accept the same frames, and the limit is checked before the fields are read.
+    #[test]
+    fn a_message_over_the_byte_limit_is_rejected() -> TestResult {
+        let limit = wire::MAX_MESSAGE_LENGTH as usize;
+        for size in [limit, limit + 1] {
+            // A valid message that an unknown field pads to the size.
+            let mut bytes = NodeMessageCodec::encode(&NodeMessage::Status)?;
+            bytes[0] = 0xa2;
+            let padding = size - bytes.len() - 6;
+            let mut encoder = RocketPackBytesEncoder::new(&mut bytes);
+            encoder.write_u64(9)?;
+            encoder.write_bytes(&vec![0; padding])?;
+            assert_eq!(bytes.len(), size);
+            if size == limit {
+                assert_eq!(NodeMessageCodec::decode(&bytes)?, NodeMessage::Status);
+            } else {
+                assert!(matches!(
+                    NodeMessageCodec::decode(&bytes),
+                    Err(RocketPackDecoderError::LengthOutOfRange { context: "NodeMessage", .. })
+                ));
+            }
+        }
+        // A huge input with a broken structure is also reported as too large.
+        let bytes = vec![0xff; limit + 1];
+        assert!(matches!(
+            NodeMessageCodec::decode(&bytes),
+            Err(RocketPackDecoderError::LengthOutOfRange { context: "NodeMessage", .. })
+        ));
+        Ok(())
+    }
+
+    // Compatibility: a node with the hand-written codecs and a node with these accept the same messages.
+    #[test]
+    fn a_status_message_accepts_what_the_hand_written_codec_accepted() -> TestResult {
+        Legacy::assert_same_acceptance(&wire::NodeMessage::Status, |b| NodeMessageCodec::decode(b).is_ok())
     }
 
     #[test]
@@ -226,10 +272,11 @@ mod tests {
             let elements_start = bytes.len();
             // The elements are nulls that cannot be decoded, so only the count can cause the rejection.
             bytes.resize(elements_start + (max + 1) * 2, 0xf6);
-            let mut decoder = RocketPackBytesDecoder::new(&bytes);
-            let error = NodeMessageCodec::unpack(&mut decoder).unwrap_err();
-            assert!(matches!(error, RocketPackDecoderError::LengthOutOfRange { context: actual, .. } if actual == context));
-            assert_eq!(decoder.position(), elements_start);
+            let error = NodeMessageCodec::decode(&bytes).unwrap_err();
+            assert!(
+                matches!(error, RocketPackDecoderError::LengthOutOfRange { context: actual, .. } if actual == context),
+                "{context}: {error:?}"
+            );
         }
         Ok(())
     }

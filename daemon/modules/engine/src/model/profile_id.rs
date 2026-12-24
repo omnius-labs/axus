@@ -131,6 +131,7 @@ mod tests {
     const KNOWN_PUBLIC_KEY: &[u8] = b"known-public-key";
     const KNOWN_ID: &str = "Anonymous@ucW39unYyT0GeZHaykut0Y8CqBDZ7pz7rcex8vKE7fRU";
 
+    // Compatibility: stored and exchanged profiles are identified by this text.
     #[test]
     fn a_known_public_key_produces_a_known_id() -> TestResult {
         let id = ProfileId::new("Anonymous", KNOWN_PUBLIC_KEY)?;
@@ -145,25 +146,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_name_is_rejected() {
-        assert!(ProfileId::new("", KNOWN_PUBLIC_KEY).is_err());
-        assert!(format!("@{KNOWN_ID}").parse::<ProfileId>().is_err());
-        assert!(KNOWN_ID.split_once('@').unwrap().1.parse::<ProfileId>().is_err());
-    }
-
-    #[test]
-    fn an_invalid_name_is_rejected() {
-        let suffix = KNOWN_ID.split_once('@').unwrap().1;
-        for name in ["bad name", "bad@name", "bad/name", "日本語"] {
-            let text = format!("{name}@{suffix}");
-            assert!(text.parse::<ProfileId>().is_err(), "{name}");
-        }
-
-        let long = format!("{}@{suffix}", "a".repeat(ProfileId::MAX_NAME_LENGTH + 1));
-        assert!(long.parse::<ProfileId>().is_err());
-    }
-
-    #[test]
     fn a_tampered_suffix_is_rejected_by_the_public_key_check() -> TestResult {
         let id = ProfileId::new("Anonymous", KNOWN_PUBLIC_KEY)?;
         let tampered = format!("{}A", &KNOWN_ID[..KNOWN_ID.len() - 1]).parse::<ProfileId>()?;
@@ -175,23 +157,21 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_suffix_is_rejected() {
+    fn a_malformed_text_is_rejected() {
         let suffix = KNOWN_ID.split_once('@').unwrap().1;
-        let mut suffixes = vec!["".to_string(), "u".to_string(), "uAAAA".to_string(), "AAAA".to_string(), "uC".to_string()];
-        suffixes.push(format!("{suffix}="));
-        for suffix in suffixes {
-            let text = format!("Anonymous@{suffix}");
-            assert!(text.parse::<ProfileId>().is_err(), "{suffix}");
+        let long_name = "a".repeat(ProfileId::MAX_NAME_LENGTH + 1);
+        let non_canonical = format!("{}W", &suffix[..suffix.len() - 1]);
+        let mut texts = vec![suffix.to_string(), format!("@{suffix}")];
+        for name in ["bad name", "bad@name", "bad/name", "日本語", &long_name] {
+            texts.push(format!("{name}@{suffix}"));
         }
-
-        let non_canonical = format!("{}W", &KNOWN_ID[..KNOWN_ID.len() - 1]);
-        assert!(non_canonical.parse::<ProfileId>().is_err());
-    }
-
-    #[test]
-    fn an_id_over_the_length_limit_is_rejected() {
-        let text = "a".repeat(ProfileId::MAX_LENGTH + 1);
-        assert!(text.parse::<ProfileId>().is_err());
+        for suffix in ["", "u", "uAAAA", "AAAA", "uC", &format!("{suffix}="), &non_canonical] {
+            texts.push(format!("Anonymous@{suffix}"));
+        }
+        for text in texts {
+            assert!(text.parse::<ProfileId>().is_err(), "{text}");
+        }
+        assert!(ProfileId::new("", KNOWN_PUBLIC_KEY).is_err());
     }
 
     #[test]

@@ -58,6 +58,7 @@ mod tests {
 
     use super::*;
 
+    // Compatibility: rows are sorted by the stored text, so the test reads and writes the text itself.
     #[tokio::test]
     async fn stored_timestamp_round_trips_through_timestamp_columns() -> TestResult {
         let db = sqlx::SqlitePool::connect("sqlite::memory:").await?;
@@ -91,6 +92,7 @@ mod tests {
         Ok(())
     }
 
+    // Compatibility: databases hold the text that was written before jiff.
     #[tokio::test]
     async fn stored_timestamp_reads_naive_utc_text_written_before_jiff() -> TestResult {
         let db = sqlx::SqlitePool::connect("sqlite::memory:").await?;

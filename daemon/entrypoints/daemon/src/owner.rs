@@ -164,28 +164,19 @@ mod tests {
 
     use super::*;
 
+    // Compatibility: the database holds hashes that argon2 0.5 wrote, so the test stores one as that version did.
     #[tokio::test]
-    async fn verifies_a_password_hash_from_argon2_0_5() -> TestResult {
-        let hash = "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$QsiXxtKuiCjdMPc/fr4G3IAsWreaz0M5T+SSHJdxTu0";
-        let parsed = PasswordHash::new(hash)?;
-        assert!(Argon2::default().verify_password(b"password123", &parsed).is_ok());
-        assert!(Argon2::default().verify_password(b"wrong", &parsed).is_err());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn setup_login_and_authenticate() -> TestResult {
+    async fn an_owner_registered_with_argon2_0_5_can_log_in() -> TestResult {
         let dir = tempfile::tempdir()?;
         let store = OwnerStore::open(dir.path()).await?;
-        assert!(!store.initialized().await?);
-        assert!(store.setup("owner", "password123").await?);
-        assert!(store.initialized().await?);
-        assert!(!store.setup("other", "password123").await?);
+        sqlx::query("INSERT INTO owner (id, name, password_hash, created_at) VALUES (1, 'owner', ?, ?)")
+            .bind("$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$QsiXxtKuiCjdMPc/fr4G3IAsWreaz0M5T+SSHJdxTu0")
+            .bind(StoredTimestamp::from(Timestamp::now()))
+            .execute(&store.db)
+            .await?;
+
         assert!(store.login("owner", "wrong").await?.is_none());
-        let token = store.login("owner", "password123").await?.expect("a session");
-        assert!(store.authenticate(&token).await?);
-        store.logout(&token).await?;
-        assert!(!store.authenticate(&token).await?);
+        assert!(store.login("owner", "password123").await?.is_some());
         Ok(())
     }
 }

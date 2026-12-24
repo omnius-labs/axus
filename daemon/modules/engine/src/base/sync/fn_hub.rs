@@ -96,22 +96,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn call_test() {
+    fn a_callback_is_called_until_its_handle_is_dropped() {
         let hub = FnHub::<i32, ()>::new();
-        let registrar = hub.listener();
-        let _cookie = registrar.listen(|_| 42);
-        assert_eq!(registrar.callbacks.lock().len(), 1);
-        let executor = hub.caller();
-        assert_eq!(executor.call(&()), vec![42]);
-    }
+        let caller = hub.caller();
+        let handle = hub.listener().listen(|_| 42);
+        assert_eq!(caller.call(&()), vec![42]);
 
-    #[test]
-    fn cookie_drop_test() {
-        let hub = FnHub::<i32, ()>::new();
-        let registrar = hub.listener();
-        {
-            let _cookie = registrar.listen(|_| 42);
-        } // _cookie is dropped here
-        assert!(registrar.callbacks.lock().is_empty());
+        drop(handle);
+        assert!(caller.call(&()).is_empty());
     }
 }

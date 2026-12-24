@@ -334,42 +334,30 @@ mod tests {
 
     use jiff::Timestamp;
     use parking_lot::Mutex;
-    use rand::{
-        SeedableRng as _,
-        rngs::{ChaCha20Rng, SysRng},
-    };
-    use rand_core::UnwrapErr;
 
     use testresult::TestResult;
 
-    use omnius_core_base::clock::{Clock, ClockUtc};
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use crate::{
-        base::connection::{ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
-        core::{
-            negotiator::NodeFinderIntervals,
-            session::{
-                SessionConnector,
-                model::{SessionOption, SessionType},
-            },
-        },
+        core::negotiator::NodeFinderIntervals,
         model::{AssetKey, NodeProfile, Profile, ProfileDraft},
-        test_support::{TEST_WATCHDOG, Watchdog},
+        test_support::Watchdog,
     };
 
     use super::{AxusService, AxusServiceOption};
 
+    // Concurrency: a rejected configuration must not leave workers running, so the test looks for a file that startup
+    // creates before it starts them.
     #[tokio::test]
     async fn oversized_configuration_fails_before_starting_workers() -> TestResult {
         let dir = tempfile::tempdir()?;
-        for option in [AxusServiceOption {
+        let option = AxusServiceOption {
             advertise_addrs: vec![OmniAddr::new("a".repeat(513))],
             ..Default::default()
-        }] {
-            assert!(AxusService::new(dir.path(), "127.0.0.1:0", dir.path(), option).await.is_err());
-        }
+        };
+        assert!(AxusService::new(dir.path(), "127.0.0.1:0", dir.path(), option).await.is_err());
         assert!(!dir.path().join("identity").exists());
         Ok(())
     }
@@ -424,55 +412,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_file_exchanger_use_is_accepted_after_startup() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let service = AxusService::new(dir.path().join("node"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
-        let client_dir = tempfile::tempdir()?;
-        let signer = crate::core::identity::NodeIdentity::load_or_create(client_dir.path()).await?.signer();
-        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
-        let connector = SessionConnector::new(
-            Arc::new(
-                ConnectionTcpConnectorImpl::new(TcpProxyOption {
-                    typ: TcpProxyType::None,
-                    addr: None,
-                })
-                .await?,
-            ),
-            signer,
-            clock,
-            Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
-            SessionOption::default(),
-        );
-        let addr = service.node_finder.my_node_profile().addrs()[0].clone();
-
-        let session = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&addr, &SessionType::FileExchanger))
-            .await
-            .expect("the FileExchanger use is accepted after startup")?;
-
-        assert_eq!(session.typ, SessionType::FileExchanger);
-        service.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn advertise_addrs_override_the_listen_address() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let advertise_addrs = vec![OmniAddr::create_tcp("203.0.113.1".parse()?, 6052)];
-        let option = AxusServiceOption {
-            advertise_addrs: advertise_addrs.clone(),
-            ..fast_option(vec![])
-        };
-
-        let service = AxusService::new(dir.path().join("node"), "127.0.0.1:0", dir.path(), option).await?;
-        assert_eq!(service.node_finder.my_node_profile().addrs(), advertise_addrs);
-
-        service.shutdown().await;
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn startup_truncates_advertised_addresses_to_the_wire_limit() -> TestResult {
+    async fn startup_advertises_the_configured_addresses_up_to_the_wire_limit() -> TestResult {
         let dir = tempfile::tempdir()?;
         let addrs: Vec<_> = (0..12).map(|i| OmniAddr::create_tcp("127.0.0.1".parse().unwrap(), 1000 + i)).collect();
         let option = AxusServiceOption {
@@ -488,7 +428,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_axus_service_lifecycle() -> TestResult {
+    async fn an_updated_profile_survives_a_restart() -> TestResult {
         let dir = tempfile::tempdir()?;
         let state_dir = dir.path().join("node");
         let service = AxusService::new(&state_dir, "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;

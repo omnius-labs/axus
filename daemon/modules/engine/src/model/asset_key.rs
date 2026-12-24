@@ -50,19 +50,61 @@ mod tests {
     use testresult::TestResult;
 
     use super::AssetKey;
-    use crate::model::ProfileId;
+    use crate::{model::ProfileId, prelude::*, test_support::legacy};
+    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
+    // Compatibility: nodes look a profile up by this key.
     #[test]
     fn a_profile_key_hashes_the_profile_id_with_sha3_256() -> TestResult {
         let id = ProfileId::new("Anonymous", b"known-public-key")?;
         let key = AssetKey::profile(&id);
 
         assert_eq!(key.typ, "profile");
-        assert_eq!(
-            key.hash,
-            omnius_core_omnikit::generated::omni_hash::OmniHash::compute_hash(omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType::Sha3_256, id.as_str().as_bytes())
-        );
+        assert_eq!(key.hash, OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, id.as_str().as_bytes()));
         assert_ne!(key.typ, AssetKey::file(key.hash.clone()).typ);
         Ok(())
+    }
+
+    #[test]
+    fn a_type_over_the_byte_limit_is_rejected() -> TestResult {
+        // The limit counts bytes, so multi-byte characters reach it sooner.
+        for typ in ["a".repeat(64), "a".repeat(65), format!("{}a", "日".repeat(21)), "日".repeat(22)] {
+            let accepted = typ.len() <= 64;
+            let hash = OmniHash {
+                typ: OmniHashAlgorithmType::None,
+                value: vec![],
+            };
+            let key = AssetKey {
+                typ: typ.clone(),
+                hash: hash.clone(),
+            };
+            assert_eq!(key.export().is_ok(), accepted, "{typ}");
+            let old = legacy::AssetKey { typ: typ.clone(), hash }.export()?;
+            assert_eq!(AssetKey::import(&old).is_ok(), accepted, "{typ}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn order_is_consistent_with_equality() {
+        let values: Vec<_> = [OmniHashAlgorithmType::None, OmniHashAlgorithmType::Sha3_256, OmniHashAlgorithmType::Blake3_256]
+            .into_iter()
+            .flat_map(|typ| {
+                ["", "a", "b"].into_iter().flat_map(move |text| {
+                    let typ = typ.clone();
+                    [vec![], vec![0], vec![1]].into_iter().map(move |value| AssetKey {
+                        typ: text.into(),
+                        hash: OmniHash { typ: typ.clone(), value },
+                    })
+                })
+            })
+            .collect();
+        for a in &values {
+            for b in &values {
+                assert_eq!(a.cmp(b) == std::cmp::Ordering::Equal, a == b);
+                assert_eq!(a.partial_cmp(b), Some(a.cmp(b)));
+                assert_eq!(a.cmp(b), b.cmp(a).reverse());
+            }
+        }
     }
 }

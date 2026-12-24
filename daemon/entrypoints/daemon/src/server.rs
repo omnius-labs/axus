@@ -1277,10 +1277,12 @@ mod tests {
             .request_raw_json("POST", "/api/v1/setup", &json!({"name": "owner", "password": "password123"}))
             .await?;
         assert_eq!(status, StatusCode::CONFLICT);
-        let (status, _) = daemon
-            .request_raw_json("POST", "/api/v1/auth/session", &json!({"name": "owner", "password": "wrong"}))
-            .await?;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        for (name, password) in [("owner", "wrong"), ("other", "password123")] {
+            let (status, _) = daemon
+                .request_raw_json("POST", "/api/v1/auth/session", &json!({"name": name, "password": password}))
+                .await?;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{name} with {password}");
+        }
         let response = daemon
             .send_raw(
                 Request::builder()

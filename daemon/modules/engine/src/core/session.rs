@@ -142,14 +142,19 @@ mod tests {
             handshake_timeout: Duration::from_secs(1),
             ..SessionOption::default()
         };
-        let (accepter, connector, tcp_connector) = create_sessions(option, &[SessionType::NodeFinder]).await?;
+        let (accepter, connector, tcp_connector) = create_sessions(option.clone(), &[SessionType::NodeFinder]).await?;
         let silent = open_silent_connections(&tcp_connector, 64).await?;
 
         // A connection above the limit does not even receive the secure handshake.
+        let started = Instant::now();
         let excess = framed_stream(tcp_connector.connect(&test_addr()).await?);
         assert_eq!(
             tokio::time::timeout(TEST_WATCHDOG, excess.receiver.lock().await.recv()).await?.unwrap_err().kind(),
             &omnius_core_omnikit::ErrorKind::EndOfStream
+        );
+        assert!(
+            started.elapsed() < option.handshake_timeout,
+            "the connection is closed at once, not at the handshake deadline"
         );
 
         tokio::time::timeout(TEST_WATCHDOG, async {
@@ -322,7 +327,7 @@ mod tests {
             .await
             .send_message_with::<HelloMessageCodec>(&HelloMessage { version: SessionVersion::V1 })
             .await?;
-        let _: HelloMessage = accepted.stream.receiver.lock().await.recv_message_with::<HelloMessageCodec>().await?;
+        tokio::time::timeout(TEST_WATCHDOG, accepted.stream.receiver.lock().await.recv_message_with::<HelloMessageCodec>()).await??;
         assert!(tokio::time::timeout(TEST_WATCHDOG, stale.stream.receiver.lock().await.recv()).await?.is_err());
 
         accepter.shutdown().await;

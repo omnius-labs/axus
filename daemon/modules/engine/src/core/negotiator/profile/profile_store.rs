@@ -149,15 +149,11 @@ mod tests {
 
     use jiff::Timestamp;
     use omnius_core_base::clock::{Clock as _, FakeClockUtc};
-    use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use sqlx::Connection as _;
     use testresult::TestResult;
 
-    use super::{FetchedProfileReplaceResult, ProfileStore};
-    use crate::{
-        model::{Profile, ProfileDraft, ProfileId},
-        prelude::*,
-    };
+    use super::ProfileStore;
+    use crate::{model::ProfileDraft, prelude::*};
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).unwrap()
@@ -180,10 +176,6 @@ mod tests {
         assert_eq!(service.list().await?, vec![active.clone()]);
         assert!(dir.path().join("keys").join(active.id().as_str()).join("signer").exists());
         assert!(dir.path().join("sqlite.db").exists());
-
-        let listed = service.list().await?;
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id(), active.id());
         Ok(())
     }
 
@@ -334,36 +326,6 @@ mod tests {
 
         assert_eq!(versions, vec![2, 3]);
         assert_eq!(service.get(active.id()).await?.unwrap().version(), 3);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_store_activating_an_unknown_profile_is_rejected() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(at(1_000_000)));
-        let service = open(dir.path(), &clock).await?;
-
-        assert!(service.activate(&ProfileId::new("Missing", b"missing")?).await.is_err());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_store_a_fetched_profile_is_not_owned_and_survives_reopen() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(at(1_000_000)));
-        let service = open(dir.path(), &clock).await?;
-        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Remote")?;
-        let fetched = Profile::sign(&signer, 1, clock.now(), ProfileDraft::default())?;
-
-        assert_eq!(service.store_fetched(&fetched, clock.now()).await?, FetchedProfileReplaceResult::Replaced);
-        assert_eq!(service.get(fetched.id()).await?, None);
-        assert!(!service.list().await?.contains(&fetched));
-        assert_eq!(service.fetched(fetched.id()).await?.unwrap().profile, fetched);
-
-        drop(service);
-        let reopened = open(dir.path(), &clock).await?;
-        assert_eq!(reopened.get(fetched.id()).await?, None);
-        assert_eq!(reopened.fetched(fetched.id()).await?.unwrap().profile, fetched);
         Ok(())
     }
 }

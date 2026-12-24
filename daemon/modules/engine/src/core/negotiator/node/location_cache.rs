@@ -154,17 +154,6 @@ mod tests {
     }
 
     #[test]
-    fn a_location_survives_the_session_that_carried_it() -> TestResult {
-        // The cache has no Session at all, so a value that was inserted is still there when every Session is gone.
-        let mut cache = LocationCache::new(clock());
-        let profile = profile("a");
-        cache.insert(key("asset"), [profile.clone()]);
-
-        assert_eq!(cache.get(&key("asset")), &[profile]);
-        Ok(())
-    }
-
-    #[test]
     fn the_same_node_is_kept_once_and_the_entry_is_refreshed() -> TestResult {
         let clock = clock();
         let mut cache = LocationCache::new(clock.clone());

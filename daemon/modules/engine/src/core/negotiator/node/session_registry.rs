@@ -105,62 +105,38 @@ mod tests {
     const SMALL: &[u8] = &[1];
     const LARGE: &[u8] = &[2];
 
-    #[test]
-    fn the_session_dialed_by_the_smaller_id_is_preferred() {
-        assert_eq!(SessionRegistry::preferred_handshake_type(SMALL, LARGE), SessionHandshakeType::Connected);
-        assert_eq!(SessionRegistry::preferred_handshake_type(LARGE, SMALL), SessionHandshakeType::Accepted);
-    }
-
-    #[test]
-    fn only_the_preferred_session_replaces_a_session_of_the_other_direction() {
+    #[tokio::test]
+    async fn register_keeps_the_session_that_the_smaller_id_dialed() -> TestResult {
+        use Registration::{Rejected, Replaced};
         use SessionHandshakeType::{Accepted, Connected};
 
-        assert!(SessionRegistry::replaces(&Connected, &Accepted, &Connected));
-        assert!(!SessionRegistry::replaces(&Connected, &Connected, &Accepted));
-        assert!(!SessionRegistry::replaces(&Accepted, &Accepted, &Connected));
-        assert!(SessionRegistry::replaces(&Accepted, &Connected, &Accepted));
-    }
+        // The node with the smaller ID keeps the Session that it dialed, and the node with the larger ID keeps the one that it accepted.
+        let cases = [
+            (SMALL, LARGE, Accepted, Connected, Replaced),
+            (SMALL, LARGE, Connected, Accepted, Rejected),
+            (LARGE, SMALL, Connected, Accepted, Replaced),
+            (LARGE, SMALL, Accepted, Connected, Rejected),
+            (SMALL, LARGE, Connected, Connected, Rejected),
+            (SMALL, LARGE, Accepted, Accepted, Rejected),
+            (LARGE, SMALL, Connected, Connected, Rejected),
+            (LARGE, SMALL, Accepted, Accepted, Rejected),
+        ];
+        for (my_id, other_id, existing_type, new_type, expected) in cases {
+            let case = format!("{my_id:?} has {existing_type:?} and gets {new_type:?}");
+            let registry = SessionRegistry::new();
+            let existing = session_status(existing_type)?;
+            let new = session_status(new_type)?;
 
-    #[test]
-    fn the_existing_session_stays_when_both_have_the_same_direction() {
-        use SessionHandshakeType::{Accepted, Connected};
+            assert_eq!(registry.register(my_id, other_id, &existing).await, Registration::Added, "{case}");
+            assert_eq!(registry.register(my_id, other_id, &new).await, expected, "{case}");
 
-        for preferred in [Connected, Accepted] {
-            assert!(!SessionRegistry::replaces(&preferred, &Connected, &Connected));
-            assert!(!SessionRegistry::replaces(&preferred, &Accepted, &Accepted));
+            assert_eq!(existing.cancellation_token.is_cancelled(), expected == Replaced, "{case}");
+            assert!(!new.cancellation_token.is_cancelled(), "{case}");
+            let kept = if expected == Replaced { &new } else { &existing };
+            let statuses = registry.statuses().await;
+            assert_eq!(statuses.len(), 1, "{case}");
+            assert!(Arc::ptr_eq(&statuses[0].1, kept), "{case}");
         }
-    }
-
-    #[tokio::test]
-    async fn register_replaces_a_session_when_the_preferred_one_arrives_later() -> TestResult {
-        // SMALL prefers the Session that it dialed itself, which is the Connected one.
-        let registry = SessionRegistry::new();
-        let existing = session_status(SessionHandshakeType::Accepted)?;
-        let preferred = session_status(SessionHandshakeType::Connected)?;
-
-        assert_eq!(registry.register(SMALL, LARGE, &existing).await, Registration::Added);
-        assert_eq!(registry.register(SMALL, LARGE, &preferred).await, Registration::Replaced);
-
-        assert!(existing.cancellation_token.is_cancelled());
-        assert!(!preferred.cancellation_token.is_cancelled());
-        assert_eq!(registry.ids().await.len(), 1);
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn register_rejects_a_session_when_the_preferred_one_is_already_registered() -> TestResult {
-        // SMALL prefers the Session that it dialed itself, which is the Connected one.
-        let registry = SessionRegistry::new();
-        let preferred = session_status(SessionHandshakeType::Connected)?;
-        let late = session_status(SessionHandshakeType::Accepted)?;
-
-        assert_eq!(registry.register(SMALL, LARGE, &preferred).await, Registration::Added);
-        assert_eq!(registry.register(SMALL, LARGE, &late).await, Registration::Rejected);
-
-        assert!(!preferred.cancellation_token.is_cancelled());
-        assert_eq!(registry.ids().await.len(), 1);
-
         Ok(())
     }
 

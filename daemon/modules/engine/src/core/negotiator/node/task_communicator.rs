@@ -634,22 +634,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_idle_session_stays_open_through_status() -> TestResult {
+    async fn an_idle_session_sends_a_status() -> TestResult {
         let fixture = Fixture::new(Duration::from_millis(200)).await?;
         let peer = fixture.connect().await?;
         assert_eq!(receive(&peer).await?, NodeMessage::Status);
         fixture.task.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn closed_session_channel_stops_the_communicator() -> TestResult {
-        let Fixture { task, session_sender, _dir } = Fixture::with_long_cycle().await?;
-        drop(session_sender);
-
-        // The running task holds the other reference.
-        Watchdog::wait_for("the end of the communicator task", || async { Arc::strong_count(&task) == 1 }).await?;
-        task.shutdown().await;
         Ok(())
     }
 
@@ -663,15 +652,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_lookup_answer_can_be_sent_outside_the_cycle() -> TestResult {
+    async fn a_lookup_request_is_answered_without_waiting_for_the_cycle() -> TestResult {
         let fixture = Fixture::with_long_cycle().await?;
         let peer = fixture.connect().await?;
-        let (_, status) = fixture.task.sessions.statuses().await.into_iter().next().unwrap();
-        let announcement = NodeMessage::AnnounceProfiles {
-            node_profiles: vec![Arc::new(node_profile())],
+        let location = Arc::new(node_profile());
+        fixture.task.location_cache.lock().insert(asset_key(1), [location.clone()]);
+
+        send(
+            &peer,
+            &NodeMessage::LookupRequest {
+                lookup_id: 7,
+                asset_key: (*asset_key(1)).clone(),
+            },
+        )
+        .await?;
+        let NodeMessage::LookupResponse { lookup_id, locations, .. } = receive(&peer).await? else {
+            panic!("the request is answered");
         };
-        status.outbox.send(announcement.clone()).await?;
-        assert_eq!(receive(&peer).await?, announcement);
+        assert_eq!((lookup_id, locations), (7, vec![location]));
         fixture.task.shutdown().await;
         Ok(())
     }

@@ -93,28 +93,16 @@ mod tests {
     use crate::model::ProfileId;
 
     #[tokio::test]
-    async fn a_created_key_is_loaded_again() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let store = ProfileKeyStore::new(dir.path());
-
-        let (id, created) = store.create("Anonymous").await?;
-        let loaded = store.load(&id).await?;
-
-        assert_eq!(id.name(), "Anonymous");
-        assert_eq!(created.export()?, loaded.export()?);
-        assert_eq!(loaded.to_string(), id.to_string());
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn a_restart_loads_the_same_key_and_id() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let created = ProfileKeyStore::new(dir.path()).create("Anonymous").await?;
-        let loaded = ProfileKeyStore::new(dir.path()).create("second").await?;
-        let first_again = ProfileKeyStore::new(dir.path()).load(&created.0).await?;
+        let (id, created) = ProfileKeyStore::new(dir.path()).create("Anonymous").await?;
+        let (second_id, _) = ProfileKeyStore::new(dir.path()).create("second").await?;
+        let loaded = ProfileKeyStore::new(dir.path()).load(&id).await?;
 
-        assert_ne!(created.0, loaded.0);
-        assert_eq!(created.1.export()?, first_again.export()?);
+        assert_eq!(id.name(), "Anonymous");
+        assert_ne!(id, second_id);
+        assert_eq!(loaded.export()?, created.export()?);
+        assert_eq!(loaded.to_string(), id.to_string());
         Ok(())
     }
 

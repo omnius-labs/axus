@@ -33,30 +33,16 @@ mod tests {
     use super::Kadex;
 
     #[test]
-    fn the_nearest_distance_sorts_first() {
-        let target = vec![1u8, 1];
-        let near = vec![1u8, 0];
-        let far = vec![0u8, 0];
-        let distance = |id: &Vec<u8>| -> Vec<u8> { target.iter().zip(id).map(|(left, right)| left ^ right).collect() };
-
-        assert_eq!(Kadex::compare(&distance(&near), &distance(&far)), Ordering::Less);
-    }
-
-    #[test]
-    pub fn compare_test() {
-        let x: Vec<u8> = vec![1, 1, 1, 1];
-        let y: Vec<u8> = vec![1];
-        let res = Kadex::compare(&x, &y);
-        assert_eq!(res, Ordering::Greater);
-
-        let x: Vec<u8> = vec![];
-        let y: Vec<u8> = vec![];
-        let res = Kadex::compare(&x, &y);
-        assert_eq!(res, Ordering::Equal);
-
-        let x: Vec<u8> = vec![0, 0, 0, 0];
-        let y: Vec<u8> = vec![0, 0, 0, 1];
-        let res = Kadex::compare(&x, &y);
-        assert_eq!(res, Ordering::Less);
+    fn distances_are_ordered_by_length_then_from_the_last_byte() {
+        let cases: [(&[u8], &[u8], Ordering); 5] = [
+            (&[1, 1, 1, 1], &[1], Ordering::Greater),
+            (&[], &[], Ordering::Equal),
+            (&[0, 0, 0, 0], &[0, 0, 0, 1], Ordering::Less),
+            (&[0, 1], &[1, 1], Ordering::Less),
+            (&[1, 0], &[0, 1], Ordering::Less),
+        ];
+        for (x, y, expected) in cases {
+            assert_eq!(Kadex::compare(x, y), expected, "{x:?} and {y:?}");
+        }
     }
 }

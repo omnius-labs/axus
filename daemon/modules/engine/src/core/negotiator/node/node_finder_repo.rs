@@ -307,7 +307,8 @@ mod tests {
     #[tokio::test]
     async fn connections_use_durable_pragmas() -> TestResult {
         let (_dir, _, repo) = create_repo().await?;
-        // Held at the same time, so the pool opens new connections as well.
+        // A lost write is only seen after a power failure, so the test reads the settings of the connections.
+        // They are held at the same time, so the pool opens new connections as well.
         let mut connections = Vec::new();
         for _ in 0..3 {
             connections.push(repo.db.acquire().await?);
@@ -403,18 +404,17 @@ mod tests {
     async fn the_entry_seen_longest_ago_is_evicted_first() -> TestResult {
         let (_dir, clock, repo) = create_repo().await?;
         let profiles: Vec<NodeProfile> = (0..3).map(|_| TestNodeProfile::random(vec![OmniAddr::new("test")])).collect();
-        for profile in &profiles {
-            repo.insert_or_update_node_profiles(&[profile]).await?;
+        repo.insert_or_update_node_profiles(&profiles.iter().collect::<Vec<_>>()).await?;
+
+        // The nodes are reached in an order that differs from the order of insertion.
+        for i in [1, 0, 2] {
+            repo.mark_reachable(profiles[i].id()).await?;
             clock.advance(std::time::Duration::from_secs(10));
         }
-
-        // Only the second node was reached recently.
-        repo.mark_reachable(profiles[1].id()).await?;
         repo.shrink(2).await?;
 
         let stored: Vec<NodeProfile> = repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect();
-        assert_eq!(stored.len(), 2);
-        assert!(!stored.contains(&profiles[0]), "the node seen longest ago is evicted first");
+        assert_eq!(stored, vec![profiles[2].clone(), profiles[0].clone()]);
         Ok(())
     }
 

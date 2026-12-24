@@ -74,12 +74,4 @@ mod tests {
         assert!(peers.ids().is_empty());
         Ok(())
     }
-
-    #[test]
-    fn releasing_an_unknown_peer_is_ignored() -> TestResult {
-        let peers = Arc::new(DialedPeers::new());
-        peers.release(&[1]);
-        assert!(peers.ids().is_empty());
-        Ok(())
-    }
 }

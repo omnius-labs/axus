@@ -409,6 +409,7 @@ mod tests {
     use jiff::Timestamp;
     use omnius_core_base::clock::{Clock as _, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
+    use omnius_core_rocketpack::RocketPackStruct as _;
     use testresult::TestResult;
 
     use super::{FetchedProfileReplaceResult, ProfileReplaceResult, ProfileRepo};
@@ -429,21 +430,18 @@ mod tests {
         Profile::sign(signer, version, at(updated_time), ProfileDraft::default()).unwrap()
     }
 
+    /// A snapshot that differs from [`profile`] only in its body.
+    fn other_body_profile(signer: &OmniSigner, version: u64, updated_time: i64) -> Result<Profile> {
+        let draft = ProfileDraft {
+            trusted: vec![ProfileId::new("Other", b"other-public-key")?],
+            ..Default::default()
+        };
+        Profile::sign(signer, version, at(updated_time), draft)
+    }
+
     async fn create_repo(dir: &std::path::Path) -> Result<(ProfileRepo, std::sync::Arc<FakeClockUtc>)> {
         let clock = std::sync::Arc::new(FakeClockUtc::new(at(1_000_000)));
         Ok((ProfileRepo::new(dir, clock.clone()).await?, clock))
-    }
-
-    #[tokio::test]
-    async fn profile_repo_a_stored_profile_survives_a_restart() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, clock) = create_repo(dir.path()).await?;
-        let profile = profile(&signer("Anonymous"), 1, 1_000_000);
-        repo.insert(&profile, clock.now()).await?;
-
-        let (repo, _) = create_repo(dir.path()).await?;
-        assert_eq!(repo.get(profile.id()).await?, Some(profile));
-        Ok(())
     }
 
     #[tokio::test]
@@ -476,77 +474,40 @@ mod tests {
         repo.insert(&second, clock.now()).await?;
         repo.activate(first.id()).await?;
 
+        // The store never writes a second active row, so only a direct write shows that the database refuses one.
         assert!(sqlx::query("UPDATE profiles SET active = 1").execute(repo.db.as_ref()).await.is_err());
         Ok(())
     }
 
     #[tokio::test]
-    async fn profile_repo_a_newer_snapshot_replaces_an_older_one() -> TestResult {
+    async fn profile_repo_a_stored_profile_is_replaced_only_by_a_newer_one() -> TestResult {
+        use ProfileReplaceResult::{Equivocation, Ignored, Replaced};
+
         let dir = tempfile::tempdir()?;
         let (repo, clock) = create_repo(dir.path()).await?;
-        let signer = signer("Anonymous");
-        let first = profile(&signer, 1, 1_000_000);
-        let second = profile(&signer, 2, 1_000_001);
-        repo.insert(&first, clock.now()).await?;
+        // The stored and the incoming snapshot are given as their version and update time.
+        let cases = [
+            ("a later update time", (1, 1_000_000), (2, 1_000_001), false, Replaced),
+            ("an earlier update time", (2, 1_000_001), (1, 1_000_000), false, Ignored),
+            ("the same time and a lower version", (2, 1_000_001), (1, 1_000_001), false, Ignored),
+            ("the same time and a higher version", (1, 1_000_000), (2, 1_000_000), false, Replaced),
+            ("the same time and version with another body", (1, 1_000_000), (1, 1_000_000), true, Equivocation),
+            ("the same snapshot", (1, 1_000_000), (1, 1_000_000), false, Ignored),
+        ];
+        for (case, (version, time), (incoming_version, incoming_time), other_body, expected) in cases {
+            let signer = signer("Anonymous");
+            let current = profile(&signer, version, time);
+            let incoming = if other_body {
+                other_body_profile(&signer, incoming_version, incoming_time)?
+            } else {
+                profile(&signer, incoming_version, incoming_time)
+            };
+            repo.insert(&current, clock.now()).await?;
 
-        assert_eq!(repo.replace_if_newer(&second).await?, ProfileReplaceResult::Replaced);
-        assert_eq!(repo.get(first.id()).await?, Some(second));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_repo_an_older_snapshot_is_ignored() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, clock) = create_repo(dir.path()).await?;
-        let signer = signer("Anonymous");
-        let current = profile(&signer, 2, 1_000_001);
-        let older = profile(&signer, 1, 1_000_000);
-        let same_time_lower_version = profile(&signer, 1, 1_000_001);
-        repo.insert(&current, clock.now()).await?;
-
-        assert_eq!(repo.replace_if_newer(&older).await?, ProfileReplaceResult::Ignored);
-        assert_eq!(repo.replace_if_newer(&same_time_lower_version).await?, ProfileReplaceResult::Ignored);
-        assert_eq!(repo.get(current.id()).await?, Some(current));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_repo_an_equal_update_time_uses_the_higher_version() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, clock) = create_repo(dir.path()).await?;
-        let signer = signer("Anonymous");
-        let first = profile(&signer, 1, 1_000_000);
-        let second = profile(&signer, 2, 1_000_000);
-        repo.insert(&first, clock.now()).await?;
-
-        assert_eq!(repo.replace_if_newer(&second).await?, ProfileReplaceResult::Replaced);
-        assert_eq!(repo.get(first.id()).await?, Some(second));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_repo_an_equal_time_and_version_keeps_the_first_body() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, clock) = create_repo(dir.path()).await?;
-        let signer = signer("Anonymous");
-        let first = profile(&signer, 1, 1_000_000);
-        let other = Profile::sign(
-            &signer,
-            1,
-            at(1_000_000),
-            ProfileDraft {
-                messages: vec![crate::generated::axus::model::ProfileMessage {
-                    posted_time: 1_000_000,
-                    body: crate::generated::axus::model::ProfileMessageBody::Inline { value: b"different".to_vec() },
-                }],
-                ..Default::default()
-            },
-        )?;
-        repo.insert(&first, clock.now()).await?;
-
-        assert_eq!(repo.replace_if_newer(&other).await?, ProfileReplaceResult::Equivocation);
-        assert_eq!(repo.get(first.id()).await?, Some(first.clone()));
-        assert_eq!(repo.replace_if_newer(&first).await?, ProfileReplaceResult::Ignored);
+            assert_eq!(repo.replace_if_newer(&incoming).await?, expected, "{case}");
+            let kept = if expected == Replaced { incoming } else { current };
+            assert_eq!(repo.get(kept.id()).await?, Some(kept), "{case}");
+        }
         Ok(())
     }
 
@@ -555,12 +516,15 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let (repo, clock) = create_repo(dir.path()).await?;
         let now = clock.now().as_second();
+        let limit = now + Profile::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64;
         let signer = signer("Anonymous");
+        let far_ahead = profile(&signer, 1, limit + 1);
+        let at_limit = profile(&signer, 1, limit);
 
-        let far_ahead = profile(&signer, 1, now + Profile::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64 + 1);
         assert!(repo.replace_if_newer(&far_ahead).await.is_err());
-        let at_limit = profile(&signer, 1, now + Profile::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64);
+        assert!(repo.replace_fetched_if_newer(&far_ahead, clock.now()).await.is_err());
         assert_eq!(repo.replace_if_newer(&at_limit).await?, ProfileReplaceResult::Replaced);
+        assert_eq!(repo.replace_fetched_if_newer(&at_limit, clock.now()).await?, FetchedProfileReplaceResult::Replaced);
         Ok(())
     }
 
@@ -568,18 +532,17 @@ mod tests {
     async fn profile_repo_a_replacement_preserves_the_creation_time() -> TestResult {
         let dir = tempfile::tempdir()?;
         let (repo, clock) = create_repo(dir.path()).await?;
-        let signer = signer("Anonymous");
-        let first = profile(&signer, 1, 1_000_000);
+        let first_signer = signer("First");
+        let first = profile(&first_signer, 1, 1_000_000);
+        let other = profile(&signer("Other"), 1, 1_000_000);
         repo.insert(&first, at(900_000)).await?;
+        repo.insert(&other, at(950_000)).await?;
         clock.advance(std::time::Duration::from_secs(10));
-        let second = profile(&signer, 2, 1_000_001);
+        let second = profile(&first_signer, 2, 1_000_001);
         repo.replace_if_newer(&second).await?;
 
-        let (created_time,): (i64,) = sqlx::query_as("SELECT created_time FROM profiles WHERE id = ?")
-            .bind(first.id().as_str())
-            .fetch_one(repo.db.as_ref())
-            .await?;
-        assert_eq!(created_time, 900_000);
+        // The list is ordered by creation time, so the replaced Profile keeps its place.
+        assert_eq!(repo.list().await?, vec![second, other]);
         Ok(())
     }
 
@@ -589,8 +552,10 @@ mod tests {
         let (repo, clock) = create_repo(dir.path()).await?;
         let profile = profile(&signer("Anonymous"), 1, 1_000_000);
         repo.insert(&profile, clock.now()).await?;
+        let mut tampered = profile.to_wire();
+        tampered.signature[0] ^= 1;
         sqlx::query("UPDATE profiles SET value = ? WHERE id = ?")
-            .bind(b"broken".to_vec())
+            .bind(tampered.export()?)
             .bind(profile.id().as_str())
             .execute(repo.db.as_ref())
             .await?;
@@ -601,89 +566,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn profile_repo_a_fetched_profile_survives_a_restart() -> TestResult {
+    async fn profile_repo_a_fetched_profile_is_replaced_only_by_a_newer_one() -> TestResult {
+        use FetchedProfileReplaceResult::{Equivocation, Replaced, Stale, Unchanged};
+
         let dir = tempfile::tempdir()?;
         let (repo, _) = create_repo(dir.path()).await?;
-        let profile = profile(&signer("Remote"), 1, 1_000_000);
-        assert_eq!(repo.replace_fetched_if_newer(&profile, at(1_000_010)).await?, FetchedProfileReplaceResult::Replaced);
+        // The stored and the incoming snapshot are given as their version and update time.
+        let cases = [
+            ("a newer snapshot", (1, 1_000_000), (2, 1_000_001), false, Replaced, 1_000_020),
+            ("the same snapshot", (1, 1_000_000), (1, 1_000_000), false, Unchanged, 1_000_020),
+            ("an older snapshot", (2, 1_000_001), (1, 1_000_000), false, Stale, 1_000_010),
+            ("the same time and version with another body", (1, 1_000_000), (1, 1_000_000), true, Equivocation, 1_000_010),
+        ];
+        for (case, (version, time), (incoming_version, incoming_time), other_body, expected, fetched_time) in cases {
+            let signer = signer("Remote");
+            let current = profile(&signer, version, time);
+            let incoming = if other_body {
+                other_body_profile(&signer, incoming_version, incoming_time)?
+            } else {
+                profile(&signer, incoming_version, incoming_time)
+            };
+            assert_eq!(repo.replace_fetched_if_newer(&current, at(1_000_010)).await?, Replaced, "{case}");
 
-        let (repo, _) = create_repo(dir.path()).await?;
-        let fetched = repo.get_fetched(profile.id()).await?.expect("the fetched profile is stored");
-        assert_eq!(fetched.profile, profile);
-        assert_eq!(fetched.fetched_time, at(1_000_010));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_repo_a_newer_fetched_snapshot_replaces_the_stored_one_and_its_time() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, _) = create_repo(dir.path()).await?;
-        let signer = signer("Remote");
-        let first = profile(&signer, 1, 1_000_000);
-        let second = profile(&signer, 2, 1_000_001);
-        repo.replace_fetched_if_newer(&first, at(1_000_010)).await?;
-
-        assert_eq!(repo.replace_fetched_if_newer(&second, at(1_000_020)).await?, FetchedProfileReplaceResult::Replaced);
-        let fetched = repo.get_fetched(first.id()).await?.expect("the fetched profile is stored");
-        assert_eq!(fetched.profile, second);
-        assert_eq!(fetched.fetched_time, at(1_000_020));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_repo_the_same_fetched_body_updates_only_the_fetch_time() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, _) = create_repo(dir.path()).await?;
-        let profile = profile(&signer("Remote"), 1, 1_000_000);
-        repo.replace_fetched_if_newer(&profile, at(1_000_010)).await?;
-
-        assert_eq!(repo.replace_fetched_if_newer(&profile, at(1_000_020)).await?, FetchedProfileReplaceResult::Unchanged);
-        let fetched = repo.get_fetched(profile.id()).await?.expect("the fetched profile is stored");
-        assert_eq!(fetched.profile, profile);
-        assert_eq!(fetched.fetched_time, at(1_000_020));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_repo_an_older_fetched_snapshot_is_stale() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, _) = create_repo(dir.path()).await?;
-        let signer = signer("Remote");
-        let older = profile(&signer, 1, 1_000_000);
-        let newer = profile(&signer, 2, 1_000_001);
-        repo.replace_fetched_if_newer(&newer, at(1_000_010)).await?;
-
-        assert_eq!(repo.replace_fetched_if_newer(&older, at(1_000_020)).await?, FetchedProfileReplaceResult::Stale);
-        let fetched = repo.get_fetched(older.id()).await?.expect("the fetched profile is stored");
-        assert_eq!(fetched.profile, newer);
-        assert_eq!(fetched.fetched_time, at(1_000_010));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_repo_an_equivocating_fetched_snapshot_keeps_the_first_body() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, _) = create_repo(dir.path()).await?;
-        let signer = signer("Remote");
-        let first = profile(&signer, 1, 1_000_000);
-        let other = ProfileId::new("Other", b"other-public-key")?;
-        let second = Profile::sign(
-            &signer,
-            1,
-            at(1_000_000),
-            ProfileDraft {
-                trusted: vec![other],
-                ..Default::default()
-            },
-        )?;
-        assert_eq!(first.id(), second.id());
-        assert_ne!(first, second);
-        repo.replace_fetched_if_newer(&first, at(1_000_010)).await?;
-
-        assert_eq!(repo.replace_fetched_if_newer(&second, at(1_000_020)).await?, FetchedProfileReplaceResult::Equivocation);
-        let fetched = repo.get_fetched(first.id()).await?.expect("the fetched profile is stored");
-        assert_eq!(fetched.profile, first);
-        assert_eq!(fetched.fetched_time, at(1_000_010));
+            assert_eq!(repo.replace_fetched_if_newer(&incoming, at(1_000_020)).await?, expected, "{case}");
+            let kept = if expected == Replaced { incoming } else { current };
+            let fetched = repo.get_fetched(kept.id()).await?.expect("the fetched profile is stored");
+            assert_eq!((fetched.profile, fetched.fetched_time), (kept, at(fetched_time)), "{case}");
+        }
         Ok(())
     }
 

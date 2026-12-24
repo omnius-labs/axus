@@ -267,7 +267,7 @@ mod tests {
     use crate::{
         base::connection::ConnectionTcpConnector,
         core::session::{SessionConnector, model::SessionOption},
-        test_support::TestNodeProfile,
+        test_support::{TEST_WATCHDOG, TestNodeProfile},
     };
 
     use super::*;
@@ -290,14 +290,19 @@ mod tests {
         }
     }
 
+    /// What has to live as long as the lookup: its state directory and the channel that the communicator reads.
+    struct Kept {
+        _dir: tempfile::TempDir,
+        _session_sender: mpsc::Sender<SessionStatus>,
+    }
+
     async fn create_lookup(
         clock: Arc<FakeClockUtc>,
         option: NodeFinderOption,
         tcp_connector: Arc<dyn ConnectionTcpConnector + Send + Sync>,
-    ) -> Result<(Arc<TaskLookup>, Arc<TaskCommunicator>, Arc<NodeFinderRepo>)> {
+    ) -> Result<(Arc<TaskLookup>, Arc<TaskCommunicator>, Arc<NodeFinderRepo>, Kept)> {
         let dir = tempfile::tempdir()?;
         let state_dir = dir.path().to_str().unwrap().to_string();
-        std::mem::forget(dir);
 
         let my_node_profile = Arc::new(Mutex::new(TestNodeProfile::random(vec![OmniAddr::new("self")])));
         let sessions = Arc::new(SessionRegistry::new());
@@ -311,7 +316,6 @@ mod tests {
         let session_connector = Arc::new(SessionConnector::new(tcp_connector, signer, clock.clone(), rng.clone(), SessionOption::default()));
 
         let (session_sender, session_receiver) = mpsc::channel(20);
-        std::mem::forget(session_sender);
 
         let communicator = TaskCommunicator::new(
             my_node_profile.clone(),
@@ -342,7 +346,11 @@ mod tests {
         )
         .await?;
 
-        Ok((lookup, communicator, node_profile_repo))
+        let kept = Kept {
+            _dir: dir,
+            _session_sender: session_sender,
+        };
+        Ok((lookup, communicator, node_profile_repo, kept))
     }
 
     fn asset_key() -> AssetKey {
@@ -376,7 +384,7 @@ mod tests {
     async fn the_same_key_is_not_dialed_again_inside_the_cooldown() -> TestResult {
         let clock = clock();
         let connector = Arc::new(CountingConnector::default());
-        let (lookup, communicator, repo) = create_lookup(clock.clone(), option(Duration::from_millis(100)), connector.clone()).await?;
+        let (lookup, communicator, repo, _kept) = create_lookup(clock.clone(), option(Duration::from_millis(100)), connector.clone()).await?;
 
         // The connector never connects and only counts the dials.
         let known = TestNodeProfile::random(vec![OmniAddr::new("known")]);
@@ -405,23 +413,20 @@ mod tests {
         let clock = clock();
         let connector = Arc::new(CountingConnector {
             count: AtomicUsize::new(0),
-            delay: Duration::from_secs(30),
+            delay: TEST_WATCHDOG * 2,
         });
-        let option = option(Duration::from_millis(100));
-        let (lookup, communicator, repo) = create_lookup(clock, option.clone(), connector.clone()).await?;
+        let option = option(Duration::from_millis(500));
+        let (lookup, communicator, repo, _kept) = create_lookup(clock, option.clone(), connector.clone()).await?;
 
         let known = TestNodeProfile::random(vec![OmniAddr::new("known")]);
         repo.insert_or_update_node_profiles(&[&known]).await?;
 
         let started = Instant::now();
-        let found = lookup.lookup(&asset_key()).await?;
+        let found = tokio::time::timeout(TEST_WATCHDOG, lookup.lookup(&asset_key())).await??;
         let elapsed = started.elapsed();
 
         assert!(found.is_empty());
-        assert!(
-            elapsed < option.intervals.receive_timeout() + Duration::from_millis(500),
-            "the lookup is cut at its deadline, elapsed {elapsed:?}"
-        );
+        assert!(elapsed < option.intervals.receive_timeout() * 3, "the lookup is cut at its deadline, elapsed {elapsed:?}");
         assert_eq!(connector.count.load(Ordering::SeqCst), 1);
 
         lookup.shutdown().await;

@@ -60,12 +60,9 @@ mod tests {
 
     use super::*;
 
-    fn known(id: u8, addrs: &[u8]) -> KnownNode {
-        let profile = TestNodeProfile::random(vec![OmniAddr::new("addr")]);
-        // The XOR distance uses the node ID, which is derived from the public key, so the test builds the entry around that key.
-        let _ = (id, addrs);
+    fn known() -> KnownNode {
         KnownNode {
-            profile,
+            profile: TestNodeProfile::random(vec![OmniAddr::new("addr")]),
             last_seen: 0,
             fail_count: 0,
             last_attempt: 0,
@@ -74,7 +71,7 @@ mod tests {
 
     #[test]
     fn the_node_itself_and_the_excluded_one_are_not_returned() {
-        let known: Vec<KnownNode> = (0..4).map(|i| known(i, &[])).collect();
+        let known: Vec<KnownNode> = (0..4).map(|_| known()).collect();
         let base = known[0].profile.id();
         let target = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"target").value;
 
@@ -97,7 +94,7 @@ mod tests {
 
     #[test]
     fn at_most_the_requested_count_is_returned() {
-        let known: Vec<KnownNode> = (0..4).map(|i| known(i, &[])).collect();
+        let known: Vec<KnownNode> = (0..4).map(|_| known()).collect();
         let base = known[0].profile.id();
         let target = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"target").value;
 

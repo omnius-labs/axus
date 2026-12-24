@@ -110,6 +110,8 @@ mod tests {
 
     const BLOCK_SIZE: u32 = 256;
 
+    // Data corruption: a file that is split and joined again has to keep every byte. The test takes the place of the exchanger, so it
+    // reads from the store which blocks are missing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_published_file_is_restored_byte_for_byte() -> TestResult {
         for (name, content, min_rank) in [
@@ -124,6 +126,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: subscriptions of one root hash share its blocks, and each output has to be whole. The store is read as above.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn duplicate_subscriptions_round_trip() -> TestResult {
         let content: Vec<u8> = (0..16 * 1024).map(|i| (i % 251) as u8).collect();

@@ -634,7 +634,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: a rest of an earlier attempt must not end up in the output.
+    // Data corruption: leftover output of an earlier attempt must not end up in the file.
     #[tokio::test]
     async fn create_output_replaces_a_stale_temporary() -> TestResult {
         let fixture = Fixture::new()?;
@@ -747,7 +747,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: a directory stands in for a temporary output that cannot be deleted.
+    // Data loss: a cleanup that fails must keep the row until its temporary output is gone, and must not touch the file at the destination.
     #[tokio::test]
     async fn a_failed_cleanup_keeps_the_canceled_row_until_a_sweep_deletes_the_temporary() -> TestResult {
         for remove in [false, true] {
@@ -783,7 +783,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: the state that a crash during decoding leaves is made by hand.
+    // Data corruption: decoding has to start over after a crash, or the output would mix old and new content.
     #[tokio::test]
     async fn reopen_with_a_partial_temporary_restarts_decoding() -> TestResult {
         let fixture = Fixture::new()?;
@@ -805,7 +805,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: permissions make the rename or the sync fail, and the output must not be reported as complete.
+    // Data loss: an output that is reported as complete before it is renamed and synced can be lost.
     #[cfg(unix)]
     #[tokio::test]
     async fn an_output_stays_finalizing_until_the_rename_and_the_directory_sync_succeed() -> TestResult {
@@ -872,7 +872,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: the pending sweep is internal state, and temporary outputs stay if it is dropped.
+    // Concurrency: the background task has to keep retrying the sweep and still shut down, and only the store shows that the sweep is done.
     #[tokio::test]
     async fn the_decoder_retries_a_sweep_with_backoff() -> TestResult {
         let fixture = Fixture::new()?;
@@ -939,7 +939,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: a stored block is deleted by hand to make the decoding fail.
+    // Data loss: a decoding that fails must not touch the file that is already at the destination.
     #[tokio::test]
     async fn decode_failure_preserves_external_output_and_discards_only_temporary() -> TestResult {
         let fixture = Fixture::new()?;
@@ -958,7 +958,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: a failure that is not recorded would keep the destination reserved.
+    // Data corruption: the stored row has to record the failure, or it would claim the destination forever.
     #[tokio::test]
     async fn too_long_temporary_name_records_failed_and_releases_reservation() -> TestResult {
         let fixture = Fixture::new()?;
@@ -980,7 +980,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: only the stored keys show that the blocks of a removed subscription are deleted.
+    // Data corruption: a row and its blocks have to go together, or the store would hold blocks that no row refers to.
     #[tokio::test]
     async fn completed_cancel_and_remove_succeed_after_output_directory_is_deleted() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1279,7 +1279,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: subscriptions share the blocks of one root hash.
+    // Data loss: subscriptions share the blocks of one root hash, and removing one must not delete them.
     #[tokio::test]
     async fn duplicate_subscriptions_share_progress_and_remove() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1319,7 +1319,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: the keys that a crash leaves are made by hand.
+    // Data loss: a restart must delete only the blocks that no row refers to.
     #[tokio::test]
     async fn reopen_removes_orphan_keys_and_preserves_referenced_blocks() -> TestResult {
         let fixture = Fixture::new()?;

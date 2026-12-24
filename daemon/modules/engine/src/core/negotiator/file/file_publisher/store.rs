@@ -735,7 +735,7 @@ mod tests {
         Ok(keys)
     }
 
-    // Data loss: the stored keys and a rejected COMMIT show that a failed commit leaves no half-published file.
+    // Data corruption: a commit that fails must not leave a half-published file.
     #[tokio::test]
     async fn a_failed_metadata_commit_deletes_the_moved_blocks_and_allows_a_retry() -> TestResult {
         let fixture = Fixture::new()?;
@@ -871,7 +871,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: the pending sweep is internal state, and blocks pile up if it is dropped.
+    // Concurrency: the background task has to keep retrying the sweep and still shut down, and only the store shows that the sweep is done.
     #[tokio::test]
     async fn the_encoder_retries_a_sweep_with_backoff() -> TestResult {
         let fixture = Fixture::new()?;
@@ -913,7 +913,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: only the stored keys show which blocks a failed commit kept.
+    // Data loss: a rename that fails must not delete the blocks that a published file uses.
     #[tokio::test]
     async fn rename_failure_keeps_active_blocks_and_sweeps_orphans() -> TestResult {
         let fixture = Fixture::new()?;
@@ -975,7 +975,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: only the stored keys show what a sweep deletes.
+    // Data loss: a sweep must not delete a block that a published or pending file uses.
     #[tokio::test]
     async fn sweep_uses_current_references_and_keeps_pending_and_processing() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1067,7 +1067,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: two names share the blocks of one root hash.
+    // Data loss: two names share the blocks of one root hash, and removing one must not delete them.
     #[tokio::test]
     async fn remove_preserves_shared_root_until_last_name() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1086,7 +1086,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: the state that a crash during a commit leaves is made by hand.
+    // Data corruption: a crash during a commit must not leave a half-published file.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn interrupted_commit_recovers_and_republishes() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1198,7 +1198,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: the row and the staged file show how far an upload that can be resumed has come.
+    // Data corruption: an upload that resumes at a wrong offset would publish damaged content.
     #[tokio::test]
     async fn a_publication_is_created_before_its_content_and_follows_the_offsets() -> TestResult {
         let fixture = Fixture::new()?;

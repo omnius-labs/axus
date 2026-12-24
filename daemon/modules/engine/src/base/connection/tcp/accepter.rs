@@ -138,6 +138,7 @@ impl Shutdown for UpnpPortMapping {
 #[cfg(test)]
 mod tests {
     use testresult::TestResult;
+    use tokio::net::TcpStream;
 
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
@@ -146,13 +147,14 @@ mod tests {
     #[tokio::test]
     async fn unspecified_listen_address_advertises_reachable_ips_with_the_listen_port() -> TestResult {
         let accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("0.0.0.0".parse()?, 0), false).await?;
-        let port = accepter.listener.local_addr()?.port();
 
         // The reachable IPs depend on the machine, so the test checks the form of each address, not their number.
+        // A machine without a global IP advertises none, and the test checks nothing there.
         for addr in accepter.get_advertised_addrs().await? {
             let socket_addr = addr.parse_tcp_ip()?;
             assert!(!socket_addr.ip().is_unspecified());
-            assert_eq!(socket_addr.port(), port);
+            // The listener accepts on every address of the machine, so the loopback address reaches it on its port.
+            TcpStream::connect(("127.0.0.1", socket_addr.port())).await?;
         }
 
         Ok(())

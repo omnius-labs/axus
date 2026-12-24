@@ -348,8 +348,8 @@ mod tests {
 
     use super::{AxusService, AxusServiceOption};
 
-    // Concurrency: a rejected configuration must not leave workers running, so the test looks for a file that startup
-    // creates before it starts them.
+    // Concurrency: a rejected configuration must not leave workers running, so the test looks for the identity
+    // directory, which startup creates before it starts them.
     #[tokio::test]
     async fn oversized_configuration_fails_before_starting_workers() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -367,9 +367,9 @@ mod tests {
         let dir = tempfile::tempdir()?;
 
         let owner = AxusService::new(dir.path().join("owner"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
-        let owner_id = owner.node_finder.my_node_profile().id().to_vec();
+        let owner_id = owner.my_node_profile().id().to_vec();
 
-        let owner_node_profile = owner.node_finder.my_node_profile();
+        let owner_node_profile = owner.my_node_profile();
         let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![owner_node_profile.clone()])).await?;
 
         // A node sends its wants only to nodes that are closer to the key, so the key is that of the owner.
@@ -420,7 +420,7 @@ mod tests {
             ..fast_option(vec![])
         };
         let service = AxusService::new(dir.path().join("state"), "127.0.0.1:0", dir.path(), option).await?;
-        let profile = service.node_finder.my_node_profile();
+        let profile = service.my_node_profile();
         assert_eq!(profile.addrs(), &addrs[..NodeProfile::MAX_WIRE_ADDRS]);
         assert_eq!(crate::protocol::NodeProfileCodec::decode(&crate::protocol::NodeProfileCodec::encode(&profile)?)?, profile);
         service.shutdown().await;
@@ -467,7 +467,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let owner = AxusService::new(dir.path().join("owner"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
         let owner_profile = owner.active_profile().await?.expect("a fresh node has an active profile");
-        let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![owner.node_finder.my_node_profile()])).await?;
+        let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![owner.my_node_profile()])).await?;
 
         let fetched = Arc::new(Mutex::new(None::<Profile>));
         Watchdog::wait_for("the seeker fetches the owner's profile", || {

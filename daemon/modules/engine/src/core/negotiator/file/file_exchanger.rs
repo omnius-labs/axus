@@ -483,7 +483,7 @@ mod tests {
         /// Answers every request with a presence bitmap that has no set bit.
         NoBlocks,
         /// Answers a request with a presence bitmap whose number of bits does not match the request.
-        ShortHaveMap,
+        MismatchedHaveMap,
         /// Answers every request with a presence bitmap that has every bit set, and sends no block.
         BlocksNeverArrive,
         /// Unchokes the requester and keeps the Session alive, but never answers.
@@ -576,8 +576,9 @@ mod tests {
                                 let bits = vec![0xffu8; block_hashes.len().div_ceil(8)];
                                 Self::send(&session, &ExchangeMessage::HaveMap { bits }).await?;
                             }
-                            (Behavior::ShortHaveMap, ExchangeMessage::Request { .. }) => {
-                                Self::send(&session, &ExchangeMessage::HaveMap { bits: vec![0b0000_0001] }).await?;
+                            (Behavior::MismatchedHaveMap, ExchangeMessage::Request { block_hashes }) => {
+                                let bits = vec![0u8; block_hashes.len().div_ceil(8) + 1];
+                                Self::send(&session, &ExchangeMessage::HaveMap { bits }).await?;
                             }
                             _ => {}
                         }
@@ -739,9 +740,15 @@ mod tests {
         Ok(())
     }
 
-    async fn expect_exclusion_then_transfer(case: &str, behavior: Behavior, expect_transfer: bool) -> TestResult {
+    async fn expect_exclusion_then_transfer(case: &str, behavior: Behavior, violation: bool) -> TestResult {
         let publisher = TestNode::new().await?;
-        let subscriber = TestNode::new().await?;
+        // A violation also leaves a request unanswered, so its case puts the request deadline past the watchdog: only
+        // the violation can exclude the peer.
+        let mut intervals = fast_intervals();
+        if violation {
+            intervals.request_timeout = TEST_WATCHDOG * 2;
+        }
+        let subscriber = TestNode::with_intervals(|_| {}, intervals).await?;
         let peer = Arc::new(RawPeer::new().await?);
         let token = CancellationToken::new();
         let serving = peer.serve(behavior, token.clone());
@@ -752,18 +759,18 @@ mod tests {
         subscriber.knows(&[&peer.endpoint.profile]);
         let ctx = subscriber.ctx().clone();
         let peer_id = peer.id();
-        Watchdog::wait_for(&format!("{case}: the peer is excluded"), || {
-            let (ctx, peer_id) = (ctx.clone(), peer_id.clone());
-            async move { ctx.is_excluded(&peer_id) }
+        // The exclusion is recorded before the Session leaves the registry, so both are waited for.
+        Watchdog::wait_for(&format!("{case}: the peer is excluded and its Session closed"), || {
+            let (ctx, peer_id, root_hash) = (ctx.clone(), peer_id.clone(), root_hash.clone());
+            async move { ctx.is_excluded(&peer_id) && ctx.registry.count_by_root_hash(&root_hash) == 0 }
         })
         .await?;
-        assert_eq!(subscriber.ctx().registry.count_by_root_hash(&root_hash), 0, "{case}");
         // None of these peers sends a block that is valid and requested, so nothing is stored.
         let file = subscriber.ctx().file_subscriber.find_file(&id).await?.unwrap();
         assert_eq!(file.block_count_downloaded, 0, "{case}");
         assert_eq!(subscriber.ctx().file_subscriber.read_provided_block(&root_hash, &root_hash).await?, None, "{case}");
 
-        if expect_transfer {
+        if violation {
             // Another node still provides the file, and the subscription completes without the excluded one.
             subscriber.knows(&[&peer.endpoint.profile, &publisher.endpoint.profile]);
             subscriber.wait_completed(&id).await?;
@@ -780,15 +787,15 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_peer_that_breaks_the_protocol_or_stops_answering_is_excluded() -> TestResult {
-        // The last value is whether the subscription then completes from another node.
-        for (name, behavior, expect_transfer) in [
+        // The last value is whether the peer violates the protocol. The subscription then completes from another node.
+        for (name, behavior, violation) in [
             ("a block that does not match its hash", Behavior::BadBlock, true),
             ("a block nobody requested", Behavior::UnrequestedBlock, true),
-            ("a presence bitmap that does not match the request", Behavior::ShortHaveMap, true),
+            ("a presence bitmap that does not match the request", Behavior::MismatchedHaveMap, true),
             ("no answer until the request deadline", Behavior::IgnoreRequests, false),
             ("silence until the receive deadline", Behavior::Silent, false),
         ] {
-            expect_exclusion_then_transfer(name, behavior, expect_transfer).await?;
+            expect_exclusion_then_transfer(name, behavior, violation).await?;
         }
         Ok(())
     }
@@ -800,9 +807,10 @@ mod tests {
         let token = CancellationToken::new();
         let serving = peer.serve(Behavior::IgnoreRequests, token.clone());
         let intervals = FileExchangerIntervals {
-            // The request is retracted long before the Session would be closed for silence.
+            // The request deadline is past the watchdog. Otherwise a Session closed at the deadline and dialed again
+            // also asks a second time, without any retraction.
             request_retract_after: Duration::from_millis(100),
-            request_timeout: Duration::from_secs(30),
+            request_timeout: TEST_WATCHDOG * 2,
             ..fast_intervals()
         };
         let subscriber = TestNode::with_intervals(|_| {}, intervals).await?;

@@ -444,6 +444,7 @@ mod tests {
         Ok((ProfileRepo::new(dir, clock.clone()).await?, clock))
     }
 
+    // Data corruption: at most one stored row may be active, and `active` would hide a second one.
     #[tokio::test]
     async fn profile_repo_exactly_one_profile_is_active() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -464,6 +465,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: the database itself has to refuse a second active row. The store never writes one, so the test writes it directly.
     #[tokio::test]
     async fn profile_repo_a_partial_index_rejects_a_second_active_row() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -474,7 +476,6 @@ mod tests {
         repo.insert(&second, clock.now()).await?;
         repo.activate(first.id()).await?;
 
-        // The store never writes a second active row, so only a direct write shows that the database refuses one.
         assert!(sqlx::query("UPDATE profiles SET active = 1").execute(repo.db.as_ref()).await.is_err());
         Ok(())
     }
@@ -546,6 +547,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: a stored Profile that was altered must not be read as valid.
     #[tokio::test]
     async fn profile_repo_a_stored_body_with_a_broken_signature_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;

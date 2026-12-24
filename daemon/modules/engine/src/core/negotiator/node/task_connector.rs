@@ -243,6 +243,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: connectors that run at the same time share the reservations, and one that is left behind blocks the node forever.
     #[tokio::test]
     async fn concurrent_connects_do_not_target_the_same_node() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -304,6 +305,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: a reservation that outlives its Session keeps the peer from being dialed again.
     #[tokio::test]
     async fn a_dialed_peer_is_released_when_the_session_ends() -> TestResult {
         let peer = ListeningNode::start("peer").await?;

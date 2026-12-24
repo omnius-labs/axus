@@ -118,6 +118,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: a damaged key must be reported, not used.
     #[tokio::test]
     async fn a_broken_key_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -128,6 +129,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: the key of another Profile must not sign for this one.
     #[tokio::test]
     async fn a_key_that_does_not_match_the_stored_id_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -154,6 +156,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: a key directory that names no Profile must be reported, not skipped.
     #[tokio::test]
     async fn an_invalid_key_directory_name_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;

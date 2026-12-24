@@ -193,6 +193,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a crash between the write of the key and of the Profile must not make the key unusable.
     #[tokio::test]
     async fn profile_store_startup_a_key_without_a_body_is_recovered_as_an_empty_profile() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -211,6 +212,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a missing key has to be reported at startup, because the Profile can no longer be signed.
     #[tokio::test]
     async fn profile_store_startup_a_body_without_a_key_fails_startup() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -224,6 +226,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: a stored state without an active Profile has to be repaired at startup.
     #[tokio::test]
     async fn profile_store_startup_a_state_without_an_active_profile_activates_the_oldest() -> TestResult {
         let dir = tempfile::tempdir()?;

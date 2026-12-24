@@ -304,11 +304,11 @@ mod tests {
         Ok((dir, clock, repo))
     }
 
+    // Data loss: a write that is not durable is lost only in a power failure, so the test reads the settings of the connections.
     #[tokio::test]
     async fn connections_use_durable_pragmas() -> TestResult {
         let (_dir, _, repo) = create_repo().await?;
-        // A lost write is only seen after a power failure, so the test reads the settings of the connections.
-        // They are held at the same time, so the pool opens new connections as well.
+        // The connections are held at the same time, so the pool opens new connections as well.
         let mut connections = Vec::new();
         for _ in 0..3 {
             connections.push(repo.db.acquire().await?);
@@ -327,6 +327,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a stored row that cannot be read is skipped, but it must not be deleted.
     #[tokio::test]
     async fn invalid_stored_profiles_are_skipped_without_deleting_rows() -> TestResult {
         use crate::{generated::axus::model as wire, protocol::uri::UriConverter};

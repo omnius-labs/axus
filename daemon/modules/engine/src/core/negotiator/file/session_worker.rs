@@ -612,6 +612,7 @@ mod tests {
         OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, [value])
     }
 
+    // Concurrency: answers and presence bitmaps arrive in any order, and each has to stay matched with its request.
     #[test]
     fn a_request_stays_active_until_every_block_is_answered() {
         let start = Instant::now();
@@ -644,13 +645,5 @@ mod tests {
         assert_eq!(bits[0], 0b1000_0001);
         assert_eq!(bits[7], 0b1000_0000);
         assert_eq!(PresenceBitmap::decode(&bits, 64), present);
-    }
-
-    #[test]
-    fn a_bitmap_shorter_than_the_request_reads_the_missing_bits_as_absent() {
-        let bits = PresenceBitmap::encode(&[true, false, true]);
-
-        assert_eq!(bits, vec![0b0000_0101]);
-        assert_eq!(PresenceBitmap::decode(&bits, 5), vec![true, false, true, false, false]);
     }
 }

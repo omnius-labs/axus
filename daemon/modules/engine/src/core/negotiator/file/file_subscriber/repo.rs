@@ -562,11 +562,12 @@ mod tests {
 
     use super::FileSubscriberRepo;
 
+    // Data loss: without these settings a power failure can lose a committed row.
     #[tokio::test]
     async fn connections_use_durable_pragmas() -> TestResult {
         let dir = tempfile::tempdir()?;
         let (repo, _) = create_repo(dir.path()).await?;
-        // 同時に確保して、pool が新しく開く connection も確認する。
+        // Held at the same time, so the pool opens new connections as well.
         let mut connections = Vec::new();
         for _ in 0..3 {
             connections.push(repo.db.acquire().await?);

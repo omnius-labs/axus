@@ -978,6 +978,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: without these settings a power failure can lose a committed row.
     #[tokio::test]
     async fn connections_use_durable_pragmas() -> TestResult {
         let dir = tempfile::tempdir()?;

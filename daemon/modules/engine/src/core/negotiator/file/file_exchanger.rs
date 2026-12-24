@@ -599,6 +599,9 @@ mod tests {
         Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8)))
     }
 
+    // Concurrency: the tests of this module read the registry and the exclusions of the context, because a Session that
+    // is closed, refused, or set aside sends nothing that a test could observe.
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_multi_rank_file_is_transferred_between_two_nodes() -> TestResult {
         let publisher = TestNode::new().await?;
@@ -619,6 +622,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the limit bounds the requests in flight to one node, which no transfer shows from outside.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_slow_node_keeps_fewer_requests_awaiting_responses() -> TestResult {
         let node = TestNode::new().await?;
@@ -735,7 +739,7 @@ mod tests {
         Ok(())
     }
 
-    async fn expect_exclusion_then_transfer(behavior: Behavior, expect_transfer: bool) -> TestResult {
+    async fn expect_exclusion_then_transfer(case: &str, behavior: Behavior, expect_transfer: bool) -> TestResult {
         let publisher = TestNode::new().await?;
         let subscriber = TestNode::new().await?;
         let peer = Arc::new(RawPeer::new().await?);
@@ -748,18 +752,22 @@ mod tests {
         subscriber.knows(&[&peer.endpoint.profile]);
         let ctx = subscriber.ctx().clone();
         let peer_id = peer.id();
-        Watchdog::wait_for("the peer is excluded", || {
+        Watchdog::wait_for(&format!("{case}: the peer is excluded"), || {
             let (ctx, peer_id) = (ctx.clone(), peer_id.clone());
             async move { ctx.is_excluded(&peer_id) }
         })
         .await?;
-        assert_eq!(subscriber.ctx().registry.count_by_root_hash(&root_hash), 0);
+        assert_eq!(subscriber.ctx().registry.count_by_root_hash(&root_hash), 0, "{case}");
+        // None of these peers sends a block that is valid and requested, so nothing is stored.
+        let file = subscriber.ctx().file_subscriber.find_file(&id).await?.unwrap();
+        assert_eq!(file.block_count_downloaded, 0, "{case}");
+        assert_eq!(subscriber.ctx().file_subscriber.read_provided_block(&root_hash, &root_hash).await?, None, "{case}");
 
         if expect_transfer {
             // Another node still provides the file, and the subscription completes without the excluded one.
             subscriber.knows(&[&peer.endpoint.profile, &publisher.endpoint.profile]);
             subscriber.wait_completed(&id).await?;
-            assert_eq!(tokio::fs::read(&output).await?, content);
+            assert_eq!(tokio::fs::read(&output).await?, content, "{case}");
         }
 
         token.cancel();
@@ -771,17 +779,22 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_peer_sending_a_block_that_does_not_match_its_hash_is_excluded_and_the_file_completes_from_another_peer() -> TestResult {
-        expect_exclusion_then_transfer(Behavior::BadBlock, true).await
+    async fn a_peer_that_breaks_the_protocol_or_stops_answering_is_excluded() -> TestResult {
+        // The last value is whether the subscription then completes from another node.
+        for (name, behavior, expect_transfer) in [
+            ("a block that does not match its hash", Behavior::BadBlock, true),
+            ("a block nobody requested", Behavior::UnrequestedBlock, true),
+            ("a presence bitmap that does not match the request", Behavior::ShortHaveMap, true),
+            ("no answer until the request deadline", Behavior::IgnoreRequests, false),
+            ("silence until the receive deadline", Behavior::Silent, false),
+        ] {
+            expect_exclusion_then_transfer(name, behavior, expect_transfer).await?;
+        }
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_peer_sending_a_block_nobody_requested_is_excluded() -> TestResult {
-        expect_exclusion_then_transfer(Behavior::UnrequestedBlock, true).await
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_request_that_is_not_answered_is_retracted_without_closing_the_session() -> TestResult {
+    async fn a_request_that_is_not_answered_is_retracted_and_the_file_completes_from_another_peer() -> TestResult {
         let publisher = TestNode::new().await?;
         let peer = Arc::new(RawPeer::new().await?);
         let token = CancellationToken::new();
@@ -796,7 +809,7 @@ mod tests {
         let content = content(8 * 1024);
         let root_hash = publisher.publish(&content).await?;
 
-        let (id, _output) = subscriber.subscribe(&root_hash, "output.bin").await?;
+        let (id, output) = subscriber.subscribe(&root_hash, "output.bin").await?;
         subscriber.knows(&[&peer.endpoint.profile]);
         let requests = peer.requests.clone();
         Watchdog::wait_for("the peer receives a request", || {
@@ -809,10 +822,9 @@ mod tests {
         // The unanswered requests are retracted, and their blocks come back to be asked again.
         Watchdog::wait_for("the retracted blocks are asked again", || {
             let requests = requests.clone();
-            async move { requests.load(std::sync::atomic::Ordering::SeqCst) > 1 }
+            async move { requests.load(std::sync::atomic::Ordering::SeqCst) > first }
         })
         .await?;
-        assert!(peer.request_count() > first);
         // The peer keeps its Session and is not excluded for not answering, which the request deadline decides.
         assert!(!subscriber.ctx().is_excluded(&peer.id()));
         assert_eq!(subscriber.ctx().registry.count_by_root_hash(&root_hash), 1);
@@ -820,43 +832,9 @@ mod tests {
             subscriber.ctx().file_subscriber.find_file(&id).await?.map(|file| file.status),
             Some(SubscribedFileStatus::Downloading)
         ));
-        let _ = id;
 
-        token.cancel();
-        let _ = serving.await;
-        publisher.shutdown().await;
-        subscriber.shutdown().await;
-        peer.endpoint.session_accepter.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_peer_that_never_answers_loses_its_blocks_and_the_file_completes_from_another_peer() -> TestResult {
-        let publisher = TestNode::new().await?;
-        let peer = Arc::new(RawPeer::new().await?);
-        let token = CancellationToken::new();
-        let serving = peer.serve(Behavior::IgnoreRequests, token.clone());
-        let intervals = FileExchangerIntervals {
-            request_retract_after: Duration::from_millis(100),
-            request_timeout: Duration::from_secs(5),
-            ..fast_intervals()
-        };
-        let subscriber = TestNode::with_intervals(|_| {}, intervals).await?;
-        let content = content(8 * 1024);
-        let root_hash = publisher.publish(&content).await?;
-        // The peer answers nothing, so every block it is asked for is retracted and asked again.
+        // The retraction keeps the silent peer from holding the blocks, so another peer serves them.
         subscriber.knows(&[&peer.endpoint.profile, &publisher.endpoint.profile]);
-
-        let (id, output) = subscriber.subscribe(&root_hash, "output.bin").await?;
-        let requests = peer.requests.clone();
-        Watchdog::wait_for("the unanswered request is retracted and asked again", || {
-            let requests = requests.clone();
-            async move { requests.load(std::sync::atomic::Ordering::SeqCst) > 1 }
-        })
-        .await?;
-
-        // The blocks come from the peer that sends them. The retraction is what keeps the silent peer from holding
-        // them; the request deadline may still close it later, which the test does not wait for.
         subscriber.wait_completed(&id).await?;
         assert_eq!(tokio::fs::read(&output).await?, content);
 
@@ -913,11 +891,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_presence_bitmap_that_does_not_match_the_request_is_a_violation() -> TestResult {
-        expect_exclusion_then_transfer(Behavior::ShortHaveMap, true).await
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_peer_that_holds_nothing_is_not_asked_again_for_the_rank_and_the_file_completes_from_another_peer() -> TestResult {
         let publisher = TestNode::new().await?;
         let subscriber = TestNode::new().await?;
@@ -942,47 +915,6 @@ mod tests {
         assert_eq!(tokio::fs::read(&output).await?, content);
         // Holding nothing is not a violation.
         assert!(!subscriber.ctx().is_excluded(&peer.id()));
-
-        token.cancel();
-        let _ = serving.await;
-        publisher.shutdown().await;
-        subscriber.shutdown().await;
-        peer.endpoint.session_accepter.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_peer_that_does_not_answer_requests_is_closed_at_the_request_deadline() -> TestResult {
-        expect_exclusion_then_transfer(Behavior::IgnoreRequests, false).await
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_peer_that_goes_silent_is_closed_at_the_receive_deadline() -> TestResult {
-        expect_exclusion_then_transfer(Behavior::Silent, false).await
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_bad_block_is_never_stored() -> TestResult {
-        let publisher = TestNode::new().await?;
-        let subscriber = TestNode::new().await?;
-        let peer = Arc::new(RawPeer::new().await?);
-        let token = CancellationToken::new();
-        let serving = peer.serve(Behavior::BadBlock, token.clone());
-        let root_hash = publisher.publish(&content(1024)).await?;
-
-        let (id, _) = subscriber.subscribe(&root_hash, "output.bin").await?;
-        subscriber.knows(&[&peer.endpoint.profile]);
-        let ctx = subscriber.ctx().clone();
-        let peer_id = peer.id();
-        Watchdog::wait_for("the peer is excluded", || {
-            let (ctx, peer_id) = (ctx.clone(), peer_id.clone());
-            async move { ctx.is_excluded(&peer_id) }
-        })
-        .await?;
-
-        let file = subscriber.ctx().file_subscriber.find_file(&id).await?.unwrap();
-        assert_eq!(file.block_count_downloaded, 0);
-        assert_eq!(subscriber.ctx().file_subscriber.read_provided_block(&root_hash, &root_hash).await?, None);
 
         token.cancel();
         let _ = serving.await;

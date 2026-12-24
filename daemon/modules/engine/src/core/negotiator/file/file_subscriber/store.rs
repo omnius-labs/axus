@@ -634,6 +634,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a rest of an earlier attempt must not end up in the output.
     #[tokio::test]
     async fn create_output_replaces_a_stale_temporary() -> TestResult {
         let fixture = Fixture::new()?;
@@ -746,6 +747,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a directory stands in for a temporary output that cannot be deleted.
     #[tokio::test]
     async fn a_failed_cleanup_keeps_the_canceled_row_until_a_sweep_deletes_the_temporary() -> TestResult {
         for remove in [false, true] {
@@ -781,6 +783,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: the state that a crash during decoding leaves is made by hand.
     #[tokio::test]
     async fn reopen_with_a_partial_temporary_restarts_decoding() -> TestResult {
         let fixture = Fixture::new()?;
@@ -802,6 +805,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: permissions make the rename or the sync fail, and the output must not be reported as complete.
     #[cfg(unix)]
     #[tokio::test]
     async fn an_output_stays_finalizing_until_the_rename_and_the_directory_sync_succeed() -> TestResult {
@@ -828,6 +832,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: a decoder that waits for a retry must not block cancel, remove, or shutdown.
     #[tokio::test]
     async fn the_decoder_retries_a_finalization_with_backoff_until_shutdown() -> TestResult {
         let fixture = Fixture::new()?;
@@ -867,6 +872,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: the pending sweep is internal state, and temporary outputs stay if it is dropped.
     #[tokio::test]
     async fn the_decoder_retries_a_sweep_with_backoff() -> TestResult {
         let fixture = Fixture::new()?;
@@ -897,6 +903,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the lock of one destination must not stop another.
     #[tokio::test]
     async fn a_writer_of_one_destination_does_not_block_the_finalization_of_another() -> TestResult {
         let fixture = Fixture::new()?;
@@ -932,6 +939,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a stored block is deleted by hand to make the decoding fail.
     #[tokio::test]
     async fn decode_failure_preserves_external_output_and_discards_only_temporary() -> TestResult {
         let fixture = Fixture::new()?;
@@ -950,6 +958,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a failure that is not recorded would keep the destination reserved.
     #[tokio::test]
     async fn too_long_temporary_name_records_failed_and_releases_reservation() -> TestResult {
         let fixture = Fixture::new()?;
@@ -971,6 +980,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: only the stored keys show that the blocks of a removed subscription are deleted.
     #[tokio::test]
     async fn completed_cancel_and_remove_succeed_after_output_directory_is_deleted() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1001,6 +1011,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a sweep must not delete a file that the store does not own.
     #[tokio::test]
     async fn sweep_preserves_unowned_temporary_and_active_output() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1250,6 +1261,7 @@ mod tests {
         Ok(())
     }
 
+    // Compatibility: received blocks and progress are read again after a restart.
     #[tokio::test]
     async fn downloaded_progress_survives_reopen_with_block() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1267,6 +1279,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: subscriptions share the blocks of one root hash.
     #[tokio::test]
     async fn duplicate_subscriptions_share_progress_and_remove() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1306,6 +1319,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: the keys that a crash leaves are made by hand.
     #[tokio::test]
     async fn reopen_removes_orphan_keys_and_preserves_referenced_blocks() -> TestResult {
         let fixture = Fixture::new()?;

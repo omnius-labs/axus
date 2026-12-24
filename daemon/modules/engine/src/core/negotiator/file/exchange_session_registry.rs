@@ -143,6 +143,7 @@ mod tests {
         assert!(registry.contains(LARGE, &root(1)));
     }
 
+    // Concurrency: the cancellation of the losing Session shows which of two simultaneous dials survives.
     #[test]
     fn the_session_dialed_by_the_smaller_node_id_is_kept_whichever_arrives_first() {
         // The local node is the smaller one: its Connected Session is preferred.

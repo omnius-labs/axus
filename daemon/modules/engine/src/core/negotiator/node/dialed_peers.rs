@@ -60,6 +60,7 @@ mod tests {
 
     use super::*;
 
+    // Concurrency: dials of one peer can overlap, and the first one that ends must not free the peer.
     #[test]
     fn a_peer_stays_reserved_until_every_dial_ends() -> TestResult {
         let peers = Arc::new(DialedPeers::new());

@@ -105,6 +105,7 @@ mod tests {
     const SMALL: &[u8] = &[1];
     const LARGE: &[u8] = &[2];
 
+    // Concurrency: when two nodes dial each other at once, both have to keep the same Session and close the other one.
     #[tokio::test]
     async fn register_keeps_the_session_that_the_smaller_id_dialed() -> TestResult {
         use Registration::{Rejected, Replaced};
@@ -140,6 +141,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: a replaced Session that ends late must not remove the one that replaced it.
     #[tokio::test]
     async fn unregister_does_not_remove_a_session_that_replaced_it() -> TestResult {
         let registry = SessionRegistry::new();

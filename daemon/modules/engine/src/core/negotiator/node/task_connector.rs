@@ -287,6 +287,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: a dial that reached another node must not keep the reservation of the node it was meant for.
     #[tokio::test]
     async fn a_node_answering_at_the_address_of_another_node_is_not_recorded_as_connected() -> TestResult {
         // The answering node listens at the address and proves its own key.

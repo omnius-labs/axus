@@ -46,32 +46,13 @@ mod tests {
         }
     }
 
+    // The transfers that send a Cancel also finish without it, so only this test shows a Cancel that cannot be read.
     #[test]
-    fn every_message_round_trips() -> TestResult {
-        let messages = [
-            ExchangeMessage::Hello { version: 1 },
-            ExchangeMessage::Open { root_hash: hash(1) },
-            ExchangeMessage::Accept,
-            ExchangeMessage::Reject,
-            ExchangeMessage::Status { want: true, choke: false },
-            ExchangeMessage::Request {
-                block_hashes: vec![hash(2), hash(3)],
-            },
-            ExchangeMessage::Block {
-                block_hash: hash(4),
-                value: vec![5; 100],
-            },
-            ExchangeMessage::HaveMap {
-                bits: vec![0b0000_0101, 0b0000_0011],
-            },
-            ExchangeMessage::Cancel {
-                block_hashes: vec![hash(7), hash(8)],
-            },
-        ];
-        for message in messages {
-            assert_eq!(ExchangeMessageCodec::decode(&ExchangeMessageCodec::encode(&message)?)?, message);
-        }
-
+    fn a_cancel_round_trips() -> TestResult {
+        let message = ExchangeMessage::Cancel {
+            block_hashes: vec![hash(1), hash(2)],
+        };
+        assert_eq!(ExchangeMessageCodec::decode(&ExchangeMessageCodec::encode(&message)?)?, message);
         Ok(())
     }
 

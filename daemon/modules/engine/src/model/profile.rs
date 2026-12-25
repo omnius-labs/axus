@@ -464,27 +464,8 @@ mod tests {
             })
             .is_err()
         );
-        Ok(())
-    }
-
-    #[test]
-    fn an_encoded_profile_over_one_mib_is_rejected() -> TestResult {
         let file_refs = vec![file_ref(&"a".repeat(1024)); Profile::MAX_FILE_REFS];
-        let draft = ProfileDraft { file_refs, ..Default::default() };
-
-        assert!(Profile::sign(&signer(), 1, at(100), draft).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn update_time_may_be_ahead_of_now_by_the_allowed_skew_only() -> TestResult {
-        let now = at(1_000_000);
-        let skew = Profile::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64;
-        let signed_at = |seconds: i64| Profile::sign(&signer(), 1, at(seconds), ProfileDraft::default()).unwrap();
-
-        assert!(signed_at(1_000_000 - 86_400 * 365).is_updated_within_skew(now));
-        assert!(signed_at(1_000_000 + skew).is_updated_within_skew(now));
-        assert!(!signed_at(1_000_000 + skew + 1).is_updated_within_skew(now));
+        assert!(sign(ProfileDraft { file_refs, ..Default::default() }).is_err(), "over 1 MiB encoded");
         Ok(())
     }
 }

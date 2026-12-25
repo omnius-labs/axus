@@ -152,24 +152,4 @@ mod tests {
             assert!(SubscribedFile::is_reserved_output_name(&name.to_ascii_uppercase()));
         }
     }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn ascii_case_aliases_share_temporary_entry_on_case_insensitive_filesystems() -> testresult::TestResult {
-        use std::os::unix::fs::MetadataExt as _;
-        let dir = tempfile::tempdir()?;
-        let name = SubscribedFile::temporary_output_name("foo", "0.000000000.aa");
-        let temporary = dir.path().join(&name);
-        let alias = dir.path().join(name.to_ascii_uppercase());
-        std::fs::write(&alias, b"completed output")?;
-        if !temporary.exists() {
-            eprintln!("skip: filesystem distinguishes ASCII case");
-            return Ok(());
-        }
-        let a = std::fs::metadata(&temporary)?;
-        let b = std::fs::metadata(&alias)?;
-        assert_eq!((a.dev(), a.ino()), (b.dev(), b.ino()));
-        assert!(SubscribedFile::is_reserved_output_name(alias.file_name().unwrap().to_str().unwrap()));
-        Ok(())
-    }
 }

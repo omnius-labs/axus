@@ -735,6 +735,7 @@ mod tests {
         Ok(keys)
     }
 
+    // Data corruption: a commit that fails must not leave a half-published file.
     #[tokio::test]
     async fn a_failed_metadata_commit_deletes_the_moved_blocks_and_allows_a_retry() -> TestResult {
         let fixture = Fixture::new()?;
@@ -783,6 +784,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a sweep that does not know what is referenced would delete published blocks.
     #[tokio::test]
     async fn a_sweep_that_cannot_read_the_references_deletes_nothing_until_it_can() -> TestResult {
         let fixture = Fixture::new()?;
@@ -803,6 +805,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the cleanup of a failed import can run after its retry has stored blocks.
     #[tokio::test]
     async fn a_late_cleanup_of_a_failed_import_keeps_the_blocks_of_its_retry() -> TestResult {
         let fixture = Fixture::new()?;
@@ -868,6 +871,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the background task has to keep retrying the sweep and still shut down, and only the store shows that the sweep is done.
     #[tokio::test]
     async fn the_encoder_retries_a_sweep_with_backoff() -> TestResult {
         let fixture = Fixture::new()?;
@@ -895,6 +899,7 @@ mod tests {
         Ok(())
     }
 
+    // Compatibility: a block over the maximum length cannot be sent to a peer.
     #[tokio::test]
     async fn import_rejects_a_block_size_over_the_maximum_block_length() -> TestResult {
         let fixture = Fixture::new()?;
@@ -908,6 +913,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a rename that fails must not delete the blocks that a published file uses.
     #[tokio::test]
     async fn rename_failure_keeps_active_blocks_and_sweeps_orphans() -> TestResult {
         let fixture = Fixture::new()?;
@@ -932,6 +938,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: files share blocks by hash, and only the stored keys and rows show that none is overwritten or lost.
     #[tokio::test]
     async fn duplicate_hashes_share_blocks_and_preserve_each_index() -> TestResult {
         let fixture = Fixture::new()?;
@@ -968,6 +975,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a sweep must not delete a block that a published or pending file uses.
     #[tokio::test]
     async fn sweep_uses_current_references_and_keeps_pending_and_processing() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1025,6 +1033,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a row or key left behind by an earlier attempt would block or corrupt the next one.
     #[tokio::test]
     async fn reimport_after_commit_cancel_and_failure() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1058,6 +1067,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: two names share the blocks of one root hash, and removing one must not delete them.
     #[tokio::test]
     async fn remove_preserves_shared_root_until_last_name() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1076,6 +1086,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: a crash during a commit must not leave a half-published file.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn interrupted_commit_recovers_and_republishes() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1128,6 +1139,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the cancel races the encoder, and only the store shows what is left.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn cancel_during_encode_cleans_own_blocks() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1155,6 +1167,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the encoder has to wake again after a failure, and only the row shows that it failed.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn failed_import_uses_new_id_and_wakes_encoder() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1185,6 +1198,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: an upload that resumes at a wrong offset would publish damaged content.
     #[tokio::test]
     async fn a_publication_is_created_before_its_content_and_follows_the_offsets() -> TestResult {
         let fixture = Fixture::new()?;

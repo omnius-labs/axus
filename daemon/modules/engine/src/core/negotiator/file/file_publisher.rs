@@ -109,13 +109,3 @@ impl FilePublisher {
         self.store.get_published_root_hashes().await
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use testresult::TestResult;
-
-    #[tokio::test]
-    pub async fn simple_test() -> TestResult {
-        Ok(())
-    }
-}

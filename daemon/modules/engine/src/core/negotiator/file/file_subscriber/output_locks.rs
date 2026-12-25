@@ -26,6 +26,7 @@ impl OutputLocks {
 mod tests {
     use super::*;
 
+    // Concurrency: two writers of one destination have to take the same lock, and the locks must not pile up.
     #[test]
     fn a_destination_shares_its_lock_and_an_unused_lock_is_dropped() {
         let locks = OutputLocks::default();

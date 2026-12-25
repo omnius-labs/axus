@@ -119,8 +119,7 @@ impl ServeQueue {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
+    use futures::FutureExt as _;
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
     use super::{ServeItem, ServeQueue};
@@ -152,7 +151,7 @@ mod tests {
         assert!(queue.push(vec![0b0000_0000], Vec::new()));
 
         assert_eq!(queue.next().await, ServeItem::Presence(vec![0b0000_0000]));
-        assert!(tokio::time::timeout(Duration::from_millis(50), queue.next()).await.is_err());
+        assert!(queue.next().now_or_never().is_none());
         assert_eq!(queue.len(), 0);
     }
 
@@ -167,17 +166,17 @@ mod tests {
         assert_eq!(queue.next().await, ServeItem::Block(hash(2)));
         // The bitmap of the second request is still owed even though its only block was retracted.
         assert_eq!(queue.next().await, ServeItem::Presence(vec![0b0000_0001]));
-        assert!(tokio::time::timeout(Duration::from_millis(50), queue.next()).await.is_err());
+        assert!(queue.next().now_or_never().is_none());
     }
 
     #[tokio::test]
     async fn next_waits_for_a_request_and_clear_discards_the_rest() {
         let queue = ServeQueue::new(4);
-        assert!(tokio::time::timeout(Duration::from_millis(50), queue.next()).await.is_err());
+        assert!(queue.next().now_or_never().is_none());
 
         queue.push(vec![0b0000_0011], vec![hash(1), hash(2)]);
         queue.clear();
-        assert!(tokio::time::timeout(Duration::from_millis(50), queue.next()).await.is_err());
+        assert!(queue.next().now_or_never().is_none());
 
         queue.push(vec![0b0000_0001], vec![hash(3)]);
         assert_eq!(queue.next().await, ServeItem::Presence(vec![0b0000_0001]));

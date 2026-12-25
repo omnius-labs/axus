@@ -87,11 +87,10 @@ mod tests {
         generated::axus::file::ExchangeMessage,
         prelude::*,
         protocol::file::ExchangeMessageCodec,
+        test_support::TEST_WATCHDOG,
     };
 
     use super::ExchangeHandshake;
-
-    const TIMEOUT: Duration = Duration::from_secs(5);
 
     fn session_pair() -> TestResult<(Session, Session)> {
         let (a, b) = tokio::io::duplex(64 * 1024);
@@ -127,8 +126,8 @@ mod tests {
         let root = root();
 
         let (dial, accept) = tokio::join!(
-            ExchangeHandshake::dial(&dialing, &root, TIMEOUT),
-            ExchangeHandshake::accept(&accepting, TIMEOUT, |root_hash| *root_hash == root)
+            ExchangeHandshake::dial(&dialing, &root, TEST_WATCHDOG),
+            ExchangeHandshake::accept(&accepting, TEST_WATCHDOG, |root_hash| *root_hash == root)
         );
 
         dial?;
@@ -141,7 +140,10 @@ mod tests {
         let (dialing, accepting) = session_pair()?;
         let root = root();
 
-        let (dial, accept) = tokio::join!(ExchangeHandshake::dial(&dialing, &root, TIMEOUT), ExchangeHandshake::accept(&accepting, TIMEOUT, |_| false));
+        let (dial, accept) = tokio::join!(
+            ExchangeHandshake::dial(&dialing, &root, TEST_WATCHDOG),
+            ExchangeHandshake::accept(&accepting, TEST_WATCHDOG, |_| false)
+        );
 
         assert_eq!(dial.unwrap_err().kind(), &ErrorKind::Reject);
         assert_eq!(accept.unwrap_err().kind(), &ErrorKind::Reject);
@@ -163,7 +165,7 @@ mod tests {
             Result::Ok(())
         };
         let root = root();
-        let (dial, peer) = tokio::join!(ExchangeHandshake::dial(&dialing, &root, TIMEOUT), peer);
+        let (dial, peer) = tokio::join!(ExchangeHandshake::dial(&dialing, &root, TEST_WATCHDOG), peer);
 
         peer?;
         assert_eq!(dial.unwrap_err().kind(), &ErrorKind::UnsupportedType);

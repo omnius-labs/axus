@@ -110,31 +110,23 @@ mod tests {
 
     const BLOCK_SIZE: u32 = 256;
 
+    // Data corruption: a file that is split and joined again has to keep every byte. The test takes the place of the exchanger, so it
+    // reads from the store which blocks are missing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn multi_level_file_round_trip() -> TestResult {
-        // A block of 256 bytes holds only a few hashes, so a file of 64 KiB has several Merkle layers.
-        let content: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
-        let max_rank = round_trip(&content).await?;
-        assert!(max_rank >= 2);
-
+    async fn a_published_file_is_restored_byte_for_byte() -> TestResult {
+        for (name, content, min_rank) in [
+            // A block of 256 bytes holds only a few hashes, so a file of 64 KiB has several Merkle layers.
+            ("several Merkle layers", (0..64 * 1024).map(|i| (i % 251) as u8).collect::<Vec<u8>>(), 2),
+            ("duplicate blocks", vec![0u8; 16 * 1024], 0),
+            ("empty", Vec::new(), 0),
+        ] {
+            let max_rank = round_trip(&content).await?;
+            assert!(max_rank >= min_rank, "{name}: {max_rank}");
+        }
         Ok(())
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn file_with_duplicate_blocks_round_trip() -> TestResult {
-        let content = vec![0u8; 16 * 1024];
-        round_trip(&content).await?;
-
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn empty_file_round_trip() -> TestResult {
-        round_trip(&[]).await?;
-
-        Ok(())
-    }
-
+    // Data corruption: subscriptions of one root hash share its blocks, and each output has to be whole. The store is read as above.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn duplicate_subscriptions_round_trip() -> TestResult {
         let content: Vec<u8> = (0..16 * 1024).map(|i| (i % 251) as u8).collect();

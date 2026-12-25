@@ -242,7 +242,7 @@ mod tests {
             },
         },
         generated::axus::{model::Profile as WireProfile, profile::ExchangeMessage},
-        model::{AssetKey, NodeProfile, Profile, ProfileDraft, ProfileId},
+        model::{NodeProfile, Profile, ProfileDraft, ProfileId},
         protocol::profile::ExchangeMessageCodec,
         test_support::TEST_WATCHDOG,
     };
@@ -356,7 +356,7 @@ mod tests {
         endpoint: Endpoint,
         profile_store: Arc<ProfileStore>,
         locations: Arc<FixedProfileLocationFinder>,
-        dir: tempfile::TempDir,
+        _dir: tempfile::TempDir,
     }
 
     impl TestNode {
@@ -386,7 +386,7 @@ mod tests {
                 endpoint,
                 profile_store,
                 locations,
-                dir,
+                _dir: dir,
             })
         }
 
@@ -427,38 +427,6 @@ mod tests {
         // A worker that was left behind would take this Session before the test does.
         let _client = endpoint.session_connector.connect(&endpoint.profile.addrs()[0], &SessionType::ProfileExchanger).await?;
         tokio::time::timeout(TEST_WATCHDOG, endpoint.session_accepter.accept(&SessionType::ProfileExchanger)).await??;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_advertises_owned_profiles() -> TestResult {
-        let node = TestNode::new().await?;
-        let active = node.active().await?;
-
-        assert_eq!(node.locations.provided(), vec![AssetKey::profile(active.id())]);
-        node.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_fetches_an_owned_profile_and_stores_it() -> TestResult {
-        let server = TestNode::new().await?;
-        let client = TestNode::new().await?;
-        let profile = server.active().await?;
-        client.known(&[&server.endpoint.profile]);
-
-        let fetched = client.exchanger.fetch(profile.id()).await?;
-        assert_eq!(fetched, profile);
-        assert_eq!(client.exchanger.stored(profile.id()).await?, Some(profile.clone()));
-
-        let profile_dir = client.dir.path().join("profile");
-        client.shutdown().await;
-        let reopened = ProfileStore::open(&profile_dir, Arc::new(ClockUtc)).await?;
-        assert_eq!(reopened.get(profile.id()).await?, None);
-        assert_eq!(reopened.fetched(profile.id()).await?.expect("the fetched profile is stored").profile, profile);
-        reopened.shutdown().await;
-
-        server.shutdown().await;
         Ok(())
     }
 

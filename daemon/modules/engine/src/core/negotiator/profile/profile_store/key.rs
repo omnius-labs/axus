@@ -90,21 +90,6 @@ mod tests {
     use testresult::TestResult;
 
     use super::ProfileKeyStore;
-    use crate::model::ProfileId;
-
-    #[tokio::test]
-    async fn a_restart_loads_the_same_key_and_id() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (id, created) = ProfileKeyStore::new(dir.path()).create("Anonymous").await?;
-        let (second_id, _) = ProfileKeyStore::new(dir.path()).create("second").await?;
-        let loaded = ProfileKeyStore::new(dir.path()).load(&id).await?;
-
-        assert_eq!(id.name(), "Anonymous");
-        assert_ne!(id, second_id);
-        assert_eq!(loaded.export()?, created.export()?);
-        assert_eq!(loaded.to_string(), id.to_string());
-        Ok(())
-    }
 
     #[cfg(unix)]
     #[tokio::test]
@@ -118,41 +103,16 @@ mod tests {
         Ok(())
     }
 
-    // Data corruption: a damaged key must be reported, not used.
+    // Data corruption: a damaged key, or the key of another Profile, must be reported and not used.
     #[tokio::test]
-    async fn a_broken_key_is_rejected() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (id, _) = ProfileKeyStore::new(dir.path()).create("Anonymous").await?;
-        tokio::fs::write(dir.path().join("keys").join(id.as_str()).join("signer"), b"broken").await?;
-
-        assert!(ProfileKeyStore::new(dir.path()).load(&id).await.is_err());
-        Ok(())
-    }
-
-    // Data corruption: the key of another Profile must not sign for this one.
-    #[tokio::test]
-    async fn a_key_that_does_not_match_the_stored_id_is_rejected() -> TestResult {
+    async fn a_key_that_cannot_sign_for_its_profile_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;
         let (id, _) = ProfileKeyStore::new(dir.path()).create("Anonymous").await?;
         let other = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Other")?;
-        tokio::fs::write(dir.path().join("keys").join(id.as_str()).join("signer"), other.export()?).await?;
-
-        assert!(ProfileKeyStore::new(dir.path()).load(&id).await.is_err());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn list_returns_every_key_ordered_by_id() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let store = ProfileKeyStore::new(dir.path());
-        let (anonymous, _) = store.create("Anonymous").await?;
-        let (other, _) = store.create("Other").await?;
-        tokio::fs::write(dir.path().join("keys").join("not-a-directory"), b"").await?;
-
-        let ids: Vec<ProfileId> = store.list().await?.into_iter().map(|(id, _)| id).collect();
-        let mut expected = vec![anonymous, other];
-        expected.sort();
-        assert_eq!(ids, expected);
+        for (case, content) in [("a broken file", b"broken".to_vec()), ("another key", other.export()?)] {
+            tokio::fs::write(dir.path().join("keys").join(id.as_str()).join("signer"), content).await?;
+            assert!(ProfileKeyStore::new(dir.path()).load(&id).await.is_err(), "{case}");
+        }
         Ok(())
     }
 

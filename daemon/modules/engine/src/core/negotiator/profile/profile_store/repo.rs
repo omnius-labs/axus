@@ -461,22 +461,9 @@ mod tests {
 
         let (active_count,): (i64,) = sqlx::query_as("SELECT COUNT(1) FROM profiles WHERE active = 1").fetch_one(repo.db.as_ref()).await?;
         assert_eq!(active_count, 1);
-        assert!(repo.activate(&ProfileId::new("Missing", b"missing")?).await.is_err());
-        Ok(())
-    }
-
-    // Data corruption: the database itself has to refuse a second active row. The store never writes one, so the test writes it directly.
-    #[tokio::test]
-    async fn profile_repo_a_partial_index_rejects_a_second_active_row() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, clock) = create_repo(dir.path()).await?;
-        let first = profile(&signer("First"), 1, 1_000_000);
-        let second = profile(&signer("Second"), 1, 1_000_000);
-        repo.insert(&first, clock.now()).await?;
-        repo.insert(&second, clock.now()).await?;
-        repo.activate(first.id()).await?;
-
+        // The database itself refuses a second active row. The store never writes one, so the test writes it directly.
         assert!(sqlx::query("UPDATE profiles SET active = 1").execute(repo.db.as_ref()).await.is_err());
+        assert!(repo.activate(&ProfileId::new("Missing", b"missing")?).await.is_err());
         Ok(())
     }
 

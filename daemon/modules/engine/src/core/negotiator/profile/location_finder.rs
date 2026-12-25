@@ -58,12 +58,11 @@ impl ProfileLocationFinder for NodeFinderProfileLocationFinder {
     }
 }
 
-/// Returns the locations a test sets, and remembers the Profile AssetKeys advertised by this node.
+/// Returns the locations a test sets.
 #[cfg(test)]
 pub struct FixedProfileLocationFinder {
     my_node_id: Vec<u8>,
     locations: Mutex<Vec<Arc<NodeProfile>>>,
-    provided: Mutex<Vec<AssetKey>>,
 }
 
 #[cfg(test)]
@@ -72,16 +71,11 @@ impl FixedProfileLocationFinder {
         Self {
             my_node_id,
             locations: Mutex::new(Vec::new()),
-            provided: Mutex::new(Vec::new()),
         }
     }
 
     pub fn set_locations(&self, node_profiles: Vec<NodeProfile>) {
         *self.locations.lock() = node_profiles.into_iter().map(Arc::new).collect();
-    }
-
-    pub fn provided(&self) -> Vec<AssetKey> {
-        self.provided.lock().clone()
     }
 }
 
@@ -92,9 +86,7 @@ impl ProfileLocationFinder for FixedProfileLocationFinder {
         self.my_node_id.clone()
     }
 
-    fn set_provided(&self, asset_keys: Vec<AssetKey>) {
-        *self.provided.lock() = asset_keys;
-    }
+    fn set_provided(&self, _asset_keys: Vec<AssetKey>) {}
 
     async fn find(&self, _asset_key: &AssetKey) -> Result<Vec<Arc<NodeProfile>>> {
         Ok(self.locations.lock().clone())

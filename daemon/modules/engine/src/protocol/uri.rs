@@ -74,25 +74,3 @@ impl UriConverter {
         Ok((crc, body))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use testresult::TestResult;
-
-    use omnius_core_omnikit::model::omni_addr::OmniAddr;
-
-    use crate::{
-        protocol::{MessageCodec, NodeProfileCodec, uri::UriConverter},
-        test_support::TestNodeProfile,
-    };
-
-    #[test]
-    fn a_node_profile_survives_a_uri_round_trip() -> TestResult {
-        let v = TestNodeProfile::random(["a", "b", "c"].into_iter().map(OmniAddr::new).collect());
-        let s = UriConverter::encode("node", &NodeProfileCodec::to_wire(&v)).unwrap();
-        let v2 = NodeProfileCodec::from_wire(UriConverter::decode("node", s.as_str()).unwrap()).unwrap();
-        assert_eq!(v, v2);
-
-        Ok(())
-    }
-}

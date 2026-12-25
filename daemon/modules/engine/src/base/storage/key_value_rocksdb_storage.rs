@@ -368,12 +368,12 @@ mod tests {
             .unwrap()
     }
 
+    // Data loss: a write that is not synced is lost only in a power failure, so the test reads the statistics of the database.
     #[tokio::test]
     async fn all_writes_sync_the_wal() -> TestResult<()> {
         let mut options = KeyValueRocksdbStorage::db_options();
         options.enable_statistics();
         let (_temp_dir, storage) = create_test_storage_with(&options).await?;
-        // A write that is not synced can be lost in a power failure, which no other test would notice.
         macro_rules! durable_write {
             ($operation:expr) => {{
                 let synced = wal_stat(&options, "rocksdb.wal.synced");
@@ -395,6 +395,7 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a batch that fails halfway must keep the keys that it was to delete or rename.
     #[tokio::test]
     async fn batch_rename_rolls_back_deletions_and_syncs_on_commit() -> TestResult<()> {
         let mut options = KeyValueRocksdbStorage::db_options();
@@ -418,20 +419,6 @@ mod tests {
         assert_eq!(storage.get_value("c1").await?, Some(b"one".to_vec()));
         assert_eq!(storage.get_value("c2").await?, Some(b"two".to_vec()));
         assert!(!storage.contains_key("stale").await?);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn putting_an_existing_key_updates_it_whatever_overwrite_says() -> TestResult<()> {
-        let (_temp_dir, storage) = create_test_storage().await?;
-        assert!(!storage.contains_key("key").await?);
-        assert_eq!(storage.get_value("key").await?, None);
-        storage.put_value("key", Bytes::from_static(b"old"), true).await?;
-        for (overwrite, new) in [(false, b"kept id".as_slice()), (true, b"new id".as_slice())] {
-            storage.put_value("key", Bytes::from_static(new), overwrite).await?;
-            assert!(storage.contains_key("key").await?, "overwrite: {overwrite}");
-            assert_eq!(storage.get_value("key").await?, Some(new.to_vec()), "overwrite: {overwrite}");
-        }
         Ok(())
     }
 

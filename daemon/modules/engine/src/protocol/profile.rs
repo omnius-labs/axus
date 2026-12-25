@@ -28,11 +28,13 @@ impl MessageCodec for ExchangeMessageCodec {
 mod tests {
     use jiff::Timestamp;
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
+    use omnius_core_rocketpack::RocketPackBytesEncoder;
     use testresult::TestResult;
 
     use crate::{
         generated::axus::profile::{ExchangeMessage, MAX_PROFILE_ID_LENGTH},
         model::{Profile, ProfileDraft},
+        prelude::*,
         protocol::MessageCodec as _,
     };
 
@@ -62,16 +64,30 @@ mod tests {
     }
 
     #[test]
-    fn a_request_over_the_id_limit_is_rejected() -> TestResult {
-        let over = ExchangeMessage::Request {
-            profile_id: "a".repeat(MAX_PROFILE_ID_LENGTH as usize + 1),
-        };
-        assert!(ExchangeMessageCodec::encode(&over).is_err());
+    fn a_profile_id_over_the_limit_is_rejected_at_decode() -> TestResult {
+        for (variant, context) in [(1u64, "ExchangeMessage.Request.profile_id"), (3, "ExchangeMessage.NotFound.profile_id")] {
+            let mut bytes = Vec::new();
+            let mut encoder = RocketPackBytesEncoder::new(&mut bytes);
+            encoder.write_map(1)?;
+            encoder.write_u64(variant)?;
+            encoder.write_map(1)?;
+            encoder.write_u64(1)?;
+            encoder.write_string(&"a".repeat(MAX_PROFILE_ID_LENGTH as usize + 1))?;
+            let error = ExchangeMessageCodec::decode(&bytes).unwrap_err();
+            assert!(
+                matches!(error, RocketPackDecoderError::LengthOutOfRange { context: actual, .. } if actual == context),
+                "{context}: {error:?}"
+            );
+        }
         Ok(())
     }
 
     #[test]
-    fn the_frame_limit_is_the_profile_limit_plus_the_envelope() {
-        assert_eq!(MAX_FRAME_LENGTH, Profile::MAX_ENCODED_LENGTH + 256);
+    fn the_frame_limit_fits_the_response_with_the_largest_profile() -> TestResult {
+        let profile = profile();
+        let envelope = ExchangeMessageCodec::encode(&ExchangeMessage::Response { profile: profile.to_wire() })?.len() - profile.export()?.len();
+
+        assert!(Profile::MAX_ENCODED_LENGTH + envelope <= MAX_FRAME_LENGTH);
+        Ok(())
     }
 }

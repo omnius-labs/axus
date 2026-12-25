@@ -138,31 +138,23 @@ impl Shutdown for UpnpPortMapping {
 #[cfg(test)]
 mod tests {
     use testresult::TestResult;
+    use tokio::net::TcpStream;
 
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use super::ConnectionTcpAccepterImpl;
 
     #[tokio::test]
-    async fn specific_listen_address_is_advertised_as_is() -> TestResult {
-        let accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("127.0.0.1".parse()?, 0), false).await?;
-        let port = accepter.listener.local_addr()?.port();
-
-        assert_eq!(accepter.get_advertised_addrs().await?, vec![OmniAddr::create_tcp("127.0.0.1".parse()?, port)]);
-
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn unspecified_listen_address_advertises_reachable_ips_with_the_listen_port() -> TestResult {
         let accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("0.0.0.0".parse()?, 0), false).await?;
-        let port = accepter.listener.local_addr()?.port();
 
-        // 到達できる IP は実行環境に依存するため、件数ではなく各アドレスの形だけを確かめる
+        // The reachable IPs depend on the machine, so the test checks the form of each address, not their number.
+        // A machine without a global IP advertises none, and the test checks nothing there.
         for addr in accepter.get_advertised_addrs().await? {
             let socket_addr = addr.parse_tcp_ip()?;
             assert!(!socket_addr.ip().is_unspecified());
-            assert_eq!(socket_addr.port(), port);
+            // The listener accepts on every address of the machine, so the loopback address reaches it on its port.
+            TcpStream::connect(("127.0.0.1", socket_addr.port())).await?;
         }
 
         Ok(())

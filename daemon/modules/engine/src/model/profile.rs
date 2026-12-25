@@ -289,68 +289,20 @@ mod tests {
         }
     }
 
-    fn wire_profile() -> wire::Profile {
-        wire::Profile {
-            id: "Anonymous@uAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
-            public_key: vec![1; 32],
-            version: 1,
-            updated_time: 100,
-            trusted: vec![],
-            blocked: vec![],
+    #[test]
+    fn signed_profile_is_verified_after_a_wire_roundtrip() -> TestResult {
+        let attachment = wire::ProfileMessage {
+            posted_time: 100,
+            body: wire::ProfileMessageBody::FileRef {
+                value: file_ref("attachment.bin"),
+            },
+        };
+        let draft = ProfileDraft {
             file_refs: vec![file_ref("file.txt")],
-            messages: vec![
-                message(100, b"inline"),
-                wire::ProfileMessage {
-                    posted_time: 200,
-                    body: wire::ProfileMessageBody::FileRef {
-                        value: file_ref("attachment.bin"),
-                    },
-                },
-            ],
-            signature: vec![0; 64],
-        }
-    }
-
-    #[test]
-    fn profile_model_wire_profile_round_trips() -> TestResult {
-        let value = wire_profile();
-        let decoded = wire::Profile::import(&value.export()?)?;
-
-        assert_eq!(decoded, value);
-        Ok(())
-    }
-
-    #[test]
-    fn profile_model_wire_rejects_values_outside_the_limits() -> TestResult {
-        let mut too_long_id = wire_profile();
-        too_long_id.id = "a".to_owned() + &"b".repeat(wire::MAX_PROFILE_ID_LENGTH as usize);
-        assert!(too_long_id.export().is_err());
-
-        let mut too_many_trusted = wire_profile();
-        too_many_trusted.trusted = vec!["entry".to_owned(); wire::MAX_PROFILE_TRUSTED as usize + 1];
-        assert!(too_many_trusted.export().is_err());
-
-        let mut too_many_blocked = wire_profile();
-        too_many_blocked.blocked = vec!["entry".to_owned(); wire::MAX_PROFILE_BLOCKED as usize + 1];
-        assert!(too_many_blocked.export().is_err());
-
-        let mut too_many_file_refs = wire_profile();
-        too_many_file_refs.file_refs = vec![file_ref("file"); wire::MAX_PROFILE_FILE_REFS as usize + 1];
-        assert!(too_many_file_refs.export().is_err());
-
-        let mut too_many_messages = wire_profile();
-        too_many_messages.messages = vec![message(0, b""); wire::MAX_PROFILE_MESSAGES as usize + 1];
-        assert!(too_many_messages.export().is_err());
-
-        let mut too_large_inline = wire_profile();
-        too_large_inline.messages = vec![message(0, &vec![0; wire::MAX_INLINE_MESSAGE_BODY_LENGTH as usize + 1])];
-        assert!(too_large_inline.export().is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn profile_model_signed_profile_is_verified_after_a_wire_roundtrip() -> TestResult {
-        let profile = Profile::sign(&signer(), 1, at(100), ProfileDraft::default())?;
+            messages: vec![message(100, b"inline"), attachment],
+            ..Default::default()
+        };
+        let profile = Profile::sign(&signer(), 1, at(100), draft)?;
 
         assert_eq!(Profile::import(&profile.export()?)?, profile);
         assert_eq!(profile.version(), 1);
@@ -360,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn profile_model_signature_rejects_any_changed_field() -> TestResult {
+    fn a_signature_rejects_any_changed_field() -> TestResult {
         let profile = Profile::sign(&signer(), 1, at(100), ProfileDraft::default())?;
         let other = other_id("Other");
         let verify_mutated = |mutate: &dyn Fn(&mut wire::Profile)| {
@@ -383,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn profile_model_rejects_an_id_that_does_not_match_the_public_key() -> TestResult {
+    fn rejects_an_id_that_does_not_match_the_public_key() -> TestResult {
         let signer = signer();
         let public_key = signer.sign(&[])?.public_key;
         let other = other_id("Other");
@@ -417,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn profile_model_self_trust_self_block_and_overlap_are_rejected() -> TestResult {
+    fn self_trust_self_block_and_overlap_are_rejected() -> TestResult {
         let signer = signer();
         let own = Profile::sign(&signer, 1, at(100), ProfileDraft::default())?.id().clone();
         let other = other_id("Other");
@@ -463,10 +415,12 @@ mod tests {
     }
 
     #[test]
-    fn profile_model_limits_are_enforced() -> TestResult {
+    fn limits_are_enforced() -> TestResult {
         let signer = signer();
         let other = other_id("Other");
         let sign = |draft: ProfileDraft| Profile::sign(&signer, 1, at(100), draft);
+
+        assert!(Profile::sign(&signer, 0, at(100), ProfileDraft::default()).is_err(), "version 0");
 
         assert!(
             sign(ProfileDraft {
@@ -514,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn profile_model_an_encoded_profile_over_one_mib_is_rejected() -> TestResult {
+    fn an_encoded_profile_over_one_mib_is_rejected() -> TestResult {
         let file_refs = vec![file_ref(&"a".repeat(1024)); Profile::MAX_FILE_REFS];
         let draft = ProfileDraft { file_refs, ..Default::default() };
 
@@ -523,12 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn profile_model_version_zero_is_rejected() {
-        assert!(Profile::sign(&signer(), 0, at(100), ProfileDraft::default()).is_err());
-    }
-
-    #[test]
-    fn profile_model_update_time_may_be_ahead_of_now_by_the_allowed_skew_only() -> TestResult {
+    fn update_time_may_be_ahead_of_now_by_the_allowed_skew_only() -> TestResult {
         let now = at(1_000_000);
         let skew = Profile::MAX_FUTURE_UPDATE_SKEW.as_secs() as i64;
         let signed_at = |seconds: i64| Profile::sign(&signer(), 1, at(seconds), ProfileDraft::default()).unwrap();

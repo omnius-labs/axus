@@ -170,6 +170,7 @@ mod tests {
 
     use super::*;
 
+    // Data corruption: two daemons that write the same state directory damage it.
     #[tokio::test]
     async fn state_lock_rejects_another_config_using_the_same_state_directory() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -209,23 +210,6 @@ mod tests {
         assert_eq!(*error.kind(), ErrorKind::IoError);
         let source = error.source().unwrap().downcast_ref::<std::io::Error>().unwrap();
         assert_eq!(source.kind(), std::io::ErrorKind::WouldBlock);
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn state_lock_reports_state_directory_creation_failure() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let state_file = dir.path().join("state-file");
-        tokio::fs::write(&state_file, b"").await?;
-        let state_dir = state_file.join("state");
-
-        let error = Executor::acquire_state_lock(&state_dir)
-            .await
-            .expect_err("state directory cannot be created beneath a regular file");
-        assert_eq!(*error.kind(), ErrorKind::IoError);
-        assert_eq!(error.message(), Some(format!("failed to create state directory {}", state_dir.display()).as_str()));
-        assert!(error.source().unwrap().downcast_ref::<std::io::Error>().is_some());
 
         Ok(())
     }

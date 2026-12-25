@@ -28,10 +28,12 @@ impl MessageCodec for ExchangeMessageCodec {
 #[cfg(test)]
 mod tests {
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
+    use omnius_core_rocketpack::RocketPackBytesEncoder;
     use testresult::TestResult;
 
     use crate::{
         generated::axus::file::{ExchangeMessage, MAX_BLOCK_LENGTH, MAX_REQUEST_BLOCK_HASHES},
+        prelude::*,
         protocol::MessageCodec as _,
     };
 
@@ -96,12 +98,24 @@ mod tests {
     }
 
     #[test]
-    fn a_request_over_the_hash_limit_is_rejected_at_decode() -> TestResult {
-        let over = ExchangeMessage::Request {
-            block_hashes: vec![hash(1); MAX_REQUEST_BLOCK_HASHES as usize + 1],
-        };
-        assert!(ExchangeMessageCodec::encode(&over).is_err());
-
+    fn a_hash_list_over_the_limit_is_rejected_at_decode() -> TestResult {
+        for (variant, context) in [(6u64, "ExchangeMessage.Request.block_hashes"), (9, "ExchangeMessage.Cancel.block_hashes")] {
+            let count = MAX_REQUEST_BLOCK_HASHES as usize + 1;
+            let mut bytes = Vec::new();
+            let mut encoder = RocketPackBytesEncoder::new(&mut bytes);
+            encoder.write_map(1)?;
+            encoder.write_u64(variant)?;
+            encoder.write_map(1)?;
+            encoder.write_u64(1)?;
+            encoder.write_array(count)?;
+            // The elements are nulls that cannot be decoded, so only the count can cause this error.
+            bytes.resize(bytes.len() + count * 2, 0xf6);
+            let error = ExchangeMessageCodec::decode(&bytes).unwrap_err();
+            assert!(
+                matches!(error, RocketPackDecoderError::LengthOutOfRange { context: actual, .. } if actual == context),
+                "{context}: {error:?}"
+            );
+        }
         Ok(())
     }
 }

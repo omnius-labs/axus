@@ -16,6 +16,8 @@ use omnius_core_omnikit::{
 
 use crate::model::NodeProfile;
 
+pub(crate) mod legacy;
+
 /// The safety net of a wait in an integration test. It exists to catch a hang, not to assert speed, so it is far
 /// larger than any operation the tests perform.
 pub(crate) const TEST_WATCHDOG: Duration = Duration::from_secs(120);
@@ -97,6 +99,20 @@ impl RecordingSleeper {
 pub(crate) struct TestNodeProfile;
 
 impl TestNodeProfile {
+    pub(crate) const FIXED_UPDATED_TIME: i64 = 1_700_000_000;
+
+    /// A signer with a fixed seed, so that the signature bytes are fixed.
+    pub(crate) fn signer() -> OmniSigner {
+        // PKCS#8 Ed25519 private key.
+        let mut key = hex::decode("302e020100300506032b657004220420").unwrap();
+        key.extend([7u8; 32]);
+        OmniSigner {
+            typ: OmniSignType::Ed25519_Sha3_256_Base64Url,
+            name: "test".to_owned(),
+            key,
+        }
+    }
+
     /// A profile signed with a new key.
     pub(crate) fn random(addrs: Vec<OmniAddr>) -> NodeProfile {
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test").unwrap();

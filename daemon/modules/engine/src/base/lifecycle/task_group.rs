@@ -107,6 +107,7 @@ mod tests {
 
     use super::TaskGroup;
 
+    // Concurrency: a task that runs after shutdown uses stores that are already closed.
     #[tokio::test]
     async fn shutdown_cancels_joins_and_closes_the_group() -> TestResult {
         let group = TaskGroup::new();
@@ -127,6 +128,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: a task that is not cancelled keeps running after its owner is gone.
     #[tokio::test]
     async fn drop_cancels_registered_tasks() -> TestResult {
         let group = TaskGroup::new();
@@ -143,6 +145,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: every caller of shutdown closes resources after it returns.
     #[tokio::test]
     async fn concurrent_shutdowns_wait_for_the_same_tasks() -> TestResult {
         let group = TaskGroup::new();
@@ -161,6 +164,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the tasks are cancelled first and joined by a later shutdown.
     #[tokio::test]
     async fn cancel_signals_tasks_without_closing_the_group() -> TestResult {
         let group = TaskGroup::new();

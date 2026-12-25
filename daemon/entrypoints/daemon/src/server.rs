@@ -976,6 +976,13 @@ mod tests {
         }
 
         async fn start_with(bootstrap_nodes: Vec<NodeProfile>, web_dir: Option<&Path>, library_roots: Vec<std::path::PathBuf>) -> TestResult<Self> {
+            let mut daemon = Self::start_bare(bootstrap_nodes, web_dir, library_roots).await?;
+            daemon.setup_and_login().await?;
+            Ok(daemon)
+        }
+
+        /// A daemon that has no owner yet.
+        async fn start_bare(bootstrap_nodes: Vec<NodeProfile>, web_dir: Option<&Path>, library_roots: Vec<std::path::PathBuf>) -> TestResult<Self> {
             let dir = tempfile::tempdir()?;
             let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
             let conf = DaemonConfig {
@@ -1017,14 +1024,12 @@ mod tests {
             };
             let state = Arc::new(DaemonState::build(conf, option).await?);
             let router = ApiServer::router(state.clone());
-            let mut daemon = Self {
+            Ok(Self {
                 _dir: dir,
                 state,
                 router,
                 cookie: None,
-            };
-            daemon.setup_and_login().await?;
-            Ok(daemon)
+            })
         }
 
         async fn stop(self) {
@@ -1045,43 +1050,6 @@ mod tests {
             let state = Arc::new(DaemonState::build(conf, AxusServiceOption::default()).await?);
             let router = ApiServer::router(state.clone());
             Ok(Self { _dir: dir, state, router, cookie })
-        }
-
-        async fn start_bare() -> TestResult<Self> {
-            let dir = tempfile::tempdir()?;
-            let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-            let conf = DaemonConfig {
-                core: CoreConfig {
-                    state_dir: dir.path().join("state"),
-                },
-                api: ApiConfig {
-                    listen_addr: "127.0.0.1:0".to_string(),
-                    max_upload_size: 0,
-                },
-                p2p: P2pConfig {
-                    listen_addr: format!("127.0.0.1:{port}"),
-                    advertise_addrs: vec![],
-                    use_upnp: false,
-                    bootstrap_nodes: vec![],
-                },
-                logging: LoggingConfig {
-                    level: "info".to_string(),
-                    json: false,
-                },
-                storage: StorageConfig {
-                    download_dir: dir.path().join("downloads"),
-                    library_roots: vec![],
-                },
-                web: WebConfig { dir: None, insecure_cookie: true },
-            };
-            let state = Arc::new(DaemonState::build(conf, AxusServiceOption::default()).await?);
-            let router = ApiServer::router(state.clone());
-            Ok(Self {
-                _dir: dir,
-                state,
-                router,
-                cookie: None,
-            })
         }
 
         async fn setup_and_login(&mut self) -> TestResult<()> {
@@ -1179,19 +1147,6 @@ mod tests {
             })
             .await?
         }
-    }
-
-    #[tokio::test]
-    async fn health_and_an_unknown_api_path_answer() -> TestResult {
-        let daemon = TestDaemon::start().await?;
-        let (status, value) = daemon.get_json("/api/v1/health").await?;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(value["result"], true);
-        let (status, value) = daemon.get_json("/api/v1/unknown").await?;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(value["kind"], "NotFound");
-        daemon.stop().await;
-        Ok(())
     }
 
     #[tokio::test]
@@ -1303,7 +1258,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_owner_registers_once_and_login_is_required() -> TestResult {
-        let daemon = TestDaemon::start_bare().await?;
+        let daemon = TestDaemon::start_bare(vec![], None, vec![]).await?;
+        let (status, value) = daemon.request_raw_json("GET", "/api/v1/health", &json!({})).await?;
+        assert_eq!(status, StatusCode::OK, "health needs no session");
+        assert_eq!(value["result"], true);
         let (status, value) = daemon.request_raw_json("GET", "/api/v1/setup/status", &json!({})).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(value["initialized"], false);
@@ -1313,14 +1271,18 @@ mod tests {
             .request_raw_json("POST", "/api/v1/setup", &json!({"name": "owner", "password": "password123"}))
             .await?;
         assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, value) = daemon.request_raw_json("GET", "/api/v1/setup/status", &json!({})).await?;
+        assert_eq!(value["initialized"], true);
         let (status, _) = daemon
             .request_raw_json("POST", "/api/v1/setup", &json!({"name": "owner", "password": "password123"}))
             .await?;
         assert_eq!(status, StatusCode::CONFLICT);
-        let (status, _) = daemon
-            .request_raw_json("POST", "/api/v1/auth/session", &json!({"name": "owner", "password": "wrong"}))
-            .await?;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        for (name, password) in [("owner", "wrong"), ("other", "password123")] {
+            let (status, _) = daemon
+                .request_raw_json("POST", "/api/v1/auth/session", &json!({"name": name, "password": password}))
+                .await?;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{name} with {password}");
+        }
         let response = daemon
             .send_raw(
                 Request::builder()

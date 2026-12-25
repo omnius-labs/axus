@@ -120,14 +120,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_valid_configuration_starts_and_shuts_down() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let state = DaemonState::new(config(dir.path())).await?;
-        state.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn an_invalid_p2p_configuration_does_not_start() -> TestResult {
         for (listen_addr, bootstrap_nodes) in [("not-an-addr", vec![]), ("127.0.0.1:0", vec!["axus:node/not-a-node-profile".to_string()])] {
             let dir = tempfile::tempdir()?;

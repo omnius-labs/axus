@@ -226,6 +226,7 @@ A migration whose name was already applied is not run again.
 A migration that may be applied to a distributed state is not rewritten; progress is made with a new-named migration.
 Even when directly fixing a pre-first-release migration, confirm that no applied state exists and record that confirmation in the change record.
 For the addition of Finalizing and the destination unique constraint, the initial inactive schema was changed, and no compatibility handling for migrating old state is provided.
+The migrations of the known nodes and of the Profiles were each folded into their first one for the same reason: Axus is not in operation, so no distributed state exists.
 
 ### 4.8 Profile storage
 

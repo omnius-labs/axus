@@ -76,25 +76,10 @@ impl NodeFinderRepo {
     }
 
     async fn migrate(db: &SqlitePool) -> Result<()> {
-        let requests = vec![
-            MigrationRequest {
-                name: "2024-03-19_init".to_string(),
-                queries: r#"
+        let requests = vec![MigrationRequest {
+            name: "2024-03-19_init".to_string(),
+            queries: r#"
 CREATE TABLE IF NOT EXISTS node_profiles (
-    node_id BLOB NOT NULL PRIMARY KEY,
-    value TEXT NOT NULL,
-    profile_updated_time INTEGER NOT NULL,
-    weight INTEGER NOT NULL,
-    created_time TIMESTAMP NOT NULL,
-    updated_time TIMESTAMP NOT NULL
-);
-"#
-                .to_string(),
-            },
-            MigrationRequest {
-                name: "2026-10-29_last_seen".to_string(),
-                queries: r#"
-CREATE TABLE node_profiles_next (
     node_id BLOB NOT NULL PRIMARY KEY,
     value TEXT NOT NULL,
     profile_updated_time INTEGER NOT NULL,
@@ -104,14 +89,9 @@ CREATE TABLE node_profiles_next (
     created_time TIMESTAMP NOT NULL,
     updated_time TIMESTAMP NOT NULL
 );
-INSERT INTO node_profiles_next (node_id, value, profile_updated_time, last_seen, fail_count, last_attempt, created_time, updated_time)
-    SELECT node_id, value, profile_updated_time, CAST(strftime('%s', updated_time) AS INTEGER), 0, 0, created_time, updated_time FROM node_profiles;
-DROP TABLE node_profiles;
-ALTER TABLE node_profiles_next RENAME TO node_profiles;
 "#
-                .to_string(),
-            },
-        ];
+            .to_string(),
+        }];
 
         SqliteMigrator::migrate(db, requests).await?;
 

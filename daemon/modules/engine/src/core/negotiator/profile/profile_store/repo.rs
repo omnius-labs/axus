@@ -73,10 +73,9 @@ impl ProfileRepo {
     }
 
     async fn migrate(db: &SqlitePool) -> Result<()> {
-        let requests = vec![
-            MigrationRequest {
-                name: "2026-11-14_init".to_string(),
-                queries: r#"
+        let requests = vec![MigrationRequest {
+            name: "2026-11-14_init".to_string(),
+            queries: r#"
 CREATE TABLE IF NOT EXISTS profiles (
     id TEXT NOT NULL PRIMARY KEY,
     value BLOB NOT NULL,
@@ -86,12 +85,6 @@ CREATE TABLE IF NOT EXISTS profiles (
     active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS unique_index_active_profile ON profiles (active) WHERE active = 1;
-"#
-                .to_string(),
-            },
-            MigrationRequest {
-                name: "2026-11-15_fetched_profiles".to_string(),
-                queries: r#"
 CREATE TABLE IF NOT EXISTS fetched_profiles (
     id TEXT NOT NULL PRIMARY KEY,
     value BLOB NOT NULL,
@@ -100,9 +93,8 @@ CREATE TABLE IF NOT EXISTS fetched_profiles (
     fetched_time INTEGER NOT NULL
 );
 "#
-                .to_string(),
-            },
-        ];
+            .to_string(),
+        }];
 
         SqliteMigrator::migrate(db, requests).await?;
 

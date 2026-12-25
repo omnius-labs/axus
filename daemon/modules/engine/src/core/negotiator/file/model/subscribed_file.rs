@@ -52,7 +52,7 @@ impl SubscribedFile {
         !entry.is_empty()
             && seconds_value.to_string() == seconds
             && format!("{nanos_value:09}") == nanos
-            && (nanos_value < 1_000_000_000 || (nanos_value < 2_000_000_000 && seconds_value.rem_euclid(60) == 59))
+            && nanos_value < 1_000_000_000
             && random.len().is_multiple_of(2)
             && random.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     }

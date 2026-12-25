@@ -8,10 +8,9 @@ use sqlx::{
 
 const FORMAT: &str = "%F %T%.f";
 
-/// A `Timestamp` stored in SQLite as the naive UTC text that SQLx's chrono support wrote.
+/// A `Timestamp` stored in a SQLite `TIMESTAMP` column as `YYYY-MM-DD HH:MM:SS[.fraction]` in UTC.
 ///
-/// SQLx has no jiff support, so this type converts between `Timestamp` and the legacy
-/// `YYYY-MM-DD HH:MM:SS[.fraction]` text format for the SQLite `TIMESTAMP` columns.
+/// SQLx has no jiff support. The text has no time zone, so that its order is the order of the times.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StoredTimestamp(Timestamp);
 

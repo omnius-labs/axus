@@ -186,7 +186,7 @@ Truncating strings would change the meaning of the connect target, and deleting 
 ## 6. Current status and remaining work
 
 The migration to generated types and dedicated codecs is complete.
-Regeneration reproducibility, compatibility with the old codec, and the URI boundaries and send/receive count limits are verified.
+Regeneration reproducibility, and the URI boundaries and send/receive count limits are verified.
 
 NodeFinder's frame and NodeMessage encoded results are limited to 256 KiB or less.
 Field limits are checked by the generated pack/unpack, and the overall limit by the frame layer and the dedicated codec.

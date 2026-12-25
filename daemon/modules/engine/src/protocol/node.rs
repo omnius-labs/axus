@@ -196,7 +196,7 @@ mod tests {
         Ok(())
     }
 
-    // Compatibility: nodes of both versions accept the same frames, and the limit is checked before the fields are read.
+    // Compatibility: a peer relies on the same limit, which is checked before the fields are read.
     #[test]
     fn a_message_over_the_byte_limit_is_rejected() -> TestResult {
         let limit = wire::MAX_MESSAGE_LENGTH as usize;

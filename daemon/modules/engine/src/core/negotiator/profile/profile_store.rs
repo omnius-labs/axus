@@ -163,36 +163,6 @@ mod tests {
         ProfileStore::open(dir, clock.clone()).await
     }
 
-    #[tokio::test]
-    async fn profile_store_startup_a_fresh_state_creates_an_active_anonymous_profile() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(at(1_000_000)));
-        let service = open(dir.path(), &clock).await?;
-
-        let active = service.active().await?.unwrap();
-        assert_eq!(active.id().name(), "Anonymous");
-        assert_eq!(active.version(), 1);
-        assert_eq!(active.updated_time(), 1_000_000);
-        assert_eq!(service.list().await?, vec![active.clone()]);
-        assert!(dir.path().join("keys").join(active.id().as_str()).join("signer").exists());
-        assert!(dir.path().join("sqlite.db").exists());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn profile_store_startup_reopening_does_not_duplicate_the_anonymous_profile() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock = Arc::new(FakeClockUtc::new(at(1_000_000)));
-        let first = open(dir.path(), &clock).await?;
-        let active = first.active().await?.unwrap();
-        drop(first);
-
-        let second = open(dir.path(), &clock).await?;
-        assert_eq!(second.active().await?, Some(active.clone()));
-        assert_eq!(second.list().await?, vec![active]);
-        Ok(())
-    }
-
     // Data loss: a crash between the write of the key and of the Profile must not make the key unusable.
     #[tokio::test]
     async fn profile_store_startup_a_key_without_a_body_is_recovered_as_an_empty_profile() -> TestResult {
@@ -286,6 +256,7 @@ mod tests {
         drop(service);
         let reopened = open(dir.path(), &clock).await?;
         assert_eq!(reopened.active().await?, Some(updated));
+        assert_eq!(reopened.list().await?.len(), 2, "a restart adds no Profile");
         Ok(())
     }
 

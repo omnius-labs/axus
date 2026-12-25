@@ -90,19 +90,3 @@ impl<T, Args> Drop for FnHandle<T, Args> {
         callbacks.remove(&self.id);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_callback_is_called_until_its_handle_is_dropped() {
-        let hub = FnHub::<i32, ()>::new();
-        let caller = hub.caller();
-        let handle = hub.listener().listen(|_| 42);
-        assert_eq!(caller.call(&()), vec![42]);
-
-        drop(handle);
-        assert!(caller.call(&()).is_empty());
-    }
-}

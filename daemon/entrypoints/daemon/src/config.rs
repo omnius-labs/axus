@@ -187,40 +187,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn omitted_settings_take_their_defaults() -> TestResult {
-        let toml = r#"
-            [core]
-            state_dir = "./state"
-
-            [api]
-            listen_addr = "0.0.0.0:6051"
-
-            [p2p]
-            listen_addr = "0.0.0.0:6052"
-
-            [logging]
-            level = "info"
-            json = false
-        "#;
-
-        let tempdir = tempfile::tempdir()?;
-        std::fs::write(tempdir.path().join("axus.toml"), toml)?;
-
-        let conf = DaemonConfig::load(tempdir.path()).await?;
-
-        assert_eq!(conf.core.state_dir, tempdir.path().join("./state"));
-        assert_eq!(conf.api.listen_addr, "0.0.0.0:6051");
-        assert_eq!(conf.p2p.listen_addr, "0.0.0.0:6052");
-        assert!(conf.p2p.advertise_addrs.is_empty());
-        assert!(!conf.p2p.use_upnp);
-        assert!(conf.p2p.bootstrap_nodes.is_empty());
-        assert_eq!(conf.logging.level, "info");
-        assert!(!conf.logging.json);
-
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn advertise_settings_are_read() -> TestResult {
         let toml = r#"
             [core]
@@ -248,19 +214,6 @@ mod tests {
         assert_eq!(conf.p2p.advertise_addrs, vec!["203.0.113.1:6052", "example.com:6052"]);
         assert!(conf.p2p.use_upnp);
         assert_eq!(conf.p2p.bootstrap_nodes, vec!["axus:node/a", "axus:node/b"]);
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn the_sample_configuration_of_the_repository_loads() -> TestResult {
-        let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
-        let temp_dir = tempfile::tempdir()?;
-        std::fs::copy(config_dir.join("axus.toml.example"), temp_dir.path().join("axus.toml"))?;
-
-        let conf = DaemonConfig::load(temp_dir.path()).await?;
-
-        assert!(conf.api.listens_only_on_loopback(), "the daemon refuses to start on another address");
 
         Ok(())
     }

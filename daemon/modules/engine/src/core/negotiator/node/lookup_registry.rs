@@ -62,43 +62,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_answer_reaches_the_lookup_that_registered_the_id() -> TestResult {
+    async fn an_answer_reaches_only_the_lookup_that_waits_for_it() -> TestResult {
         let registry = LookupRegistry::new();
         let mut receiver = registry.register(b"peer", 7).await;
-
         let answer = LookupAnswer {
             locations: vec![profile("a")],
             closer_nodes: vec![],
         };
+
+        assert!(!registry.complete(b"other", 7, answer.clone()).await, "another peer");
         assert!(registry.complete(b"peer", 7, answer.clone()).await);
         assert_eq!(receiver.try_recv()?, answer);
-        Ok(())
-    }
 
-    #[tokio::test]
-    async fn an_answer_from_another_peer_is_not_delivered() -> TestResult {
-        let registry = LookupRegistry::new();
-        let _receiver = registry.register(b"peer", 7).await;
-
-        let answer = LookupAnswer {
-            locations: vec![profile("a")],
-            closer_nodes: vec![],
-        };
-        assert!(!registry.complete(b"other", 7, answer).await);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_removed_id_is_not_delivered() -> TestResult {
-        let registry = LookupRegistry::new();
-        let _receiver = registry.register(b"peer", 7).await;
-        registry.remove(b"peer", 7).await;
-
-        let answer = LookupAnswer {
-            locations: vec![],
-            closer_nodes: vec![],
-        };
-        assert!(!registry.complete(b"peer", 7, answer).await);
+        let _receiver = registry.register(b"peer", 8).await;
+        registry.remove(b"peer", 8).await;
+        assert!(!registry.complete(b"peer", 8, answer).await, "a removed ID");
         Ok(())
     }
 }

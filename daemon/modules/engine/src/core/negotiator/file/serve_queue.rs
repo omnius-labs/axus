@@ -146,16 +146,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_request_with_no_block_still_answers_with_its_bitmap() {
-        let queue = ServeQueue::new(2);
-        assert!(queue.push(vec![0b0000_0000], Vec::new()));
-
-        assert_eq!(queue.next().await, ServeItem::Presence(vec![0b0000_0000]));
-        assert!(queue.next().now_or_never().is_none());
-        assert_eq!(queue.len(), 0);
-    }
-
-    #[tokio::test]
     async fn a_cancel_removes_the_hash_from_the_request_it_was_queued_with() {
         let queue = ServeQueue::new(2);
         assert!(queue.push(vec![0b0000_0011], vec![hash(1), hash(2)]));

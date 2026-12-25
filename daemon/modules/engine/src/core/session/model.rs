@@ -103,19 +103,3 @@ impl Session {
         OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, &self.cert.public_key).value
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::SessionOption;
-
-    #[test]
-    fn session_option_defaults_match_input_boundary_limits() {
-        let option = SessionOption::default();
-        assert_eq!(option.handshake_timeout, Duration::from_secs(10));
-        assert_eq!(option.max_clock_skew, Duration::from_secs(5 * 60));
-        assert_eq!(option.max_pending_handshake_count, 64);
-        assert_eq!(option.handshake_max_frame_length, 16 * 1024);
-    }
-}

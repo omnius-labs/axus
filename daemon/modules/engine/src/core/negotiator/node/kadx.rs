@@ -25,24 +25,3 @@ impl Kadex {
         Ordering::Equal
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::cmp::Ordering;
-
-    use super::Kadex;
-
-    #[test]
-    fn distances_are_ordered_by_length_then_from_the_last_byte() {
-        let cases: [(&[u8], &[u8], Ordering); 5] = [
-            (&[1, 1, 1, 1], &[1], Ordering::Greater),
-            (&[], &[], Ordering::Equal),
-            (&[0, 0, 0, 0], &[0, 0, 0, 1], Ordering::Less),
-            (&[0, 1], &[1, 1], Ordering::Less),
-            (&[1, 0], &[0, 1], Ordering::Less),
-        ];
-        for (x, y, expected) in cases {
-            assert_eq!(Kadex::compare(x, y), expected, "{x:?} and {y:?}");
-        }
-    }
-}

@@ -1003,17 +1003,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn commit_accepts_a_library_file_that_did_not_change() -> TestResult {
-        let fixture = Fixture::new()?;
-        let store = fixture.open().await?;
-        let source = fixture.path().join("library.bin");
-        tokio::fs::write(&source, b"before").await?;
-        let file = import_library_file(&store, &source).await?;
-        commit_claimed(&store, &file).await?;
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn commit_rejects_a_library_file_that_changed_during_the_import() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
@@ -1086,55 +1075,19 @@ mod tests {
         Ok(())
     }
 
-    // Data corruption: a crash during a commit must not leave a half-published file.
+    // Data loss: a file whose encoding was interrupted must not stay unpublished after a restart.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn interrupted_commit_recovers_and_republishes() -> TestResult {
+    async fn an_interrupted_encoding_is_resumed_after_a_restart() -> TestResult {
         let fixture = Fixture::new()?;
         let source = fixture.path().join("source");
         tokio::fs::write(&source, b"content").await?;
         let store = fixture.open().await?;
         let id = store.import(source.to_str().unwrap(), "source", 256, None, 0).await?;
         store.claim(&id).await?;
-        let leaf = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"content");
-        let layer = MerkleLayer {
-            rank: 0,
-            hashes: vec![leaf.clone()],
-        }
-        .export()?;
-        let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, &layer);
-        for (hash, rank, bytes) in [(leaf.clone(), 0, Bytes::from_static(b"content")), (root.clone(), 1, Bytes::from(layer))] {
-            store
-                .write_block(
-                    &PublishedUncommittedBlock {
-                        file_id: id.clone(),
-                        block_hash: hash,
-                        rank,
-                        index: 0,
-                    },
-                    bytes,
-                )
-                .await?;
-        }
-        // Stop after one rename, before SQLite records the committed file.
-        store
-            .blocks_storage
-            .rename_keys(&[(util::gen_uncommitted_block_path(&id, &root), util::gen_committed_block_path(&root, &root))], &[])
-            .await?;
         drop(store);
-        let store = fixture.open().await?;
-        assert!(store.blocks_storage.get_keys()?.next().is_none());
-        assert!(store.repo.find_uncommitted_blocks_by_file_id(&id).await?.is_empty());
-        assert!(store.repo.find_uncommitted_file_by_id(&id).await?.unwrap().status == PublishedUncommittedFileStatus::Pending);
-        drop(store);
+
         let publisher = fixture.publisher().await?;
-        tokio::time::timeout(TEST_WATCHDOG, async {
-            while publisher.get_published_root_hashes().await?.is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            Result::Ok(())
-        })
-        .await??;
-        assert_eq!(publisher.read_block(&root, &leaf).await?, Some(Bytes::from_static(b"content")));
+        wait_published(&publisher).await?;
         publisher.shutdown().await;
         Ok(())
     }

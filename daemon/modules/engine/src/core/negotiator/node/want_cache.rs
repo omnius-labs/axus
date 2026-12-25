@@ -52,18 +52,12 @@ mod tests {
     }
 
     #[test]
-    fn the_local_wants_are_replaced_as_a_whole() {
+    fn the_local_wants_are_replaced_as_a_whole_up_to_the_limit() {
         let mut cache = WantCache::new();
         cache.set_local([key("one"), key("two")]);
-        assert_eq!(cache.keys().len(), 2);
-
         cache.set_local([key("three")]);
         assert_eq!(cache.keys(), vec![key("three")]);
-    }
 
-    #[test]
-    fn at_most_the_limit_is_kept() {
-        let mut cache = WantCache::new();
         cache.set_local((0..WantCache::MAX_ASSET_KEYS + 1).map(|i| key(&format!("{i:05}"))));
         assert_eq!(cache.keys().len(), WantCache::MAX_ASSET_KEYS);
     }

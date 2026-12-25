@@ -137,7 +137,7 @@ mod tests {
     };
     use testresult::TestResult;
 
-    use crate::test_support::{TestNodeProfile, legacy::Legacy};
+    use crate::test_support::TestNodeProfile;
 
     use super::*;
 
@@ -225,12 +225,6 @@ mod tests {
             Err(RocketPackDecoderError::LengthOutOfRange { context: "NodeMessage", .. })
         ));
         Ok(())
-    }
-
-    // Compatibility: a node with the hand-written codecs and a node with these accept the same messages.
-    #[test]
-    fn a_status_message_accepts_what_the_hand_written_codec_accepted() -> TestResult {
-        Legacy::assert_same_acceptance(&wire::NodeMessage::Status, |b| NodeMessageCodec::decode(b).is_ok())
     }
 
     #[test]

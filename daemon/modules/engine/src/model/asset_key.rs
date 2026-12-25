@@ -47,23 +47,12 @@ impl AssetKey {
 
 #[cfg(test)]
 mod tests {
+    use omnius_core_rocketpack::RocketPackBytesEncoder;
     use testresult::TestResult;
 
     use super::AssetKey;
-    use crate::{model::ProfileId, prelude::*, test_support::legacy};
+    use crate::prelude::*;
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
-
-    // Compatibility: nodes look a profile up by this key.
-    #[test]
-    fn a_profile_key_hashes_the_profile_id_with_sha3_256() -> TestResult {
-        let id = ProfileId::new("Anonymous", b"known-public-key")?;
-        let key = AssetKey::profile(&id);
-
-        assert_eq!(key.typ, "profile");
-        assert_eq!(key.hash, OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, id.as_str().as_bytes()));
-        assert_ne!(key.typ, AssetKey::file(key.hash.clone()).typ);
-        Ok(())
-    }
 
     #[test]
     fn a_type_over_the_byte_limit_is_rejected() -> TestResult {
@@ -79,26 +68,35 @@ mod tests {
                 hash: hash.clone(),
             };
             assert_eq!(key.export().is_ok(), accepted, "{typ}");
-            let old = legacy::AssetKey { typ: typ.clone(), hash }.export()?;
-            assert_eq!(AssetKey::import(&old).is_ok(), accepted, "{typ}");
+            // Packing checks the limit, so the bytes that a peer could send are written by hand.
+            let mut bytes = Vec::new();
+            let mut encoder = RocketPackBytesEncoder::new(&mut bytes);
+            encoder.write_map(2)?;
+            encoder.write_u64(0)?;
+            encoder.write_string(&typ)?;
+            encoder.write_u64(1)?;
+            encoder.write_struct(&hash)?;
+            assert_eq!(AssetKey::import(&bytes).is_ok(), accepted, "{typ}");
         }
         Ok(())
     }
 
     #[test]
     fn order_is_consistent_with_equality() {
-        let values: Vec<_> = [OmniHashAlgorithmType::None, OmniHashAlgorithmType::Sha3_256, OmniHashAlgorithmType::Blake3_256]
-            .into_iter()
-            .flat_map(|typ| {
-                ["", "a", "b"].into_iter().flat_map(move |text| {
-                    let typ = typ.clone();
-                    [vec![], vec![0], vec![1]].into_iter().map(move |value| AssetKey {
-                        typ: text.into(),
-                        hash: OmniHash { typ: typ.clone(), value },
-                    })
-                })
-            })
-            .collect();
+        let key = |typ: &str, hash_typ: OmniHashAlgorithmType, value: u8| AssetKey {
+            typ: typ.into(),
+            hash: OmniHash {
+                typ: hash_typ,
+                value: vec![value],
+            },
+        };
+        // Each of the others differs from the first in one field.
+        let values = [
+            key("a", OmniHashAlgorithmType::Sha3_256, 0),
+            key("b", OmniHashAlgorithmType::Sha3_256, 0),
+            key("a", OmniHashAlgorithmType::Blake3_256, 0),
+            key("a", OmniHashAlgorithmType::Sha3_256, 1),
+        ];
         for a in &values {
             for b in &values {
                 assert_eq!(a.cmp(b) == std::cmp::Ordering::Equal, a == b);

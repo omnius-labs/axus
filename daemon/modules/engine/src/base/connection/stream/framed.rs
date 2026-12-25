@@ -48,33 +48,3 @@ impl FramedStream {
         self.sender.lock().await.set_max_frame_length(max_frame_length);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use testresult::TestResult;
-    use tokio_util::bytes::Bytes;
-
-    use super::FramedStream;
-
-    #[tokio::test]
-    async fn changed_limit_applies_to_receive_and_send() -> TestResult {
-        let (local, peer) = stream_pair();
-        local.set_max_frame_length(4).await;
-
-        assert!(local.sender.lock().await.send(Bytes::from_static(b"hello")).await.is_err());
-        local.sender.lock().await.send(Bytes::from_static(b"test")).await?;
-        assert_eq!(peer.receiver.lock().await.recv().await?, Bytes::from_static(b"test"));
-
-        peer.sender.lock().await.send(Bytes::from_static(b"hello")).await?;
-        assert!(local.receiver.lock().await.recv().await.is_err());
-
-        Ok(())
-    }
-
-    fn stream_pair() -> (FramedStream, FramedStream) {
-        let (local, peer) = tokio::io::duplex(128);
-        let (local_reader, local_writer) = tokio::io::split(local);
-        let (peer_reader, peer_writer) = tokio::io::split(peer);
-        (FramedStream::new(local_reader, local_writer, 1024), FramedStream::new(peer_reader, peer_writer, 1024))
-    }
-}

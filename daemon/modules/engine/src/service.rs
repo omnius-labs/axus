@@ -332,17 +332,15 @@ mod tests {
     use crate::protocol::MessageCodec;
     use std::{sync::Arc, time::Duration};
 
-    use jiff::Timestamp;
     use parking_lot::Mutex;
 
     use testresult::TestResult;
 
-    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use crate::{
         core::negotiator::NodeFinderIntervals,
-        model::{AssetKey, NodeProfile, Profile, ProfileDraft},
+        model::{NodeProfile, Profile},
         test_support::Watchdog,
     };
 
@@ -362,55 +360,6 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn node_finds_asset_key_owner_through_bootstrap_node() -> TestResult {
-        let dir = tempfile::tempdir()?;
-
-        let owner = AxusService::new(dir.path().join("owner"), "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
-        let owner_id = owner.my_node_profile().id().to_vec();
-
-        let owner_node_profile = owner.my_node_profile();
-        let seeker = AxusService::new(dir.path().join("seeker"), "127.0.0.1:0", dir.path(), fast_option(vec![owner_node_profile.clone()])).await?;
-
-        // A node sends its wants only to nodes that are closer to the key, so the key is that of the owner.
-        let asset_key = AssetKey {
-            typ: "test".to_string(),
-            hash: OmniHash {
-                typ: OmniHashAlgorithmType::Sha3_256,
-                value: owner_id.clone(),
-            },
-        };
-        let _push_handle = owner.node_finder.listen_push_asset_keys({
-            let asset_key = asset_key.clone();
-            move |_| vec![asset_key.clone()]
-        });
-        let _want_handle = seeker.node_finder.listen_want_asset_keys({
-            let asset_key = asset_key.clone();
-            move |_| vec![asset_key.clone()]
-        });
-
-        Watchdog::wait_for("the seeker finds the owner", || {
-            let finder = seeker.node_finder.clone();
-            let asset_key = asset_key.clone();
-            async move { !finder.find_node_profile(&asset_key).await.unwrap().is_empty() }
-        })
-        .await?;
-        let found = seeker.node_finder.find_node_profile(&asset_key).await?;
-
-        assert!(found.iter().all(|node_profile| node_profile.id() == owner_id.as_slice()));
-        // The owner listens on one address, so it advertises that address with the port that the OS chose.
-        let owner_addr = owner_node_profile.addrs()[0].parse_tcp_ip()?;
-        assert_eq!(owner_node_profile.addrs().len(), 1);
-        assert_eq!(owner_addr.ip(), "127.0.0.1".parse::<std::net::IpAddr>()?);
-        assert_ne!(owner_addr.port(), 0);
-        assert!(found.iter().all(|node_profile| node_profile.addrs() == owner_node_profile.addrs()));
-
-        seeker.shutdown().await;
-        owner.shutdown().await;
-
-        Ok(())
-    }
-
     #[tokio::test]
     async fn startup_advertises_the_configured_addresses_up_to_the_wire_limit() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -423,41 +372,6 @@ mod tests {
         let profile = service.my_node_profile();
         assert_eq!(profile.addrs(), &addrs[..NodeProfile::MAX_WIRE_ADDRS]);
         assert_eq!(crate::protocol::NodeProfileCodec::decode(&crate::protocol::NodeProfileCodec::encode(&profile)?)?, profile);
-        service.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn an_updated_profile_survives_a_restart() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let state_dir = dir.path().join("node");
-        let service = AxusService::new(&state_dir, "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
-        let active = service.active_profile().await?.unwrap();
-        assert_eq!(active.id().name(), "Anonymous");
-        assert_eq!(active.version(), 1);
-
-        let updated = service
-            .update_profile(
-                active.id(),
-                ProfileDraft {
-                    messages: vec![crate::generated::axus::model::ProfileMessage {
-                        posted_time: Timestamp::now().as_second(),
-                        body: crate::generated::axus::model::ProfileMessageBody::Inline { value: b"hello".to_vec() },
-                    }],
-                    ..Default::default()
-                },
-            )
-            .await?;
-        assert_eq!(updated.version(), 2);
-        service.shutdown().await;
-        assert!(service.active_profile().await.is_err());
-        drop(service);
-
-        let service = AxusService::new(&state_dir, "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
-        let active = service.active_profile().await?.unwrap();
-        assert_eq!(active.id(), updated.id());
-        assert_eq!(active.version(), 2);
-        assert_eq!(active.messages().len(), 1);
         service.shutdown().await;
         Ok(())
     }

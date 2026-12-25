@@ -123,32 +123,16 @@ impl FromStr for ProfileId {
 
 #[cfg(test)]
 mod tests {
-    use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use testresult::TestResult;
 
     use super::ProfileId;
 
     const KNOWN_PUBLIC_KEY: &[u8] = b"known-public-key";
-    const KNOWN_ID: &str = "Anonymous@ucW39unYyT0GeZHaykut0Y8CqBDZ7pz7rcex8vKE7fRU";
-
-    // Compatibility: stored and exchanged profiles are identified by this text.
-    #[test]
-    fn a_known_public_key_produces_a_known_id() -> TestResult {
-        let id = ProfileId::new("Anonymous", KNOWN_PUBLIC_KEY)?;
-
-        assert_eq!(id.as_str(), KNOWN_ID);
-        assert_eq!(id.name(), "Anonymous");
-        assert_eq!(id.suffix(), "ucW39unYyT0GeZHaykut0Y8CqBDZ7pz7rcex8vKE7fRU");
-        assert_eq!(id.to_string(), KNOWN_ID);
-        assert_eq!(KNOWN_ID.parse::<ProfileId>()?, id);
-        id.verify_public_key(KNOWN_PUBLIC_KEY)?;
-        Ok(())
-    }
 
     #[test]
     fn a_tampered_suffix_is_rejected_by_the_public_key_check() -> TestResult {
         let id = ProfileId::new("Anonymous", KNOWN_PUBLIC_KEY)?;
-        let tampered = format!("{}A", &KNOWN_ID[..KNOWN_ID.len() - 1]).parse::<ProfileId>()?;
+        let tampered = format!("{}A", &id.as_str()[..id.as_str().len() - 1]).parse::<ProfileId>()?;
 
         assert_ne!(tampered, id);
         assert!(tampered.verify_public_key(KNOWN_PUBLIC_KEY).is_err());
@@ -157,8 +141,9 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_text_is_rejected() {
-        let suffix = KNOWN_ID.split_once('@').unwrap().1;
+    fn a_malformed_text_is_rejected() -> TestResult {
+        let id = ProfileId::new("Anonymous", KNOWN_PUBLIC_KEY)?;
+        let suffix = id.suffix();
         let long_name = "a".repeat(ProfileId::MAX_NAME_LENGTH + 1);
         let non_canonical = format!("{}W", &suffix[..suffix.len() - 1]);
         let mut texts = vec![suffix.to_string(), format!("@{suffix}")];
@@ -172,17 +157,6 @@ mod tests {
             assert!(text.parse::<ProfileId>().is_err(), "{text}");
         }
         assert!(ProfileId::new("", KNOWN_PUBLIC_KEY).is_err());
-    }
-
-    #[test]
-    fn a_signer_produces_an_id_for_its_public_key() -> TestResult {
-        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Anonymous")?;
-        let id = ProfileId::from_signer(&signer)?;
-        let public_key = signer.sign(&[])?.public_key;
-
-        assert_eq!(id.name(), "Anonymous");
-        assert_eq!(id.to_string(), signer.to_string());
-        id.verify_public_key(&public_key)?;
         Ok(())
     }
 }

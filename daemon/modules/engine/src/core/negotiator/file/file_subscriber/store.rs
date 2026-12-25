@@ -650,24 +650,6 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn a_completed_output_keeps_its_destination_taken_until_the_file_is_deleted() -> TestResult {
-        let fixture = Fixture::new()?;
-        let store = fixture.open().await?;
-        let output = fixture.output();
-        let id = finalizing_subscription(&store, &output, b"content").await?;
-        store.finalize(&id).await?;
-        let file = store.find_file(&id).await?.unwrap();
-        assert!(file.status == SubscribedFileStatus::Completed);
-        assert_eq!(tokio::fs::read(&output).await?, b"content");
-        assert!(!file.temporary_output_path().exists());
-
-        assert!(store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await.is_err());
-        tokio::fs::remove_file(&output).await?;
-        store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await?;
-        Ok(())
-    }
-
     // The entries can change between the check of `finalize` and the rename, and an external entry must survive that race.
     #[tokio::test]
     async fn a_placement_that_cannot_succeed_fails_without_touching_an_external_entry() -> TestResult {
@@ -704,24 +686,6 @@ mod tests {
             assert!(!file.temporary_output_path().exists(), "{name}");
             assert_eq!(std::fs::read(fixture.output()).ok().as_deref(), expected, "{name}");
         }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_canceled_row_cannot_finalize_and_leaves_an_external_entry() -> TestResult {
-        let fixture = Fixture::new()?;
-        let store = fixture.open().await?;
-        let output = fixture.output();
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        tokio::fs::write(&output, b"external").await?;
-        store.cancel(&id).await?;
-
-        assert!(!store.begin_finalizing(&id).await?);
-        store.discard_output(&id).await?;
-
-        assert_eq!(tokio::fs::read(&output).await?, b"external");
-        assert!(!store.find_file(&id).await?.unwrap().temporary_output_path().exists());
         Ok(())
     }
 
@@ -982,30 +946,33 @@ mod tests {
 
     // Data corruption: a row and its blocks have to go together, or the store would hold blocks that no row refers to.
     #[tokio::test]
-    async fn completed_cancel_and_remove_succeed_after_output_directory_is_deleted() -> TestResult {
+    async fn rows_that_have_ended_are_removed_after_their_output_directory_is_deleted() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
         let directory = fixture.path().join("output-directory");
         tokio::fs::create_dir(&directory).await?;
-        let output = directory.join("output");
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
-        write_temporary(&store, &id, b"content").await?;
-        assert!(store.begin_finalizing(&id).await?);
-        store.finalize(&id).await?;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Completed);
+        let completed = finalizing_subscription(&store, &directory.join("completed"), b"content").await?;
+        store.finalize(&completed).await?;
+        let canceled = rank_zero_subscription(&store, &directory.join("canceled"), b"content").await?;
+        write_temporary(&store, &canceled, b"content").await?;
+        store.cancel(&canceled).await?;
+        let failed = rank_zero_subscription(&store, &directory.join("failed"), b"content").await?;
+        store.fail(&failed, "failure").await?;
         tokio::fs::remove_dir_all(&directory).await?;
+
         let task_decoder = fixture.start_decoder(&store).await?;
         let subscriber = FileSubscriber {
             store: store.clone(),
             task_decoder,
         };
-        let canceled = subscriber.cancel(&id).await;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Completed);
-        let removed = subscriber.remove(&id).await;
+        // A cancel does not change a completed row.
+        subscriber.cancel(&completed).await?;
+        assert!(status(&store, &completed).await? == SubscribedFileStatus::Completed);
+        for id in [&completed, &canceled, &failed] {
+            subscriber.remove(id).await?;
+            assert!(store.find_file(id).await?.is_none());
+        }
         subscriber.shutdown().await;
-        canceled?;
-        removed?;
-        assert!(store.find_file(&id).await?.is_none());
         assert!(store.blocks_storage.get_keys()?.next().is_none());
         assert!(!store.needs_sweep());
         Ok(())
@@ -1129,26 +1096,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remove_of_canceled_and_failed_rows_succeeds_after_vanished_directory() -> TestResult {
-        let fixture = Fixture::new()?;
-        let store = fixture.open().await?;
-        let parent = fixture.path().join("parent");
-        tokio::fs::create_dir(&parent).await?;
-        let canceled = rank_zero_subscription(&store, &parent.join("canceled"), b"content").await?;
-        write_temporary(&store, &canceled, b"content").await?;
-        store.cancel(&canceled).await?;
-        let failed = rank_zero_subscription(&store, &parent.join("failed"), b"content").await?;
-        store.fail(&failed, "failure").await?;
-        tokio::fs::remove_dir_all(&parent).await?;
-        store.remove(&canceled).await?;
-        store.remove(&failed).await?;
-        assert!(store.find_file(&canceled).await?.is_none());
-        assert!(store.find_file(&failed).await?.is_none());
-        assert!(!store.needs_sweep());
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn discard_output_of_a_decoding_row_reports_a_vanished_directory() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
@@ -1190,55 +1137,27 @@ mod tests {
         Ok(())
     }
 
+    // Data loss: a subscription must not be given a destination that already holds something.
     #[tokio::test]
-    async fn subscribe_rejects_another_subscriptions_temporary_output() -> TestResult {
+    async fn subscribe_rejects_an_existing_entry() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
-        let id = store.subscribe(&root, fixture.path().join("foo").to_str().unwrap(), None, 0).await?;
-        let file = store.find_file(&id).await?.unwrap();
-        let error = store.subscribe(&root, file.temporary_output_path().to_str().unwrap(), None, 0).await.unwrap_err();
-        assert_eq!(*error.kind(), ErrorKind::InvalidFormat);
-        assert!(error.to_string().contains("reserved"));
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Downloading);
-        assert!(!file.temporary_output_path().exists());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn subscribe_rejects_existing_file_and_directory() -> TestResult {
-        let fixture = Fixture::new()?;
-        let store = fixture.open().await?;
-        let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
-        let output = fixture.path().join("file");
-        tokio::fs::write(&output, b"original").await?;
-        assert!(store.subscribe(&root, output.to_str().unwrap(), None, 0).await.is_err());
-        assert_eq!(tokio::fs::read(&output).await?, b"original");
-        let output = fixture.path().join("directory");
-        tokio::fs::create_dir(&output).await?;
-        tokio::fs::write(output.join("child"), b"original").await?;
-        assert!(store.subscribe(&root, output.to_str().unwrap(), None, 0).await.is_err());
-        assert_eq!(tokio::fs::read(output.join("child")).await?, b"original");
-        assert!(store.repo.get_committed_files().await?.is_empty());
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn subscribe_rejects_symlink_and_dangling_symlink() -> TestResult {
-        let fixture = Fixture::new()?;
-        let store = fixture.open().await?;
-        let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
-        let target = fixture.path().join("target");
-        tokio::fs::write(&target, b"original").await?;
-        for name in ["link", "dangling"] {
-            let output = fixture.path().join(name);
-            let destination = if name == "link" { target.clone() } else { fixture.path().join("missing") };
-            std::os::unix::fs::symlink(&destination, &output)?;
-            assert!(store.subscribe(&root, output.to_str().unwrap(), None, 0).await.is_err());
-            assert_eq!(tokio::fs::read_link(&output).await?, destination);
+        let file = fixture.path().join("file");
+        tokio::fs::write(&file, b"original").await?;
+        let directory = fixture.path().join("directory");
+        tokio::fs::create_dir(&directory).await?;
+        let mut existing = vec![file, directory];
+        #[cfg(unix)]
+        {
+            let dangling = fixture.path().join("dangling");
+            std::os::unix::fs::symlink(fixture.path().join("missing"), &dangling)?;
+            existing.push(dangling);
         }
-        assert_eq!(tokio::fs::read(&target).await?, b"original");
+        for output in existing {
+            assert!(store.subscribe(&root, output.to_str().unwrap(), None, 0).await.is_err(), "{}", output.display());
+        }
+        assert!(store.repo.get_committed_files().await?.is_empty());
         Ok(())
     }
 

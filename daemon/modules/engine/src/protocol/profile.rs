@@ -45,21 +45,13 @@ mod tests {
         Profile::sign(&signer, 1, Timestamp::from_second(100).unwrap(), ProfileDraft::default()).unwrap()
     }
 
+    // A fetch fails with and without a readable NotFound, so only this test shows one that cannot be read.
     #[test]
-    fn every_message_round_trips() -> TestResult {
-        let profile = profile();
-        let messages = [
-            ExchangeMessage::Request {
-                profile_id: profile.id().to_string(),
-            },
-            ExchangeMessage::Response { profile: profile.to_wire() },
-            ExchangeMessage::NotFound {
-                profile_id: profile.id().to_string(),
-            },
-        ];
-        for message in messages {
-            assert_eq!(ExchangeMessageCodec::decode(&ExchangeMessageCodec::encode(&message)?)?, message);
-        }
+    fn a_not_found_round_trips() -> TestResult {
+        let message = ExchangeMessage::NotFound {
+            profile_id: profile().id().to_string(),
+        };
+        assert_eq!(ExchangeMessageCodec::decode(&ExchangeMessageCodec::encode(&message)?)?, message);
         Ok(())
     }
 

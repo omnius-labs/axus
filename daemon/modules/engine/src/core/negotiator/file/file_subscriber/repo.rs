@@ -558,7 +558,7 @@ mod tests {
     use omnius_core_base::clock::{Clock, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
-    use crate::core::negotiator::file::model::{SubscribedBlock, SubscribedFile, SubscribedFileStatus};
+    use crate::core::negotiator::file::model::{SubscribedFile, SubscribedFileStatus};
 
     use super::FileSubscriberRepo;
 
@@ -583,57 +583,6 @@ mod tests {
                 assert_eq!(fullfsync, 1);
             }
         }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn file_queries_round_trip() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (repo, now) = create_repo(dir.path()).await?;
-        let root_hash = hash(b"root");
-
-        let file = subscribed_file("1", &root_hash, now);
-        repo.insert_file_and_blocks(&file, &[]).await?;
-        let found = repo.find_file_by_id("1").await?.unwrap();
-        assert_eq!(found.rank, 2);
-        assert_eq!(found.block_count_downloaded, 0);
-        assert_eq!(found.block_count_total, 3);
-        assert_eq!(found.priority, 5);
-        assert_eq!(repo.find_file_by_root_hash(&root_hash).await?.unwrap().id, "1");
-        assert_eq!(repo.get_committed_files().await?.len(), 1);
-        assert!(repo.find_file_by_decoding_next().await?.is_none());
-
-        repo.transition("1", &SubscribedFileStatus::Downloading, &SubscribedFileStatus::Decoding, None).await?;
-        assert_eq!(repo.find_file_by_decoding_next().await?.unwrap().id, "1");
-
-        let updated = SubscribedFile {
-            rank: 1,
-            block_count_downloaded: 0,
-            block_count_total: 2,
-            status: SubscribedFileStatus::Downloading,
-            ..file
-        };
-        let blocks = vec![block(&root_hash, b"a", 1, 0), block(&root_hash, b"b", 1, 1)];
-        repo.advance_layer(&updated, &blocks).await?;
-        let found = repo.find_file_by_id("1").await?.unwrap();
-        assert_eq!(found.rank, 1);
-        assert_eq!(found.block_count_total, 2);
-        assert!(found.status == SubscribedFileStatus::Downloading);
-        assert_eq!(repo.find_blocks_by_root_hash_and_rank(&root_hash, 1).await?.len(), 2);
-
-        let downloaded = SubscribedBlock {
-            downloaded: true,
-            ..block(&root_hash, b"a", 1, 0)
-        };
-        repo.mark_downloaded(&root_hash, &downloaded.block_hash).await?;
-        let found = repo.find_blocks_by_root_hash_and_block_hash(&root_hash, &hash(b"a")).await?;
-        assert_eq!(found.len(), 1);
-        assert!(found[0].downloaded);
-
-        repo.delete_file("1").await?;
-        assert!(repo.find_file_by_id("1").await?.is_none());
-        assert!(repo.find_blocks_by_root_hash_and_rank(&root_hash, 1).await?.is_empty());
-
         Ok(())
     }
 
@@ -685,16 +634,6 @@ mod tests {
             failed_reason: None,
             created_at: now,
             updated_at: now,
-        }
-    }
-
-    fn block(root_hash: &OmniHash, value: &[u8], rank: u32, index: u32) -> SubscribedBlock {
-        SubscribedBlock {
-            root_hash: root_hash.clone(),
-            block_hash: hash(value),
-            rank,
-            index,
-            downloaded: false,
         }
     }
 

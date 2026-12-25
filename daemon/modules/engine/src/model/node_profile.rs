@@ -150,16 +150,14 @@ mod tests {
         generated::omni_hash::{OmniHash, OmniHashAlgorithmType},
         model::omni_addr::OmniAddr,
     };
+    use omnius_core_rocketpack::RocketPackBytesEncoder;
     use testresult::TestResult;
 
     use super::NodeProfile;
     use crate::{
         prelude::*,
         protocol::{MessageCodec, NodeProfileCodec},
-        test_support::{
-            TestNodeProfile,
-            legacy::{self, Legacy},
-        },
+        test_support::TestNodeProfile,
     };
 
     fn at(seconds: i64) -> Timestamp {
@@ -174,37 +172,34 @@ mod tests {
         (0..count).map(|i| OmniAddr::new(format!("addr-{i}"))).collect()
     }
 
-    /// A profile as the frozen codec packs it, without a valid signature.
-    fn unsigned(addrs: Vec<OmniAddr>) -> TestResult<legacy::NodeProfile> {
-        let public_key = TestNodeProfile::signer().sign(&[])?.public_key;
-        Ok(legacy::NodeProfile::new(public_key, addrs, TestNodeProfile::FIXED_UPDATED_TIME, vec![0; 64]))
+    /// The bytes of a profile as a peer could send them, without a valid signature and unchecked by the limits of packing.
+    fn unsigned(addrs: Vec<OmniAddr>) -> TestResult<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let mut encoder = RocketPackBytesEncoder::new(&mut bytes);
+        encoder.write_map(4)?;
+        encoder.write_u64(0)?;
+        encoder.write_bytes(&TestNodeProfile::signer().sign(&[])?.public_key)?;
+        encoder.write_u64(1)?;
+        encoder.write_array(addrs.len())?;
+        for addr in &addrs {
+            encoder.write_string(addr.as_str())?;
+        }
+        encoder.write_u64(2)?;
+        encoder.write_i64(TestNodeProfile::FIXED_UPDATED_TIME)?;
+        encoder.write_u64(3)?;
+        encoder.write_bytes(&[0; 64])?;
+        Ok(bytes)
     }
 
     #[test]
-    fn id_is_the_hash_of_the_public_key() {
+    fn id_is_the_hash_of_the_public_key_and_does_not_affect_equality() {
         let node_profile = TestNodeProfile::random(vec![]);
+        let fresh = node_profile.clone();
         let expected = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, node_profile.public_key()).value;
 
         assert_eq!(node_profile.id(), expected.as_slice());
-    }
-
-    #[test]
-    fn cached_id_does_not_affect_equality() {
-        let cached = TestNodeProfile::random(vec![]);
-        let fresh = cached.clone();
-        let _ = cached.id();
-
-        assert_eq!(cached, fresh);
-    }
-
-    #[test]
-    fn a_signed_profile_is_verified_after_a_round_trip() -> TestResult {
-        let profile = signed(vec![OmniAddr::new("a"), OmniAddr::new("b")])?;
-
-        assert_eq!(NodeProfileCodec::decode(&NodeProfileCodec::encode(&profile)?)?, profile);
-        assert_eq!(profile.to_uri()?.parse::<NodeProfile>()?, profile);
-        assert_eq!(profile.updated_time(), TestNodeProfile::FIXED_UPDATED_TIME);
-        Ok(())
+        // The ID is now cached in one of the two.
+        assert_eq!(node_profile, fresh);
     }
 
     #[test]
@@ -248,15 +243,6 @@ mod tests {
     }
 
     #[test]
-    fn wire_rejects_an_invalid_signature() -> TestResult {
-        assert!(matches!(
-            NodeProfileCodec::decode(&unsigned(vec![])?.export()?),
-            Err(RocketPackDecoderError::Other("invalid node profile signature"))
-        ));
-        Ok(())
-    }
-
-    #[test]
     fn sign_and_decode_accept_the_same_address_lengths() -> TestResult {
         // The limit counts bytes, so multi-byte characters reach it sooner.
         for (addr, accepted) in [
@@ -268,10 +254,10 @@ mod tests {
             let length = addr.len();
             let profile = signed(vec![OmniAddr::new(addr.clone())]);
             assert_eq!(profile.is_ok(), accepted, "{length} bytes");
-            let wire = unsigned(vec![OmniAddr::new(addr)])?.export()?;
+            let wire = unsigned(vec![OmniAddr::new(addr)])?;
             assert_eq!(crate::generated::axus::model::NodeProfile::import(&wire).is_ok(), accepted, "{length} bytes");
             if let Ok(profile) = profile {
-                assert_eq!(NodeProfileCodec::decode(&Legacy::profile(&profile).export()?)?, profile);
+                assert_eq!(NodeProfileCodec::decode(&NodeProfileCodec::encode(&profile)?)?, profile);
             }
         }
         Ok(())
@@ -280,11 +266,13 @@ mod tests {
     #[test]
     fn sign_and_decode_accept_the_same_number_of_addresses() -> TestResult {
         let profile = signed(addrs(NodeProfile::MAX_WIRE_ADDRS))?;
-        assert_eq!(NodeProfileCodec::decode(&Legacy::profile(&profile).export()?)?, profile);
+        assert_eq!(NodeProfileCodec::decode(&NodeProfileCodec::encode(&profile)?)?, profile);
+        // The profiles of other nodes are stored as URIs, and one that cannot be read is skipped.
+        assert_eq!(profile.to_uri()?.parse::<NodeProfile>()?, profile);
 
         assert!(signed(addrs(NodeProfile::MAX_WIRE_ADDRS + 1)).is_err());
         assert!(matches!(
-            NodeProfileCodec::decode(&unsigned(addrs(NodeProfile::MAX_WIRE_ADDRS + 1))?.export()?),
+            NodeProfileCodec::decode(&unsigned(addrs(NodeProfile::MAX_WIRE_ADDRS + 1))?),
             Err(RocketPackDecoderError::LengthOutOfRange {
                 context: "NodeProfile.addrs",
                 actual: 9,

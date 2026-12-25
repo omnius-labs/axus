@@ -70,15 +70,17 @@ mod tests {
     }
 
     #[test]
-    fn the_node_itself_and_the_excluded_one_are_not_returned() {
+    fn the_closest_nodes_leave_out_itself_and_the_excluded_one_up_to_the_count() {
         let known: Vec<KnownNode> = (0..4).map(|_| known()).collect();
         let base = known[0].profile.id();
+        let excluded = known[1].profile.id();
         let target = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"target").value;
 
-        let closest = RoutingTable::closest(base, &target, &known, 8, known[1].profile.id());
+        let closest = RoutingTable::closest(base, &target, &known, 8, excluded);
         assert_eq!(closest.len(), 2);
         assert!(closest.iter().all(|profile| profile.id() != base));
-        assert!(closest.iter().all(|profile| profile.id() != known[1].profile.id()));
+        assert!(closest.iter().all(|profile| profile.id() != excluded));
+        assert_eq!(RoutingTable::closest(base, &target, &known, 1, excluded).len(), 1);
     }
 
     #[test]
@@ -90,14 +92,5 @@ mod tests {
 
         assert!(RoutingTable::is_closer(&target, &a, &b));
         assert!(!RoutingTable::is_closer(&target, &b, &a));
-    }
-
-    #[test]
-    fn at_most_the_requested_count_is_returned() {
-        let known: Vec<KnownNode> = (0..4).map(|_| known()).collect();
-        let base = known[0].profile.id();
-        let target = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"target").value;
-
-        assert_eq!(RoutingTable::closest(base, &target, &known, 2, &[]).len(), 2);
     }
 }

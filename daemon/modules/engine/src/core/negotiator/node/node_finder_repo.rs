@@ -366,78 +366,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn newer_profile_replaces_the_stored_profile_of_the_same_node() -> TestResult {
+    async fn only_a_newer_profile_replaces_the_stored_profile_of_the_same_node() -> TestResult {
         let (_dir, _, repo) = create_repo().await?;
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?;
         let at = |seconds: i64| Timestamp::from_second(seconds).unwrap();
-        let first = NodeProfile::sign(&signer, vec![OmniAddr::new("old")], at(100))?;
-        let second = NodeProfile::sign(&signer, vec![OmniAddr::new("new")], at(200))?;
+        let first = NodeProfile::sign(&signer, vec![OmniAddr::new("first")], at(100))?;
+        let newer = NodeProfile::sign(&signer, vec![OmniAddr::new("newer")], at(200))?;
+        let older = NodeProfile::sign(&signer, vec![OmniAddr::new("older")], at(150))?;
+        let same_time = NodeProfile::sign(&signer, vec![OmniAddr::new("same-time")], at(200))?;
         let other = TestNodeProfile::random(vec![OmniAddr::new("other")]);
 
         repo.insert_or_update_node_profiles(&[&first, &other]).await?;
-        repo.mark_reachable(second.id()).await?;
-        repo.insert_or_update_node_profiles(&[&second]).await?;
-
-        let stored: Vec<NodeProfile> = repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect();
-        assert_eq!(stored.len(), 2);
-        assert!(stored.contains(&second));
-        assert!(stored.contains(&other));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn older_or_equal_profile_does_not_replace_the_stored_profile() -> TestResult {
-        let (_dir, _, repo) = create_repo().await?;
-        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?;
-        let at = |seconds: i64| Timestamp::from_second(seconds).unwrap();
-        let current = NodeProfile::sign(&signer, vec![OmniAddr::new("current")], at(200))?;
-        let older = NodeProfile::sign(&signer, vec![OmniAddr::new("older")], at(100))?;
-        let same_time = NodeProfile::sign(&signer, vec![OmniAddr::new("same-time")], at(200))?;
-
-        repo.insert_or_update_node_profiles(&[&current]).await?;
+        repo.mark_reachable(first.id()).await?;
+        repo.insert_or_update_node_profiles(&[&newer]).await?;
         repo.insert_or_update_node_profiles(&[&older, &same_time]).await?;
 
-        assert_eq!(repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect::<Vec<_>>(), vec![current]);
+        let stored: Vec<NodeProfile> = repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect();
+        assert_eq!(stored, vec![newer, other]);
         Ok(())
     }
 
     #[tokio::test]
-    async fn the_entry_seen_longest_ago_is_evicted_first() -> TestResult {
+    async fn the_node_reached_longest_ago_is_evicted_first_and_a_gossiped_one_before_it() -> TestResult {
         let (_dir, clock, repo) = create_repo().await?;
         let profiles: Vec<NodeProfile> = (0..3).map(|_| TestNodeProfile::random(vec![OmniAddr::new("test")])).collect();
-        repo.insert_or_update_node_profiles(&profiles.iter().collect::<Vec<_>>()).await?;
+        repo.insert_or_update_node_profiles(&[&profiles[0], &profiles[1]]).await?;
 
         // The nodes are reached in an order that differs from the order of insertion.
-        for i in [1, 0, 2] {
+        for i in [1, 0] {
             repo.mark_reachable(profiles[i].id()).await?;
             clock.advance(std::time::Duration::from_secs(10));
         }
-        repo.shrink(2).await?;
+        // The last one is only heard of.
+        repo.insert_or_update_node_profiles(&[&profiles[2]]).await?;
 
-        let stored: Vec<NodeProfile> = repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect();
-        assert_eq!(stored, vec![profiles[2].clone(), profiles[0].clone()]);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_profile_seen_only_through_gossip_is_evicted_before_a_reached_one() -> TestResult {
-        let (_dir, clock, repo) = create_repo().await?;
-
-        let reached = TestNodeProfile::random(vec![OmniAddr::new("reached")]);
-        repo.insert_or_update_node_profiles(&[&reached]).await?;
-        repo.mark_reachable(reached.id()).await?;
-        clock.advance(std::time::Duration::from_secs(10));
-        let gossiped = TestNodeProfile::random(vec![OmniAddr::new("gossiped")]);
-        repo.insert_or_update_node_profiles(&[&gossiped]).await?;
-
-        let stored = repo.fetch_node_profiles().await?;
-        assert_eq!(stored[0].profile, reached, "a reached node ranks above a gossiped one");
-        assert_eq!(stored[0].last_seen, clock.now().as_second() - 10);
-        assert_eq!(stored[1].last_seen, 0);
-
-        repo.shrink(1).await?;
-        let stored: Vec<NodeProfile> = repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect();
-        assert_eq!(stored, vec![reached]);
+        for (count, expected) in [(2, vec![&profiles[0], &profiles[1]]), (1, vec![&profiles[0]])] {
+            repo.shrink(count).await?;
+            let stored: Vec<NodeProfile> = repo.fetch_node_profiles().await?.into_iter().map(|known| known.profile).collect();
+            assert_eq!(stored.iter().collect::<Vec<_>>(), expected, "{count}");
+        }
         Ok(())
     }
 

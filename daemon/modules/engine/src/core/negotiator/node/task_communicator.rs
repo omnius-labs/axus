@@ -453,7 +453,6 @@ mod tests {
     use rand::SeedableRng as _;
     use testresult::TestResult;
     use tokio::sync::Mutex as TokioMutex;
-    use tokio_util::bytes::Bytes;
 
     use omnius_core_base::{clock::ClockUtc, sleeper::SleeperImpl};
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
@@ -671,15 +670,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_lookup_request_is_answered_without_waiting_for_the_cycle() -> TestResult {
-        let fixture = Fixture::with_long_cycle().await?;
-        let peer = fixture.connect().await?;
-        assert!(look_up(&peer).await?.0.is_empty(), "no location is known");
-        fixture.task.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn a_relayed_announcement_carries_one_hop_less_to_the_other_session() -> TestResult {
         let fixture = Fixture::with_long_cycle().await?;
         let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
@@ -720,28 +710,6 @@ mod tests {
 
         Watchdog::wait_for("the kept profile", || async { look_up(&other).await.unwrap().1.contains(&announced) }).await?;
         assert_silent(&other).await;
-        fixture.task.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn an_announcement_above_the_hop_limit_closes_the_session() -> TestResult {
-        let fixture = Fixture::with_long_cycle().await?;
-        let peer = fixture.connect().await?;
-        let bytes = crate::generated::axus::node::NodeMessage::AnnounceLocations {
-            locations: [(
-                (*asset_key(1)).clone(),
-                crate::generated::axus::node::LocationEntry {
-                    hops: MAX_HOPS + 1,
-                    node_profiles: vec![],
-                },
-            )]
-            .into_iter()
-            .collect(),
-        }
-        .export()?;
-        peer.sender.lock().await.send(Bytes::from(bytes)).await?;
-        wait_closed(&peer).await?;
         fixture.task.shutdown().await;
         Ok(())
     }

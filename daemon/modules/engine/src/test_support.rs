@@ -16,8 +16,6 @@ use omnius_core_omnikit::{
 
 use crate::model::NodeProfile;
 
-pub(crate) mod legacy;
-
 /// The safety net of a wait in an integration test. It exists to catch a hang, not to assert speed, so it is far
 /// larger than any operation the tests perform.
 pub(crate) const TEST_WATCHDOG: Duration = Duration::from_secs(120);

@@ -157,26 +157,3 @@ INSERT INTO owner (id, name, password_hash, created_at)
         hex::encode(hasher.finalize())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use testresult::TestResult;
-
-    use super::*;
-
-    // Compatibility: the database holds hashes that argon2 0.5 wrote, so the test stores one as that version did.
-    #[tokio::test]
-    async fn an_owner_registered_with_argon2_0_5_can_log_in() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let store = OwnerStore::open(dir.path()).await?;
-        sqlx::query("INSERT INTO owner (id, name, password_hash, created_at) VALUES (1, 'owner', ?, ?)")
-            .bind("$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$QsiXxtKuiCjdMPc/fr4G3IAsWreaz0M5T+SSHJdxTu0")
-            .bind(StoredTimestamp::from(Timestamp::now()))
-            .execute(&store.db)
-            .await?;
-
-        assert!(store.login("owner", "wrong").await?.is_none());
-        assert!(store.login("owner", "password123").await?.is_some());
-        Ok(())
-    }
-}

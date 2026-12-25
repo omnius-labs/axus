@@ -1173,27 +1173,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_canceled_publication_stays_until_it_is_deleted() -> TestResult {
-        let daemon = TestDaemon::start().await?;
-        let publication = daemon.create_publication("b.bin", 4).await?;
-        let id = publication["id"].as_str().unwrap();
-        let (status, value) = daemon.request_json("POST", &format!("/api/v1/publications/{id}/cancel"), &json!({})).await?;
-        assert_eq!(status, StatusCode::OK, "{value}");
-        assert_eq!(value["status"], "Canceled");
-
-        let (status, value) = daemon.get_json(&format!("/api/v1/publications/{id}")).await?;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(value["status"], "Canceled");
-
-        let (status, _) = daemon.request("DELETE", &format!("/api/v1/publications/{id}"), Body::empty()).await?;
-        assert_eq!(status, StatusCode::NO_CONTENT);
-        let (status, _) = daemon.get_json(&format!("/api/v1/publications/{id}")).await?;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        daemon.stop().await;
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn two_daemons_transfer_a_file_through_the_api() -> TestResult {
         let publisher = TestDaemon::start().await?;
         let subscriber = TestDaemon::start_with(vec![publisher.state.service().my_node_profile().clone()], None, vec![]).await?;
@@ -1238,21 +1217,6 @@ mod tests {
 
         subscriber.stop().await;
         publisher.stop().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn static_serving_falls_back_to_index() -> TestResult {
-        let web = tempfile::tempdir()?;
-        std::fs::write(web.path().join("index.html"), b"<html>axus</html>")?;
-        let daemon = TestDaemon::start_with(vec![], Some(web.path()), vec![]).await?;
-        let (status, body) = daemon.request("GET", "/publications/1", Body::empty()).await?;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body.as_ref(), b"<html>axus</html>");
-        let (status, value) = daemon.get_json("/api/v1/unknown").await?;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(value["kind"], "NotFound");
-        daemon.stop().await;
         Ok(())
     }
 

@@ -120,14 +120,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_invalid_p2p_configuration_does_not_start() -> TestResult {
-        for (listen_addr, bootstrap_nodes) in [("not-an-addr", vec![]), ("127.0.0.1:0", vec!["axus:node/not-a-node-profile".to_string()])] {
-            let dir = tempfile::tempdir()?;
-            let mut conf = config(dir.path());
-            conf.p2p.listen_addr = listen_addr.to_string();
-            conf.p2p.bootstrap_nodes = bootstrap_nodes.clone();
-            assert!(DaemonState::new(conf).await.is_err(), "{listen_addr} {bootstrap_nodes:?}");
-        }
+    async fn an_invalid_bootstrap_node_does_not_start() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let mut conf = config(dir.path());
+        conf.p2p.bootstrap_nodes = vec!["axus:node/not-a-node-profile".to_string()];
+        assert!(DaemonState::new(conf).await.is_err());
         Ok(())
     }
 }

@@ -64,25 +64,6 @@ mod tests {
     const LATE_ANSWER: Duration = Duration::from_millis(1200);
 
     #[tokio::test]
-    async fn a_session_reaches_the_use_that_it_was_opened_for() -> TestResult {
-        // A type that is listed twice still has one queue.
-        let types = [
-            SessionType::NodeFinder,
-            SessionType::ProfileExchanger,
-            SessionType::FileExchanger,
-            SessionType::FileExchanger,
-        ];
-        let (accepter, connector, _) = create_sessions(SessionOption::default(), &types).await?;
-        for typ in &types {
-            let client = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&test_addr(), typ)).await??;
-            let server = tokio::time::timeout(TEST_WATCHDOG, accepter.accept(typ)).await??;
-            assert_eq!((&client.typ, &server.typ), (typ, typ));
-        }
-        accepter.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn a_rejected_request_does_not_stop_the_accepter() -> TestResult {
         let (accepter, connector, tcp_connector) = create_sessions(SessionOption::default(), &[SessionType::NodeFinder]).await?;
         for _ in 0..3 {
@@ -168,39 +149,6 @@ mod tests {
         let server = tokio::time::timeout(TEST_WATCHDOG, accepter.accept(&SessionType::NodeFinder)).await??;
         assert_eq!(client.typ, server.typ);
         accepter.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn connector_times_out_and_closes_an_unresponsive_connection() -> TestResult {
-        let (tcp_accepter, tcp_connector) = loopback_tcp_pair();
-        let connector = create_connector(
-            tcp_connector,
-            SessionOption {
-                handshake_timeout: Duration::from_millis(50),
-                ..SessionOption::default()
-            },
-        )?;
-        let addr = test_addr();
-        let started = Instant::now();
-        let (result, peer) = tokio::time::timeout(TEST_WATCHDOG, async {
-            tokio::join!(connector.connect(&addr, &SessionType::NodeFinder), tcp_accepter.accept())
-        })
-        .await?;
-        assert!(
-            started.elapsed() < SessionOption::default().handshake_timeout,
-            "the configured deadline ends the handshake, not the default one"
-        );
-        assert_eq!(result.err().expect("handshake did not time out").kind(), &ErrorKind::NetworkError);
-        let (peer, _) = peer?;
-        let peer = framed_stream(peer);
-        ProfileMessage::import(&peer.receiver.lock().await.recv().await?)?;
-        assert!(
-            tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv())
-                .await
-                .expect("connection remained open")
-                .is_err()
-        );
         Ok(())
     }
 

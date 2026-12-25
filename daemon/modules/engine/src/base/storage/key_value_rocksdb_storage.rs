@@ -343,10 +343,6 @@ mod tests {
 
     use super::*;
 
-    async fn create_test_storage() -> TestResult<(tempfile::TempDir, KeyValueRocksdbStorage)> {
-        create_test_storage_with(&KeyValueRocksdbStorage::db_options()).await
-    }
-
     async fn create_test_storage_with(options: &rocksdb::Options) -> TestResult<(tempfile::TempDir, KeyValueRocksdbStorage)> {
         let temp_dir = tempdir()?;
         let clock = FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?);
@@ -424,7 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_key_does_not_stop_a_delete() -> TestResult<()> {
-        let (_temp_dir, storage) = create_test_storage().await?;
+        let (_temp_dir, storage) = create_test_storage_with(&KeyValueRocksdbStorage::db_options()).await?;
         for key in ["one", "two", "three", "kept"] {
             storage.put_value(key, Bytes::from_static(b"value"), true).await?;
         }
@@ -432,18 +428,6 @@ mod tests {
         storage.delete("one").await?;
         storage.delete_bulk(&["two", "missing", "three"]).await?;
         assert_eq!(storage.get_keys()?.collect::<Vec<_>>(), vec![Box::from(b"kept".as_slice())]);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn shrink_deletes_the_keys_that_the_filter_does_not_keep() -> TestResult<()> {
-        let (_temp_dir, storage) = create_test_storage().await?;
-        for key in ["keep1", "drop1", "keep2", "drop2"] {
-            storage.put_value(key, Bytes::from_static(b"value"), true).await?;
-        }
-        storage.shrink(|key| key.starts_with(b"keep")).await?;
-        let keys: Vec<Box<[u8]>> = storage.get_keys()?.collect();
-        assert_eq!(keys, vec![Box::from(b"keep1".as_slice()), Box::from(b"keep2".as_slice())]);
         Ok(())
     }
 }

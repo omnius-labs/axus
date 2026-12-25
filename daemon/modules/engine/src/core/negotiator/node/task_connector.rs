@@ -182,9 +182,11 @@ impl TaskConnector {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, sync::Arc, time::Duration};
+    use std::{collections::HashSet, sync::Arc};
 
     use async_trait::async_trait;
+    use futures::{StreamExt as _, stream::FuturesUnordered};
+    use jiff::Timestamp;
     use parking_lot::Mutex;
     use rand::{
         SeedableRng as _,
@@ -193,7 +195,7 @@ mod tests {
     use rand_core::UnwrapErr;
     use testresult::TestResult;
     use tokio::net::TcpStream;
-    use tokio::sync::{Mutex as TokioMutex, mpsc};
+    use tokio::sync::{Mutex as TokioMutex, Semaphore, mpsc};
 
     use omnius_core_base::{
         clock::{Clock, ClockUtc},
@@ -213,10 +215,10 @@ mod tests {
         },
         model::NodeProfile,
         prelude::*,
-        test_support::TestNodeProfile,
+        test_support::{TEST_WATCHDOG, TestNodeProfile},
     };
 
-    use super::{DialedPeers, NodeFinderIntervals, NodeFinderOption, NodeFinderRepo, SessionRegistry, TaskConnector};
+    use super::{DialedPeers, NodeFinderIntervals, NodeFinderOption, NodeFinderRepo, SessionRegistry, SessionStatus, TaskConnector};
 
     #[tokio::test]
     async fn connect_skips_own_node_profile() -> TestResult {
@@ -232,7 +234,7 @@ mod tests {
         )
         .await?;
 
-        let err = task.connect().await.unwrap_err();
+        let err = tokio::time::timeout(TEST_WATCHDOG, task.connect()).await?.unwrap_err();
         assert_eq!(err.kind(), &ErrorKind::NotFound);
         assert_eq!(tcp_connector.count(), 0);
 
@@ -241,6 +243,7 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: connectors that run at the same time share the reservations, and one that is left behind blocks the node forever.
     #[tokio::test]
     async fn concurrent_connects_do_not_target_the_same_node() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -264,12 +267,19 @@ mod tests {
             tasks.push(task);
         }
 
-        let results = futures::future::join_all(tasks.iter().map(|task| task.connect())).await;
-        let not_found_count = results.iter().filter(|result| matches!(result, Err(e) if e.kind() == &ErrorKind::NotFound)).count();
+        // The dial is held, so the two other connectors choose while it is in progress.
+        let mut results: FuturesUnordered<_> = tasks.iter().map(|task| task.connect()).collect();
+        for _ in 0..2 {
+            let result = tokio::time::timeout(TEST_WATCHDOG, results.next()).await?.expect("three connects are running");
+            assert_eq!(result.unwrap_err().kind(), &ErrorKind::NotFound);
+        }
         assert_eq!(tcp_connector.count(), 1);
-        assert_eq!(not_found_count, 2);
+
+        tcp_connector.gate.add_permits(1);
+        tokio::time::timeout(TEST_WATCHDOG, results.next()).await?.expect("the dial is running")?;
         assert!(connecting_ids.lock().is_empty());
 
+        drop(results);
         for task in tasks {
             task.shutdown().await;
         }
@@ -277,146 +287,127 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: a dial that reached another node must not keep the reservation of the node it was meant for.
     #[tokio::test]
     async fn a_node_answering_at_the_address_of_another_node_is_not_recorded_as_connected() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
-        let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let tcp_connector = Arc::new(
-            ConnectionTcpConnectorImpl::new(TcpProxyOption {
-                typ: TcpProxyType::None,
-                addr: None,
-            })
-            .await?,
-        );
-
         // The answering node listens at the address and proves its own key.
-        let answering_signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "answering")?);
-        let tcp_accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("127.0.0.1".parse()?, 0), false).await?;
-        let addrs = tcp_accepter.get_advertised_addrs().await?;
-        let session_accepter = SessionAccepter::new_with_limits(
-            Arc::new(tcp_accepter),
-            answering_signer,
-            clock.clone(),
-            Arc::new(SleeperImpl),
-            rng.clone(),
-            &[SessionType::NodeFinder],
-            SessionOption::default(),
-            &[],
-        )
-        .await;
-
+        let answering = ListeningNode::start("answering").await?;
         // The candidate is another node that used to listen at the address.
         let candidate_signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "candidate")?;
-        let candidate = NodeProfile::sign(&candidate_signer, addrs, clock.now())?;
-        let my_signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "mine")?);
-        let my_node_profile = NodeProfile::sign(&my_signer, vec![], clock.now())?;
+        let candidate = NodeProfile::sign(&candidate_signer, answering.profile.addrs().to_vec(), Timestamp::now())?;
+        let mut dialing = DialingNode::start(&candidate).await?;
 
-        let node_profile_repo = Arc::new(NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?);
-        node_profile_repo.insert_or_update_node_profiles(&[&candidate]).await?;
-        let dialed_peers = Arc::new(DialedPeers::new());
-        let (session_sender, mut session_receiver) = mpsc::channel(20);
-        let task = TaskConnector::new(
-            Arc::new(Mutex::new(my_node_profile)),
-            Arc::new(SessionRegistry::new()),
-            Arc::new(TokioMutex::new(session_sender)),
-            Arc::new(SessionConnector::new(tcp_connector, my_signer, clock.clone(), rng.clone(), SessionOption::default())),
-            dialed_peers.clone(),
-            Arc::new(Mutex::new(HashSet::new())),
-            node_profile_repo,
-            clock.clone(),
-            Arc::new(SleeperImpl),
-            rng,
-            NodeFinderOption {
-                state_dir: dir.path().to_str().unwrap().to_string(),
-                max_connected_session_count: 3,
-                max_accepted_session_count: 3,
-                intervals: NodeFinderIntervals::default(),
-            },
-        )
-        .await?;
+        dialing.task.connect().await?;
 
-        task.connect().await?;
-
-        assert!(dialed_peers.ids().is_empty());
-        assert!(session_receiver.try_recv().is_err());
-        task.shutdown().await;
-        session_accepter.shutdown().await;
+        assert!(dialing.dialed_peers.ids().is_empty());
+        assert!(dialing.session_receiver.try_recv().is_err());
+        dialing.task.shutdown().await;
+        answering.session_accepter.shutdown().await;
         Ok(())
     }
 
+    // Concurrency: a reservation that outlives its Session keeps the peer from being dialed again.
     #[tokio::test]
     async fn a_dialed_peer_is_released_when_the_session_ends() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
-        let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
-        let tcp_connector = Arc::new(
-            ConnectionTcpConnectorImpl::new(TcpProxyOption {
-                typ: TcpProxyType::None,
-                addr: None,
-            })
-            .await?,
-        );
+        let peer = ListeningNode::start("peer").await?;
+        let mut dialing = DialingNode::start(&peer.profile).await?;
 
-        // The peer listens at the address and signs its own key.
-        let peer_signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "peer")?);
-        let tcp_accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("127.0.0.1".parse()?, 0), false).await?;
-        let addrs = tcp_accepter.get_advertised_addrs().await?;
-        let session_accepter = SessionAccepter::new_with_limits(
-            Arc::new(tcp_accepter),
-            peer_signer.clone(),
-            clock.clone(),
-            Arc::new(SleeperImpl),
-            rng.clone(),
-            &[SessionType::NodeFinder],
-            SessionOption::default(),
-            &[],
-        )
-        .await;
-
-        let peer = NodeProfile::sign(&peer_signer, addrs, clock.now())?;
-        let my_signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "mine")?);
-        let my_node_profile = NodeProfile::sign(&my_signer, vec![], clock.now())?;
-
-        let node_profile_repo = Arc::new(NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?);
-        node_profile_repo.insert_or_update_node_profiles(&[&peer]).await?;
-        let dialed_peers = Arc::new(DialedPeers::new());
-        let (session_sender, mut session_receiver) = mpsc::channel(20);
-        let task = TaskConnector::new(
-            Arc::new(Mutex::new(my_node_profile)),
-            Arc::new(SessionRegistry::new()),
-            Arc::new(TokioMutex::new(session_sender)),
-            Arc::new(SessionConnector::new(tcp_connector, my_signer, clock.clone(), rng.clone(), SessionOption::default())),
-            dialed_peers.clone(),
-            Arc::new(Mutex::new(HashSet::new())),
-            node_profile_repo,
-            clock.clone(),
-            Arc::new(SleeperImpl),
-            rng,
-            NodeFinderOption {
-                state_dir: dir.path().to_str().unwrap().to_string(),
-                max_connected_session_count: 3,
-                max_accepted_session_count: 3,
-                intervals: NodeFinderIntervals::default(),
-            },
-        )
-        .await?;
-
-        task.connect().await?;
-        let status = session_receiver.try_recv()?;
-        assert_eq!(dialed_peers.ids(), vec![peer.id().to_vec()]);
+        dialing.task.connect().await?;
+        let status = dialing.session_receiver.try_recv()?;
+        assert_eq!(dialing.dialed_peers.ids(), vec![peer.profile.id().to_vec()]);
 
         // The Session ends before it registers, as it does when its handshake fails.
         drop(status);
-        assert!(dialed_peers.ids().is_empty());
+        assert!(dialing.dialed_peers.ids().is_empty());
 
         // The peer is a candidate again, so the next cycle dials it instead of finding no node to connect.
-        task.connect().await?;
-        let _status = session_receiver.try_recv()?;
+        dialing.task.connect().await?;
+        let _status = dialing.session_receiver.try_recv()?;
 
-        task.shutdown().await;
-        session_accepter.shutdown().await;
+        dialing.task.shutdown().await;
+        peer.session_accepter.shutdown().await;
         Ok(())
+    }
+
+    /// A node that accepts Sessions for NodeFinder and proves the key of its profile.
+    struct ListeningNode {
+        session_accepter: SessionAccepter,
+        profile: NodeProfile,
+    }
+
+    impl ListeningNode {
+        async fn start(name: &str) -> TestResult<Self> {
+            let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, name)?);
+            let tcp_accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::create_tcp("127.0.0.1".parse()?, 0), false).await?;
+            let profile = NodeProfile::sign(&signer, tcp_accepter.get_advertised_addrs().await?, Timestamp::now())?;
+            let session_accepter = SessionAccepter::new_with_limits(
+                Arc::new(tcp_accepter),
+                signer,
+                Arc::new(ClockUtc),
+                Arc::new(SleeperImpl),
+                Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
+                &[SessionType::NodeFinder],
+                SessionOption::default(),
+                &[],
+            )
+            .await;
+            Ok(Self { session_accepter, profile })
+        }
+    }
+
+    /// A connector over TCP that knows one node.
+    struct DialingNode {
+        task: Arc<TaskConnector>,
+        dialed_peers: Arc<DialedPeers>,
+        session_receiver: mpsc::Receiver<SessionStatus>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl DialingNode {
+        async fn start(candidate: &NodeProfile) -> TestResult<Self> {
+            let dir = tempfile::tempdir()?;
+            let state_dir = dir.path().to_str().unwrap();
+            let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
+            let rng = Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng))));
+            let tcp_connector = Arc::new(
+                ConnectionTcpConnectorImpl::new(TcpProxyOption {
+                    typ: TcpProxyType::None,
+                    addr: None,
+                })
+                .await?,
+            );
+            let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "mine")?);
+            let my_node_profile = NodeProfile::sign(&signer, vec![], clock.now())?;
+            let node_profile_repo = Arc::new(NodeFinderRepo::new(state_dir, clock.clone()).await?);
+            node_profile_repo.insert_or_update_node_profiles(&[candidate]).await?;
+            let dialed_peers = Arc::new(DialedPeers::new());
+            let (session_sender, session_receiver) = mpsc::channel(20);
+            let task = TaskConnector::new(
+                Arc::new(Mutex::new(my_node_profile)),
+                Arc::new(SessionRegistry::new()),
+                Arc::new(TokioMutex::new(session_sender)),
+                Arc::new(SessionConnector::new(tcp_connector, signer, clock.clone(), rng.clone(), SessionOption::default())),
+                dialed_peers.clone(),
+                Arc::new(Mutex::new(HashSet::new())),
+                node_profile_repo,
+                clock,
+                Arc::new(SleeperImpl),
+                rng,
+                NodeFinderOption {
+                    state_dir: state_dir.to_string(),
+                    max_connected_session_count: 3,
+                    max_accepted_session_count: 3,
+                    intervals: NodeFinderIntervals::default(),
+                },
+            )
+            .await?;
+            Ok(Self {
+                task,
+                dialed_peers,
+                session_receiver,
+                _dir: dir,
+            })
+        }
     }
 
     async fn create_task_connector(
@@ -460,9 +451,19 @@ mod tests {
         TestNodeProfile::random(vec![OmniAddr::create_tcp("127.0.0.1".parse().unwrap(), port)])
     }
 
-    #[derive(Default)]
+    /// Counts the dials, and fails each one once the test opens the gate.
     struct CountingTcpConnector {
         count: Mutex<usize>,
+        gate: Semaphore,
+    }
+
+    impl Default for CountingTcpConnector {
+        fn default() -> Self {
+            Self {
+                count: Mutex::new(0),
+                gate: Semaphore::new(0),
+            }
+        }
     }
 
     impl CountingTcpConnector {
@@ -475,7 +476,7 @@ mod tests {
     impl ConnectionTcpConnector for CountingTcpConnector {
         async fn connect(&self, _addr: &OmniAddr) -> Result<TcpStream> {
             *self.count.lock() += 1;
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let _permit = self.gate.acquire().await.expect("the gate stays open");
             Err(Error::new(ErrorKind::NotConnected).with_message("counting connector does not connect"))
         }
     }

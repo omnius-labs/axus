@@ -424,6 +424,9 @@ mod tests {
         .await;
 
         assert!(result.is_err());
+        // A worker that was left behind would take this Session before the test does.
+        let _client = endpoint.session_connector.connect(&endpoint.profile.addrs()[0], &SessionType::ProfileExchanger).await?;
+        tokio::time::timeout(TEST_WATCHDOG, endpoint.session_accepter.accept(&SessionType::ProfileExchanger)).await??;
         Ok(())
     }
 
@@ -480,146 +483,57 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_tries_the_next_location_after_not_found() -> TestResult {
-        let missing_dir = tempfile::tempdir()?;
-        let missing = Endpoint::new(missing_dir.path()).await?;
-        let good_dir = tempfile::tempdir()?;
-        let good = Endpoint::new(good_dir.path()).await?;
-        let client = TestNode::new().await?;
+    async fn profile_exchanger_tries_the_next_location_after_an_unusable_answer() -> TestResult {
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Remote")?;
-        let profile = Profile::sign(&signer, 1, at(1_000_000), ProfileDraft::default())?;
-
-        let missing_server = missing.spawn_not_found_server();
-        let good_server = good.spawn_profile_server(profile.to_wire());
-        client.known(&[&missing.profile, &good.profile]);
-
-        assert_eq!(client.exchanger.fetch(profile.id()).await?, profile);
-        assert_eq!(client.exchanger.stored(profile.id()).await?, Some(profile));
-        missing_server.await??;
-        good_server.await??;
-
-        client.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_tries_the_next_location_after_a_bad_body() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let bad = Endpoint::new(dir.path()).await?;
-        let bad_store = Arc::new(ProfileStore::open(&dir.path().join("profile"), bad.clock.clone()).await?);
-        let bad_profile = bad_store.active().await?.expect("a fresh node has an active profile");
-        let honest = TestNode::new().await?;
-        let client = TestNode::new().await?;
-        let honest_profile = honest.active().await?;
-        client.known(&[&bad.profile, &honest.endpoint.profile]);
-
-        let accepter = bad.session_accepter.clone();
-        let bad_server = tokio::spawn(async move {
-            let session = accepter.accept(&SessionType::ProfileExchanger).await?;
-            session.stream.set_receive_timeout(Duration::from_secs(5));
-            let _ = session.stream.receiver.lock().await.recv_message_with::<ExchangeMessageCodec>().await?;
-            session
-                .stream
-                .sender
-                .lock()
-                .await
-                .send_message_with::<ExchangeMessageCodec>(&ExchangeMessage::Response { profile: bad_profile.to_wire() })
-                .await?;
-            Result::Ok(())
-        });
-
-        let fetched = client.exchanger.fetch(honest_profile.id()).await?;
-        assert_eq!(fetched, honest_profile);
-        bad_server.await??;
-        bad_store.shutdown().await;
-
-        client.shutdown().await;
-        honest.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_tries_the_next_location_after_a_bad_signature() -> TestResult {
-        let bad_dir = tempfile::tempdir()?;
-        let bad = Endpoint::new(bad_dir.path()).await?;
-        let good_dir = tempfile::tempdir()?;
-        let good = Endpoint::new(good_dir.path()).await?;
-        let client = TestNode::new().await?;
-        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Remote")?;
-        let profile = Profile::sign(&signer, 1, at(1_000_000), ProfileDraft::default())?;
-        let mut tampered = profile.to_wire();
-        tampered.signature[0] ^= 1;
-
-        let bad_server = bad.spawn_profile_server(tampered);
-        let good_server = good.spawn_profile_server(profile.to_wire());
-        client.known(&[&bad.profile, &good.profile]);
-
-        assert_eq!(client.exchanger.fetch(profile.id()).await?, profile);
-        assert_eq!(client.exchanger.stored(profile.id()).await?, Some(profile));
-        bad_server.await??;
-        good_server.await??;
-
-        client.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_tries_the_next_location_after_a_stale_snapshot() -> TestResult {
-        let bad_dir = tempfile::tempdir()?;
-        let bad = Endpoint::new(bad_dir.path()).await?;
-        let good_dir = tempfile::tempdir()?;
-        let good = Endpoint::new(good_dir.path()).await?;
-        let client = TestNode::new().await?;
-        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Remote")?;
+        let wanted = Profile::sign(&signer, 2, at(1_000_001), ProfileDraft::default())?;
         let older = Profile::sign(&signer, 1, at(1_000_000), ProfileDraft::default())?;
-        let newer = Profile::sign(&signer, 2, at(1_000_001), ProfileDraft::default())?;
-        client.profile_store.store_fetched(&newer, at(1_000_002)).await?;
-
-        let bad_server = bad.spawn_profile_server(older.to_wire());
-        let good_server = good.spawn_profile_server(newer.to_wire());
-        client.known(&[&bad.profile, &good.profile]);
-
-        assert_eq!(client.exchanger.fetch(newer.id()).await?, newer);
-        assert_eq!(client.exchanger.stored(newer.id()).await?, Some(newer));
-        bad_server.await??;
-        good_server.await??;
-
-        client.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_exchanger_tries_the_next_location_after_an_equivocation() -> TestResult {
-        let bad_dir = tempfile::tempdir()?;
-        let bad = Endpoint::new(bad_dir.path()).await?;
-        let good_dir = tempfile::tempdir()?;
-        let good = Endpoint::new(good_dir.path()).await?;
-        let client = TestNode::new().await?;
-        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Remote")?;
-        let first = Profile::sign(&signer, 1, at(1_000_000), ProfileDraft::default())?;
-        let other = ProfileId::new("Other", b"other-public-key")?;
-        let second = Profile::sign(
+        let equivocating = Profile::sign(
             &signer,
-            1,
-            at(1_000_000),
+            2,
+            at(1_000_001),
             ProfileDraft {
-                trusted: vec![other],
+                trusted: vec![ProfileId::new("Other", b"other-public-key")?],
                 ..Default::default()
             },
         )?;
-        assert_ne!(first, second);
-        client.profile_store.store_fetched(&first, at(1_000_002)).await?;
+        let another_signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "Another")?;
+        let another = Profile::sign(&another_signer, 2, at(1_000_001), ProfileDraft::default())?;
+        let mut tampered = wanted.to_wire();
+        tampered.signature[0] ^= 1;
 
-        let bad_server = bad.spawn_profile_server(second.to_wire());
-        let good_server = good.spawn_profile_server(first.to_wire());
-        client.known(&[&bad.profile, &good.profile]);
+        // The first location answers as the row says, and `true` means that the client already has the wanted snapshot.
+        let cases = [
+            ("NotFound", None, false),
+            ("another Profile", Some(another.to_wire()), false),
+            ("a broken signature", Some(tampered), false),
+            ("a snapshot older than the stored one", Some(older.to_wire()), true),
+            ("another body for the stored snapshot", Some(equivocating.to_wire()), true),
+        ];
+        for (case, bad_answer, stored_before) in cases {
+            let bad_dir = tempfile::tempdir()?;
+            let bad = Endpoint::new(bad_dir.path()).await?;
+            let good_dir = tempfile::tempdir()?;
+            let good = Endpoint::new(good_dir.path()).await?;
+            let client = TestNode::new().await?;
+            if stored_before {
+                client.profile_store.store_fetched(&wanted, at(1_000_002)).await?;
+            }
 
-        assert_eq!(client.exchanger.fetch(first.id()).await?, first);
-        assert_eq!(client.exchanger.stored(first.id()).await?, Some(first));
-        bad_server.await??;
-        good_server.await??;
+            let bad_server = match bad_answer {
+                Some(answer) => bad.spawn_profile_server(answer),
+                None => bad.spawn_not_found_server(),
+            };
+            let good_server = good.spawn_profile_server(wanted.to_wire());
+            client.known(&[&bad.profile, &good.profile]);
 
-        client.shutdown().await;
+            let fetched = client.exchanger.fetch(wanted.id()).await;
+            assert_eq!(fetched.unwrap_or_else(|e| panic!("{case}: {e}")), wanted, "{case}");
+            assert_eq!(client.exchanger.stored(wanted.id()).await?, Some(wanted.clone()), "{case}");
+            tokio::time::timeout(TEST_WATCHDOG, bad_server).await???;
+            tokio::time::timeout(TEST_WATCHDOG, good_server).await???;
+
+            client.shutdown().await;
+        }
         Ok(())
     }
 
@@ -647,7 +561,12 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn profile_exchanger_closes_the_session_for_a_malformed_request() -> TestResult {
-        let server = TestNode::new().await?;
+        // The receive deadline is out of reach, so only the request can close the Session.
+        let server = TestNode::with_intervals(ProfileExchangerIntervals {
+            receive_timeout: TEST_WATCHDOG * 2,
+            ..FAST_INTERVALS
+        })
+        .await?;
         let session = server
             .endpoint
             .session_connector
@@ -663,8 +582,8 @@ mod tests {
             })
             .await?;
 
-        let result = tokio::time::timeout(Duration::from_secs(5), session.stream.receiver.lock().await.recv_message_with::<ExchangeMessageCodec>()).await;
-        assert!(result.is_ok_and(|result| result.is_err()));
+        let result = tokio::time::timeout(TEST_WATCHDOG, session.stream.receiver.lock().await.recv_message_with::<ExchangeMessageCodec>()).await?;
+        assert!(result.is_err());
 
         server.shutdown().await;
         Ok(())
@@ -676,7 +595,6 @@ mod tests {
         let endpoint = Endpoint::new(dir.path()).await?;
         let client_dir = tempfile::tempdir()?;
         let client_endpoint = Endpoint::new(client_dir.path()).await?;
-        let server_profiles = Arc::new(ProfileStore::open(&dir.path().join("profile"), endpoint.clock.clone()).await?);
         let active = Arc::new(AtomicUsize::new(0));
         let max_active = Arc::new(AtomicUsize::new(0));
         let accepter = endpoint.session_accepter.clone();
@@ -740,7 +658,6 @@ mod tests {
         server_cancellation.cancel();
         server_task.await??;
         client_profiles.shutdown().await;
-        server_profiles.shutdown().await;
         Ok(())
     }
 }

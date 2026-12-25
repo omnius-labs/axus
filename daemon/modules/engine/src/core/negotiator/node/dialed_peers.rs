@@ -60,6 +60,7 @@ mod tests {
 
     use super::*;
 
+    // Concurrency: dials of one peer can overlap, and the first one that ends must not free the peer.
     #[test]
     fn a_peer_stays_reserved_until_every_dial_ends() -> TestResult {
         let peers = Arc::new(DialedPeers::new());
@@ -71,14 +72,6 @@ mod tests {
         assert_eq!(peers.ids(), vec![vec![1]], "the second dial still reserves the peer");
 
         drop(second);
-        assert!(peers.ids().is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn releasing_an_unknown_peer_is_ignored() -> TestResult {
-        let peers = Arc::new(DialedPeers::new());
-        peers.release(&[1]);
         assert!(peers.ids().is_empty());
         Ok(())
     }

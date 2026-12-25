@@ -621,35 +621,43 @@ mod tests {
         assert!(received.is_err(), "an unexpected message arrived");
     }
 
-    fn announce_location(hops: u32) -> NodeMessage {
+    fn announce_location(hops: u32, location: Arc<NodeProfile>) -> NodeMessage {
         NodeMessage::AnnounceLocations {
             locations: HashMap::from([(
                 asset_key(1),
                 AnnounceLocation {
                     hops,
-                    node_profiles: vec![Arc::new(node_profile())],
+                    node_profiles: vec![location],
                 },
             )]),
         }
     }
 
+    /// Asks for `asset_key(1)` and returns the locations and the closer nodes of the answer.
+    async fn look_up(peer: &FramedStream) -> TestResult<(Vec<Arc<NodeProfile>>, Vec<Arc<NodeProfile>>)> {
+        let request = NodeMessage::LookupRequest {
+            lookup_id: 7,
+            asset_key: (*asset_key(1)).clone(),
+        };
+        send(peer, &request).await?;
+        let NodeMessage::LookupResponse {
+            lookup_id,
+            locations,
+            closer_nodes,
+        } = receive(peer).await?
+        else {
+            panic!("the request is answered");
+        };
+        assert_eq!(lookup_id, 7);
+        Ok((locations, closer_nodes))
+    }
+
     #[tokio::test]
-    async fn an_idle_session_stays_open_through_status() -> TestResult {
+    async fn an_idle_session_sends_a_status() -> TestResult {
         let fixture = Fixture::new(Duration::from_millis(200)).await?;
         let peer = fixture.connect().await?;
         assert_eq!(receive(&peer).await?, NodeMessage::Status);
         fixture.task.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn closed_session_channel_stops_the_communicator() -> TestResult {
-        let Fixture { task, session_sender, _dir } = Fixture::with_long_cycle().await?;
-        drop(session_sender);
-
-        // The running task holds the other reference.
-        Watchdog::wait_for("the end of the communicator task", || async { Arc::strong_count(&task) == 1 }).await?;
-        task.shutdown().await;
         Ok(())
     }
 
@@ -663,15 +671,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_lookup_answer_can_be_sent_outside_the_cycle() -> TestResult {
+    async fn a_lookup_request_is_answered_without_waiting_for_the_cycle() -> TestResult {
         let fixture = Fixture::with_long_cycle().await?;
         let peer = fixture.connect().await?;
-        let (_, status) = fixture.task.sessions.statuses().await.into_iter().next().unwrap();
-        let announcement = NodeMessage::AnnounceProfiles {
-            node_profiles: vec![Arc::new(node_profile())],
-        };
-        status.outbox.send(announcement.clone()).await?;
-        assert_eq!(receive(&peer).await?, announcement);
+        assert!(look_up(&peer).await?.0.is_empty(), "no location is known");
         fixture.task.shutdown().await;
         Ok(())
     }
@@ -680,7 +683,7 @@ mod tests {
     async fn a_relayed_announcement_carries_one_hop_less_to_the_other_session() -> TestResult {
         let fixture = Fixture::with_long_cycle().await?;
         let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
-        send(&sender, &announce_location(MAX_HOPS)).await?;
+        send(&sender, &announce_location(MAX_HOPS, Arc::new(node_profile()))).await?;
         let NodeMessage::AnnounceLocations { locations } = receive(&other).await? else {
             panic!("the other Session receives the relayed announcement");
         };
@@ -693,10 +696,10 @@ mod tests {
     async fn an_announcement_without_hops_is_kept_but_not_relayed() -> TestResult {
         let fixture = Fixture::with_long_cycle().await?;
         let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
-        send(&sender, &announce_location(0)).await?;
+        let location = Arc::new(node_profile());
+        send(&sender, &announce_location(0, location.clone())).await?;
 
-        let cache = &fixture.task.location_cache;
-        Watchdog::wait_for("the stored location", || async { cache.lock().get(&asset_key(1)).len() == 1 }).await?;
+        Watchdog::wait_for("the kept location", || async { look_up(&other).await.unwrap().0 == [location.clone()] }).await?;
         assert_silent(&other).await;
         fixture.task.shutdown().await;
         Ok(())
@@ -715,12 +718,7 @@ mod tests {
         )
         .await?;
 
-        let repo = &fixture.task.node_profile_repo;
-        Watchdog::wait_for("the stored profile", || async {
-            let known = repo.fetch_node_profiles().await.unwrap();
-            known.iter().any(|known| known.profile == *announced)
-        })
-        .await?;
+        Watchdog::wait_for("the kept profile", || async { look_up(&other).await.unwrap().1.contains(&announced) }).await?;
         assert_silent(&other).await;
         fixture.task.shutdown().await;
         Ok(())

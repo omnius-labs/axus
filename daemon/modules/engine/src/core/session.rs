@@ -27,6 +27,7 @@ mod tests {
         io::{AsyncReadExt as _, AsyncWriteExt as _},
         net::{TcpListener, TcpStream},
         sync::{Mutex as TokioMutex, Semaphore, mpsc},
+        time::Instant,
     };
     use tokio_util::bytes::Bytes;
 
@@ -56,6 +57,11 @@ mod tests {
         prelude::*,
         test_support::TEST_WATCHDOG,
     };
+
+    /// The handshake deadline of the tests that answer one step late, and how late that answer is.
+    /// A step that starts its own deadline ends later than the sum of the two.
+    const ONE_DEADLINE: Duration = Duration::from_secs(2);
+    const LATE_ANSWER: Duration = Duration::from_millis(1200);
 
     #[tokio::test]
     async fn a_session_reaches_the_use_that_it_was_opened_for() -> TestResult {
@@ -113,10 +119,15 @@ mod tests {
 
     #[tokio::test]
     async fn responsive_handshake_progresses_while_other_connections_are_silent() -> TestResult {
-        let (accepter, connector, tcp_connector) = create_sessions(SessionOption::default(), &[SessionType::NodeFinder]).await?;
+        // The silent connections do not time out during the test, so a handshake that waits for one of them does not end.
+        let option = SessionOption {
+            handshake_timeout: TEST_WATCHDOG * 2,
+            ..SessionOption::default()
+        };
+        let (accepter, connector, tcp_connector) = create_sessions(option, &[SessionType::NodeFinder]).await?;
         let silent = open_silent_connections(&tcp_connector, 63).await?;
 
-        let client = tokio::time::timeout(Duration::from_millis(500), connector.connect(&test_addr(), &SessionType::NodeFinder)).await??;
+        let client = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&test_addr(), &SessionType::NodeFinder)).await??;
         let server = tokio::time::timeout(TEST_WATCHDOG, accepter.accept(&SessionType::NodeFinder)).await??;
         assert_eq!(client.typ, server.typ);
 
@@ -131,17 +142,19 @@ mod tests {
             handshake_timeout: Duration::from_secs(1),
             ..SessionOption::default()
         };
-        let (accepter, connector, tcp_connector) = create_sessions(option, &[SessionType::NodeFinder]).await?;
+        let (accepter, connector, tcp_connector) = create_sessions(option.clone(), &[SessionType::NodeFinder]).await?;
         let silent = open_silent_connections(&tcp_connector, 64).await?;
 
         // A connection above the limit does not even receive the secure handshake.
+        let started = Instant::now();
         let excess = framed_stream(tcp_connector.connect(&test_addr()).await?);
         assert_eq!(
-            tokio::time::timeout(Duration::from_millis(300), excess.receiver.lock().await.recv())
-                .await?
-                .unwrap_err()
-                .kind(),
+            tokio::time::timeout(TEST_WATCHDOG, excess.receiver.lock().await.recv()).await?.unwrap_err().kind(),
             &omnius_core_omnikit::ErrorKind::EndOfStream
+        );
+        assert!(
+            started.elapsed() < option.handshake_timeout,
+            "the connection is closed at once, not at the handshake deadline"
         );
 
         tokio::time::timeout(TEST_WATCHDOG, async {
@@ -169,16 +182,21 @@ mod tests {
             },
         )?;
         let addr = test_addr();
-        let (result, peer) = tokio::time::timeout(Duration::from_millis(500), async {
+        let started = Instant::now();
+        let (result, peer) = tokio::time::timeout(TEST_WATCHDOG, async {
             tokio::join!(connector.connect(&addr, &SessionType::NodeFinder), tcp_accepter.accept())
         })
         .await?;
+        assert!(
+            started.elapsed() < SessionOption::default().handshake_timeout,
+            "the configured deadline ends the handshake, not the default one"
+        );
         assert_eq!(result.err().expect("handshake did not time out").kind(), &ErrorKind::NetworkError);
         let (peer, _) = peer?;
         let peer = framed_stream(peer);
         ProfileMessage::import(&peer.receiver.lock().await.recv().await?)?;
         assert!(
-            tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv())
+            tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv())
                 .await
                 .expect("connection remained open")
                 .is_err()
@@ -189,13 +207,14 @@ mod tests {
     #[tokio::test]
     async fn accepter_uses_one_deadline_across_handshake_steps() -> TestResult {
         let option = SessionOption {
-            handshake_timeout: Duration::from_millis(400),
+            handshake_timeout: ONE_DEADLINE,
             ..SessionOption::default()
         };
         let (accepter, _connector, tcp_connector) = create_sessions(option, &[SessionType::NodeFinder]).await?;
+        let started = Instant::now();
         let peer = tcp_connector.connect(&test_addr()).await?;
         // The time spent waiting for the secure handshake counts toward the deadline.
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(LATE_ANSWER).await;
         let peer = secure_framed_stream(peer, OmniSecureStreamType::Connected).await?;
         let _: HelloMessage = peer.receiver.lock().await.recv_message_with::<HelloMessageCodec>().await?;
         peer.sender
@@ -205,11 +224,12 @@ mod tests {
             .await?;
         // The wait for the request ends at the same deadline, which started when TCP was accepted.
         assert!(
-            tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv())
+            tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv())
                 .await
                 .expect("connection remained open")
                 .is_err()
         );
+        assert!(started.elapsed() < ONE_DEADLINE + LATE_ANSWER, "a step started its own deadline");
         accepter.shutdown().await;
         Ok(())
     }
@@ -220,7 +240,7 @@ mod tests {
         let connector = create_connector(
             tcp_connector,
             SessionOption {
-                handshake_timeout: Duration::from_millis(400),
+                handshake_timeout: ONE_DEADLINE,
                 ..SessionOption::default()
             },
         )?;
@@ -229,7 +249,7 @@ mod tests {
         let peer = async {
             let (peer, _) = tcp_accepter.accept().await?;
             // A late answer to the secure handshake leaves only the rest of the deadline for the request.
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::time::sleep(LATE_ANSWER).await;
             let peer = secure_framed_stream(peer, OmniSecureStreamType::Accepted).await?;
             let _: HelloMessage = peer.receiver.lock().await.recv_message_with::<HelloMessageCodec>().await?;
             peer.sender
@@ -239,14 +259,16 @@ mod tests {
                 .await?;
             let _: V1RequestMessage = peer.receiver.lock().await.recv_message_with::<V1RequestMessageCodec>().await?;
             assert!(
-                tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv())
+                tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv())
                     .await
                     .expect("connection remained open")
                     .is_err()
             );
             Result::Ok(())
         };
-        let (result, peer_result) = tokio::time::timeout(Duration::from_millis(600), async { tokio::join!(connect, peer) }).await?;
+        let started = Instant::now();
+        let (result, peer_result) = tokio::time::timeout(TEST_WATCHDOG, async { tokio::join!(connect, peer) }).await?;
+        assert!(started.elapsed() < ONE_DEADLINE + LATE_ANSWER, "a step started its own deadline");
         assert_eq!(result.err().expect("handshake did not time out").kind(), &ErrorKind::NetworkError);
         peer_result?;
         Ok(())
@@ -286,14 +308,14 @@ mod tests {
     #[tokio::test]
     async fn unaccepted_session_is_dropped_after_the_wait_time() -> TestResult {
         let option = SessionOption {
-            handshake_timeout: Duration::from_millis(300),
+            handshake_timeout: Duration::from_secs(1),
             ..SessionOption::default()
         };
         let (accepter, connector, _) = create_sessions(option, &[SessionType::FileExchanger]).await?;
         let addr = test_addr();
 
         let stale = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&addr, &SessionType::FileExchanger)).await??;
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
         let fresh = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&addr, &SessionType::FileExchanger)).await??;
 
         // The stale Session is skipped, and the accepted one is the later connection.
@@ -305,7 +327,7 @@ mod tests {
             .await
             .send_message_with::<HelloMessageCodec>(&HelloMessage { version: SessionVersion::V1 })
             .await?;
-        let _: HelloMessage = accepted.stream.receiver.lock().await.recv_message_with::<HelloMessageCodec>().await?;
+        tokio::time::timeout(TEST_WATCHDOG, accepted.stream.receiver.lock().await.recv_message_with::<HelloMessageCodec>()).await??;
         assert!(tokio::time::timeout(TEST_WATCHDOG, stale.stream.receiver.lock().await.recv()).await?.is_err());
 
         accepter.shutdown().await;
@@ -337,10 +359,10 @@ mod tests {
         let connector = create_connector(
             Arc::new(DelayedTcpConnector {
                 inner: tcp_connector,
-                delay: Duration::from_millis(100),
+                delay: Duration::from_millis(1200),
             }),
             SessionOption {
-                handshake_timeout: Duration::from_millis(50),
+                handshake_timeout: Duration::from_secs(1),
                 ..SessionOption::default()
             },
         )?;
@@ -353,7 +375,12 @@ mod tests {
 
     #[tokio::test]
     async fn accepter_accepts_the_handshake_frame_boundary_and_closes_an_oversized_frame() -> TestResult {
-        let (accepter, _connector, tcp_connector) = create_sessions(SessionOption::default(), &[SessionType::NodeFinder]).await?;
+        // The handshake deadline is out of reach, so only the frame limit can close the connection.
+        let option = SessionOption {
+            handshake_timeout: TEST_WATCHDOG * 2,
+            ..SessionOption::default()
+        };
+        let (accepter, _connector, tcp_connector) = create_sessions(option, &[SessionType::NodeFinder]).await?;
         let peer = secure_framed_stream(tcp_connector.connect(&test_addr()).await?, OmniSecureStreamType::Connected).await?;
         let _: HelloMessage = peer.receiver.lock().await.recv_message_with::<HelloMessageCodec>().await?;
         peer.sender.lock().await.send(padded_hello_frame(SessionOption::HANDSHAKE_MAX_FRAME_LENGTH)?).await?;
@@ -373,7 +400,7 @@ mod tests {
         let _: HelloMessage = peer.receiver.lock().await.recv_message_with::<HelloMessageCodec>().await?;
         peer.sender.lock().await.send(padded_hello_frame(SessionOption::HANDSHAKE_MAX_FRAME_LENGTH + 1)?).await?;
         assert!(
-            tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv())
+            tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv())
                 .await
                 .expect("connection remained open")
                 .is_err()
@@ -389,7 +416,8 @@ mod tests {
             let connector = create_connector(
                 tcp_connector,
                 SessionOption {
-                    handshake_timeout: Duration::from_millis(100),
+                    // Out of reach, so only the frame limit can end the handshake.
+                    handshake_timeout: TEST_WATCHDOG * 2,
                     ..SessionOption::default()
                 },
             )?;
@@ -410,7 +438,7 @@ mod tests {
                         .await?;
                 } else {
                     assert!(
-                        tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv())
+                        tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv())
                             .await
                             .expect("connection remained open")
                             .is_err()
@@ -469,10 +497,10 @@ mod tests {
         };
         let (accepter, _connector, tcp_connector) = create_sessions(option, &[SessionType::NodeFinder]).await?;
         let silent = open_silent_connections(&tcp_connector, 8).await?;
-        tokio::time::timeout(Duration::from_millis(300), accepter.shutdown()).await?;
+        tokio::time::timeout(TEST_WATCHDOG, accepter.shutdown()).await?;
         for peer in silent {
             assert!(
-                tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv())
+                tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv())
                     .await
                     .expect("connection remained open")
                     .is_err()

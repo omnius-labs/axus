@@ -93,28 +93,16 @@ mod tests {
     use crate::model::ProfileId;
 
     #[tokio::test]
-    async fn a_created_key_is_loaded_again() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let store = ProfileKeyStore::new(dir.path());
-
-        let (id, created) = store.create("Anonymous").await?;
-        let loaded = store.load(&id).await?;
-
-        assert_eq!(id.name(), "Anonymous");
-        assert_eq!(created.export()?, loaded.export()?);
-        assert_eq!(loaded.to_string(), id.to_string());
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn a_restart_loads_the_same_key_and_id() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let created = ProfileKeyStore::new(dir.path()).create("Anonymous").await?;
-        let loaded = ProfileKeyStore::new(dir.path()).create("second").await?;
-        let first_again = ProfileKeyStore::new(dir.path()).load(&created.0).await?;
+        let (id, created) = ProfileKeyStore::new(dir.path()).create("Anonymous").await?;
+        let (second_id, _) = ProfileKeyStore::new(dir.path()).create("second").await?;
+        let loaded = ProfileKeyStore::new(dir.path()).load(&id).await?;
 
-        assert_ne!(created.0, loaded.0);
-        assert_eq!(created.1.export()?, first_again.export()?);
+        assert_eq!(id.name(), "Anonymous");
+        assert_ne!(id, second_id);
+        assert_eq!(loaded.export()?, created.export()?);
+        assert_eq!(loaded.to_string(), id.to_string());
         Ok(())
     }
 
@@ -130,6 +118,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: a damaged key must be reported, not used.
     #[tokio::test]
     async fn a_broken_key_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -140,6 +129,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: the key of another Profile must not sign for this one.
     #[tokio::test]
     async fn a_key_that_does_not_match_the_stored_id_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;
@@ -166,6 +156,7 @@ mod tests {
         Ok(())
     }
 
+    // Data corruption: a key directory that names no Profile must be reported, not skipped.
     #[tokio::test]
     async fn an_invalid_key_directory_name_is_rejected() -> TestResult {
         let dir = tempfile::tempdir()?;

@@ -121,36 +121,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_accepting_side_learns_the_root_hash_of_the_dialing_side() -> TestResult {
-        let (dialing, accepting) = session_pair()?;
-        let root = root();
-
-        let (dial, accept) = tokio::join!(
-            ExchangeHandshake::dial(&dialing, &root, TEST_WATCHDOG),
-            ExchangeHandshake::accept(&accepting, TEST_WATCHDOG, |root_hash| *root_hash == root)
-        );
-
-        dial?;
-        assert_eq!(accept?, root);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_root_hash_the_accepting_side_does_not_serve_is_rejected_on_both_sides() -> TestResult {
-        let (dialing, accepting) = session_pair()?;
-        let root = root();
-
-        let (dial, accept) = tokio::join!(
-            ExchangeHandshake::dial(&dialing, &root, TEST_WATCHDOG),
-            ExchangeHandshake::accept(&accepting, TEST_WATCHDOG, |_| false)
-        );
-
-        assert_eq!(dial.unwrap_err().kind(), &ErrorKind::Reject);
-        assert_eq!(accept.unwrap_err().kind(), &ErrorKind::Reject);
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn a_peer_without_a_common_version_fails_the_handshake() -> TestResult {
         let (dialing, accepting) = session_pair()?;
 

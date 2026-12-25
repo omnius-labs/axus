@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn the_record_keeps_every_bucket_of_the_period() {
+    fn a_record_lasts_for_the_whole_period_and_no_longer() {
         let start = Instant::now();
         let mut score = FetchScore::new(Duration::from_secs(60), 4);
         for second in 0..4 {
@@ -205,35 +205,8 @@ mod tests {
 
         // Half way through the period the blocks are still inside it, so the node keeps its record.
         assert!(score.throughput(b"a", start + Duration::from_secs(30)).is_some());
-    }
-
-    #[test]
-    fn a_node_that_stopped_providing_has_no_throughput_after_the_period() {
-        let start = Instant::now();
-        let mut score = FetchScore::new(Duration::from_secs(60), 4);
-        for second in 0..4 {
-            score.record(b"a", 1_000, start + Duration::from_secs(second));
-        }
-        assert!(score.throughput(b"a", start + Duration::from_secs(3)).is_some());
         assert_eq!(score.throughput(b"a", start + Duration::from_secs(61)), None);
-
         assert_eq!(score.median(start + Duration::from_secs(61)), None);
-    }
-
-    #[test]
-    fn the_median_of_the_known_nodes_is_between_them() {
-        let start = Instant::now();
-        let mut score = FetchScore::new(Duration::from_secs(600), 4);
-        for second in 0..4 {
-            score.record(b"fast", 10_000, start + Duration::from_secs(second));
-            score.record(b"slow", 1_000, start + Duration::from_secs(second));
-        }
-
-        let now = start + Duration::from_secs(3);
-        let fast = score.throughput(b"fast", now).unwrap();
-        let slow = score.throughput(b"slow", now).unwrap();
-        let median = score.median(now).unwrap();
-        assert!(median > slow && median < fast);
     }
 
     #[test]

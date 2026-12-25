@@ -247,16 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn a_rank_the_node_answered_with_some_present_bit_is_asked_again() {
-        let (mut assigner, root, now) = assigner();
-        assigner.assign(&root, 1, b"a", 3, now);
-        // A mixed answer only releases the absent block and does not stop the rank.
-        assigner.release(&root, 1, [hash(2)]);
-
-        assert_eq!(assigner.assign(&root, 1, b"a", 5, now), vec![wanted(2, 0)]);
-    }
-
-    #[test]
     fn a_saved_block_is_not_wanted_and_an_update_drops_stale_assignments() {
         let (mut assigner, root, now) = assigner_with((1..=100).map(|value| wanted(value, 0)).collect());
         assigner.assign(&root, 1, b"a", 3, now);

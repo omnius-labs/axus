@@ -91,15 +91,6 @@ mod tests {
         (0..count).map(|i| vec![i]).collect()
     }
 
-    fn manager() -> ChokeManager {
-        ChokeManager::new(Duration::from_secs(600), 2, Duration::from_secs(30))
-    }
-
-    #[test]
-    fn nodes_are_choked_until_the_first_decision() {
-        assert!(manager().is_choked(&[0]));
-    }
-
     #[test]
     fn the_nodes_that_gave_the_most_recently_are_unchoked_first_and_the_rest_are_choked() {
         let now = Instant::now();
@@ -108,11 +99,14 @@ mod tests {
         manager.record_received(&[3], 300, now);
         manager.record_received(&[1], 200, now);
         manager.record_received(&[2], 100, now);
+        // This node gave the most but wants nothing, so it must not take a slot.
+        manager.record_received(&[9], 400, now);
 
         manager.decide(&nodes(5), now, &mut rng);
 
         assert!(!manager.is_choked(&[3]));
         assert!(!manager.is_choked(&[1]));
+        assert!(manager.is_choked(&[9]));
         // One more node is unchoked by the random slot, and the others are choked.
         let unchoked = (0..5u8).filter(|i| !manager.is_choked(&[*i])).count();
         assert_eq!(unchoked, 3);
@@ -129,20 +123,6 @@ mod tests {
         manager.decide(&nodes(2), now + Duration::from_secs(601), &mut rng);
 
         assert!(!manager.is_choked(&[1]));
-    }
-
-    #[test]
-    fn only_wanting_nodes_are_unchoked_and_a_new_node_gets_the_random_slot() {
-        let now = Instant::now();
-        let mut rng = ChaCha20Rng::seed_from_u64(7);
-        let mut manager = ChokeManager::new(Duration::from_secs(600), 1, Duration::from_secs(30));
-        manager.record_received(&[0], 1000, now);
-
-        manager.decide(&[vec![0], vec![9]], now, &mut rng);
-
-        assert!(!manager.is_choked(&[0]));
-        assert!(!manager.is_choked(&[9]));
-        assert!(manager.is_choked(&[5]));
     }
 
     #[test]

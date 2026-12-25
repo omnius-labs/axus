@@ -99,8 +99,9 @@ mod tests {
     use super::*;
     use testresult::TestResult;
 
+    // Data loss: whatever is at the destination must survive the placement of an output.
     #[test]
-    fn rename_publishes_without_replacement() -> TestResult {
+    fn rename_publishes_without_replacing_an_existing_entry() -> TestResult {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("source");
         let destination = dir.path().join("destination");
@@ -109,44 +110,24 @@ mod tests {
         OutputPublication::sync_directory(dir.path())?;
         assert!(!source.exists());
         assert_eq!(std::fs::read(&destination)?, b"new");
+
         std::fs::write(&source, b"next")?;
-        assert!(OutputPublication.rename(&source, &destination).is_err());
-        assert_eq!(std::fs::read(&source)?, b"next");
-        assert_eq!(std::fs::read(&destination)?, b"new");
-        Ok(())
-    }
-
-    #[test]
-    fn rename_preserves_existing_directory() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let source = dir.path().join("source");
-        let destination = dir.path().join("destination");
-        std::fs::write(&source, b"new")?;
-        std::fs::create_dir(&destination)?;
-        std::fs::write(destination.join("child"), b"original")?;
-        assert!(OutputPublication.rename(&source, &destination).is_err());
-        assert_eq!(std::fs::read(destination.join("child"))?, b"original");
-        assert_eq!(std::fs::read(&source)?, b"new");
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn rename_preserves_existing_symlinks() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let source = dir.path().join("source");
-        let target = dir.path().join("target");
-        std::fs::write(&source, b"new")?;
-        std::fs::write(&target, b"original")?;
-        for name in ["link", "dangling"] {
-            let destination = dir.path().join(name);
-            let target = if name == "link" { target.clone() } else { dir.path().join("missing") };
-            std::os::unix::fs::symlink(&target, &destination)?;
-            assert!(OutputPublication.rename(&source, &destination).is_err());
-            assert_eq!(std::fs::read_link(&destination)?, target);
+        let directory = dir.path().join("directory");
+        std::fs::create_dir(&directory)?;
+        let mut existing = vec![destination, directory];
+        #[cfg(unix)]
+        {
+            let dangling = dir.path().join("dangling");
+            std::os::unix::fs::symlink(dir.path().join("missing"), &dangling)?;
+            existing.push(dangling);
         }
-        assert_eq!(std::fs::read(&source)?, b"new");
-        assert_eq!(std::fs::read(&target)?, b"original");
+        for entry in existing {
+            let before = std::fs::symlink_metadata(&entry)?.file_type();
+            assert!(OutputPublication.rename(&source, &entry).is_err(), "{}", entry.display());
+            assert_eq!(std::fs::symlink_metadata(&entry)?.file_type(), before, "{}", entry.display());
+            assert_eq!(std::fs::read(&source)?, b"next", "{}", entry.display());
+        }
+        assert_eq!(std::fs::read(dir.path().join("destination"))?, b"new");
         Ok(())
     }
 }

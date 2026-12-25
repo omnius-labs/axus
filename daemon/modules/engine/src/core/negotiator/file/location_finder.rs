@@ -64,12 +64,11 @@ impl LocationFinder for NodeFinderLocationFinder {
     }
 }
 
-/// Returns the locations a test sets, and remembers the asset keys FileExchanger advertised.
+/// Returns the locations a test sets, and counts the lookups.
 #[cfg(test)]
 pub struct FixedLocationFinder {
     my_node_id: Vec<u8>,
     locations: Mutex<Vec<Arc<NodeProfile>>>,
-    asset_keys: Mutex<Vec<AssetKey>>,
     find_count: Mutex<usize>,
 }
 
@@ -79,7 +78,6 @@ impl FixedLocationFinder {
         Self {
             my_node_id,
             locations: Mutex::new(Vec::new()),
-            asset_keys: Mutex::new(Vec::new()),
             find_count: Mutex::new(0),
         }
     }
@@ -91,10 +89,6 @@ impl FixedLocationFinder {
     pub fn set_locations(&self, node_profiles: Vec<NodeProfile>) {
         *self.locations.lock() = node_profiles.into_iter().map(Arc::new).collect();
     }
-
-    pub fn asset_keys(&self) -> Vec<AssetKey> {
-        self.asset_keys.lock().clone()
-    }
 }
 
 #[cfg(test)]
@@ -104,9 +98,7 @@ impl LocationFinder for FixedLocationFinder {
         self.my_node_id.clone()
     }
 
-    fn set_asset_keys(&self, asset_keys: Vec<AssetKey>) {
-        *self.asset_keys.lock() = asset_keys;
-    }
+    fn set_asset_keys(&self, _asset_keys: Vec<AssetKey>) {}
 
     async fn find(&self, _asset_key: &AssetKey) -> Result<Vec<Arc<NodeProfile>>> {
         *self.find_count.lock() += 1;

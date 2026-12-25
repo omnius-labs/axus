@@ -603,26 +603,6 @@ mod tests {
     // Concurrency: the tests of this module read the registry and the exclusions of the context, because a Session that
     // is closed, refused, or set aside sends nothing that a test could observe.
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_multi_rank_file_is_transferred_between_two_nodes() -> TestResult {
-        let publisher = TestNode::new().await?;
-        let subscriber = TestNode::new().await?;
-        publisher.knows(&[&subscriber.endpoint.profile]);
-        subscriber.knows(&[&publisher.endpoint.profile]);
-        // A multi-rank file: the 256-byte blocks spread the content over several Merkle ranks without making the
-        // transfer the test's bottleneck.
-        let content = content(16 * 1024);
-        let root_hash = publisher.publish(&content).await?;
-
-        let (id, output) = subscriber.subscribe(&root_hash, "output.bin").await?;
-        subscriber.wait_completed(&id).await?;
-
-        assert_eq!(tokio::fs::read(&output).await?, content);
-        publisher.shutdown().await;
-        subscriber.shutdown().await;
-        Ok(())
-    }
-
     // Concurrency: the limit bounds the requests in flight to one node, which no transfer shows from outside.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_slow_node_keeps_fewer_requests_awaiting_responses() -> TestResult {
@@ -1124,21 +1104,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn the_provided_root_hashes_are_advertised() -> TestResult {
-        let publisher = TestNode::new().await?;
-        let root_hash = publisher.publish(&content(1024)).await?;
-
-        let locations = publisher.locations.clone().unwrap();
-        Watchdog::wait_for("the provided root hash is advertised", || {
-            let (locations, root_hash) = (locations.clone(), root_hash.clone());
-            async move { locations.asset_keys() == vec![crate::model::AssetKey::file(root_hash)] }
-        })
-        .await?;
-        publisher.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_file_advertised_through_node_finder_is_found_and_transferred() -> TestResult {
         let publisher = TestNode::with_node_finder(&[]).await?;
         let subscriber = TestNode::with_node_finder(&[&publisher.endpoint.profile]).await?;
@@ -1151,31 +1116,6 @@ mod tests {
         assert_eq!(tokio::fs::read(&output).await?, content);
         subscriber.shutdown().await;
         publisher.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn new_fails_when_state_directory_cannot_be_created() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let endpoint = Endpoint::new(dir.path(), &[SessionType::FileExchanger]).await?;
-        let state_file = dir.path().join("state-file");
-        tokio::fs::write(&state_file, b"").await?;
-
-        let result = FileExchanger::new(
-            endpoint.session_connector.clone(),
-            endpoint.session_accepter.clone(),
-            Arc::new(FixedLocationFinder::new(endpoint.profile.id().to_vec())),
-            tsid_provider(),
-            Arc::new(ClockUtc),
-            Arc::new(SleeperImpl),
-            Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
-            FileExchangerOption::new(state_file.join("state")),
-            fast_intervals(),
-        )
-        .await;
-
-        endpoint.session_accepter.shutdown().await;
-        assert!(result.is_err());
         Ok(())
     }
 

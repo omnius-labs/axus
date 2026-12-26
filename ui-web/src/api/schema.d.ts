@@ -30,9 +30,10 @@ export interface paths {
         };
         /**
          * List publications
-         * @description One entry per committed file and one entry per active
-         *     publication. A file imported several times under the same name
-         *     appears once, under its oldest publication ID.
+         * @description One entry per committed file and one entry per publication
+         *     that is not committed, including failed and canceled ones.
+         *     Committing a root hash under a file name that already has a
+         *     committed file fails the publication.
          */
         get: operations["listPublications"];
         put?: never;
@@ -63,8 +64,7 @@ export interface paths {
         /**
          * Remove a publication
          * @description Removes a terminal publication. Removing a committed
-         *     publication also removes the committed file and every
-         *     publication ID of the same root hash and file name. An active
+         *     publication also removes the committed file. An active
          *     publication must be canceled first.
          */
         delete: operations["deletePublication"];

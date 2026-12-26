@@ -3,6 +3,11 @@
 # four-core CI runner oversubscribes the CPU and pushes the tests that wait on a transfer past their wait limit.
 heavy-integration = { max-threads = 2 }
 
+# A test that never ends, such as one that waits for a shutdown that does not come, fails here instead of holding up the
+# run. The slowest test takes about one minute on a CI runner.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
 [[profile.default.overrides]]
 filter = 'test(/file_exchanger::tests|service::tests|file_subscriber::store::tests/)'
 test-group = 'heavy-integration'

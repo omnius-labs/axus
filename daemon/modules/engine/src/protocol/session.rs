@@ -1,7 +1,5 @@
 use super::MessageCodec;
 use crate::{core::session::message as domain, generated::axus::session as wire, prelude::*};
-mod decoder;
-use decoder::{ScalarDecoder, ScalarPolicy};
 
 pub(crate) struct HelloMessageCodec;
 impl MessageCodec for HelloMessageCodec {
@@ -14,10 +12,6 @@ impl MessageCodec for HelloMessageCodec {
         Ok(Self::Message {
             version: domain::SessionVersion::from_repr(value.version).ok_or(RocketPackDecoderError::Other("invalid session version"))?,
         })
-    }
-
-    fn unpack(decoder: &mut impl RocketPackDecoder) -> std::result::Result<Self::Message, RocketPackDecoderError> {
-        Self::from_wire(Self::Wire::unpack(&mut ScalarDecoder::new(decoder, ScalarPolicy::Version))?)
     }
 }
 
@@ -35,10 +29,6 @@ impl MessageCodec for V1RequestMessageCodec {
             request_type: domain::V1RequestType::from_repr(value.request_type).ok_or(RocketPackDecoderError::Other("invalid request type"))?,
         })
     }
-
-    fn unpack(decoder: &mut impl RocketPackDecoder) -> std::result::Result<Self::Message, RocketPackDecoderError> {
-        Self::from_wire(Self::Wire::unpack(&mut ScalarDecoder::new(decoder, ScalarPolicy::Request))?)
-    }
 }
 
 pub(crate) struct V1ResultMessageCodec;
@@ -54,9 +44,5 @@ impl MessageCodec for V1ResultMessageCodec {
         Ok(Self::Message {
             result_type: domain::V1ResultType::from_repr(value.result_type).ok_or(RocketPackDecoderError::Other("invalid result type"))?,
         })
-    }
-
-    fn unpack(decoder: &mut impl RocketPackDecoder) -> std::result::Result<Self::Message, RocketPackDecoderError> {
-        Self::from_wire(Self::Wire::unpack(&mut ScalarDecoder::new(decoder, ScalarPolicy::Result))?)
     }
 }

@@ -107,13 +107,13 @@ For external specifications, see [RocksDB syncing](../knowledge/rocksdb-write-du
 
 The Store performs the following inside the publisher mutex. Encoding happens outside it.
 
-1. Check for a Processing row and whether a committed file with the same root hash exists.
-2. If no committed file exists, delete the committed keys remaining under that root hash and move the logical keys of the blocks, minus duplicate hashes, from uncommitted to committed. The deletion and all renames are combined into one RocksDB transaction and synced. If a committed file exists, share its bodies and do not change them.
-3. Register the committed file and the block index in one SQLite transaction, add the mapping from the publication ID to the committed file, and delete the uncommitted file row. After this transaction is persisted, commit success is returned.
+1. Check for a Processing row and whether a committed file with the same root hash and file name exists. If it exists, commit fails with `AlreadyExists`.
+2. If no committed file exists for the root hash, delete the committed keys remaining under that root hash and move the logical keys of the blocks, minus duplicate hashes, from uncommitted to committed. The deletion and all renames are combined into one RocksDB transaction and synced. If a committed file exists, share its bodies and do not change them.
+3. Register the committed file, whose row carries the publication ID as `id` and its `size`, and the block index in one SQLite transaction, and delete the uncommitted file row. After this transaction is persisted, commit success is returned.
 
-The mapping keeps the publication ID readable after the commit, so `GET /publications/{id}` answers for the whole life of the resource.
-A repeated import of the same root hash and file name adds another mapping to the same committed file.
-Removing any publication of that pair deletes the committed file and every mapping to it, so the remaining IDs of the pair also disappear.
+The committed file carries the publication ID, so `GET /publications/{id}` keeps resolving after the uncommitted row disappears.
+A commit of the same root hash under another file name adds a separate committed file row with its own publication ID and shares the blocks of the existing root.
+Removing a committed file deletes its row; the committed blocks remain while another committed file references the root hash.
 
 A failure between 2 and 3 can leave committed keys unreferenced by any committed file. The next commit with the same root hash deletes these keys in step 2 before moving, so there is no collision.
 These keys and the uncommitted keys of temporary IDs that have no row are reclaimed by the sweep.
@@ -226,7 +226,8 @@ A migration whose name was already applied is not run again.
 A migration that may be applied to a distributed state is not rewritten; progress is made with a new-named migration.
 Even when directly fixing a pre-first-release migration, confirm that no applied state exists and record that confirmation in the change record.
 For the addition of Finalizing and the destination unique constraint, the initial inactive schema was changed, and no compatibility handling for migrating old state is provided.
-The migrations of the known nodes and of the Profiles were each folded into their first one for the same reason: Axus is not in operation, so no distributed state exists.
+The migrations of the known nodes, of the Profiles and of the publisher were each folded into their first one for the same reason: Axus is not in operation, so no distributed state exists.
+A publisher state made before a committed file carried its publication ID has the old tables under the applied name, so it has to be deleted.
 
 ### 4.8 Profile storage
 
@@ -338,7 +339,7 @@ Each SQLite connection of NodeFinder, the publisher, and the subscriber sets WAL
 Subscribed blocks are persisted in RocksDB and then the SQLite downloaded and progress are persisted.
 
 A publish commit syncs the deletion of orphaned keys under the same root and the rename of all blocks minus duplicate hashes in one RocksDB transaction, then finalizes the metadata in one SQLite transaction.
-When a committed file with the same root exists, the bodies and block index are shared.
+When a committed file with the same root exists under another file name, the bodies and block index are shared.
 The publisher's runtime sweep reads the SQLite references inside the mutex at deletion time and deletes and syncs unreferenced keys.
 The sweep runs after a commit or body-deletion failure, and while it keeps failing, TaskEncoder retries with increasing intervals.
 The need for a retry is held only in memory.
@@ -358,7 +359,7 @@ On macOS, `HAVE_FULLFSYNC` is given to RocksDB with per-target `CXXFLAGS`, and i
 The non-replacing placement module passes type checks on aarch64-apple-darwin, x86_64-unknown-linux-gnu, and x86_64-pc-windows-msvc.
 On macOS, the engine tests confirm existing-entry protection and successful file and parent-directory sync calls.
 The x86_64-apple-darwin build, the full Linux and Windows engine builds and sync execution, and power-loss hardware tests are not confirmed.
-The staged upload area under `state_dir/uploads`, the download directory, and the publication mapping are implemented.
+The staged upload area under `state_dir/uploads`, the download directory, and the publication ID on committed files are implemented.
 At startup the received offset is reconciled with the staged file, so an interrupted upload resumes from the stored bytes.
 The fetched table stores fetched Profiles apart from the owned rows, and tests confirm replacement, the fetch-time reset for the same body, stale and equivocation retention, restart survival, and isolation from the owned list and activation.
 For confirmed bugs, see [issues.md](../issues.md).

@@ -107,18 +107,18 @@ Receiving, Pending, Processing, Canceled, and Failed are the states of an uncomm
 Receiving means the row exists with a declared size and the content is still arriving; the encoder does not start until the received offset reaches the size.
 A declared size of 0 satisfies that condition at creation, so an empty upload moves to Pending without a content request.
 A publication that reads a library file starts at Pending, because its content is already present.
-Until the root hash is finalized, a temporary ID is used; after finalization the file is committed to the content identifier, so a process that failed midway is distinguished from a file that can be advertised.
+Until the root hash is finalized, the import is an uncommitted file keyed by its publication ID; on commit the committed file carries the same ID and the root hash, so a process that failed midway is distinguished from a file that can be advertised.
 
-An uncommitted file's row disappears on commit, and the publication ID keeps resolving through a mapping to the committed file ([storage.md §4.3](./storage.md#43-publishing-commit-and-reclamation)).
+An uncommitted file's row disappears on commit, and `GET /publications/{id}` resolves the committed file by its ID ([storage.md §4.3](./storage.md#43-publishing-commit-and-reclamation)).
 On cancel the row stays as Canceled until it is removed, so the state and the reason remain readable.
-When a committed file with the same root hash and file name already exists, a new committed file is not created; the uncommitted row disappears and the publication ID maps to the existing committed file.
+When a committed file with the same root hash and file name already exists, the commit fails with `AlreadyExists`, and the encoder marks the publication Failed; a commit of the same root hash under another file name adds a committed file that shares the blocks.
 Only one active uncommitted file per path and file name can exist, where active means Receiving, Pending, or Processing.
 Importing a pair with an active file is rejected with `AlreadyExists`.
 A Failed or Canceled row does not take part in that uniqueness, so a re-import creates a new ID and the old row stays readable until it is removed.
 
 A Task that finished encoding without committing ends with cancel, shutdown, failure, or a conditional update mismatch (§4.3); in all cases it makes the Store delete that temporary ID's blocks.
 Blocks whose deletion failed are reclaimed by the sweep as blocks of a temporary ID with no Receiving, Pending, or Processing row (see [storage.md §4.3](./storage.md#43-publishing-commit-and-reclamation)).
-Because each attempt has its own ID, a late-running reclamation never deletes a new attempt's blocks, and a file can be re-imported without waiting for reclamation.
+Because each attempt has its own ID, a late-running reclamation never deletes a new attempt's blocks, and an uncommitted file can be imported again without waiting for reclamation.
 
 remove targets a committed file and stops the publication.
 If the same root hash is published under another file name, the block rows and bodies remain until the last committed file disappears.
@@ -493,7 +493,7 @@ Streaming the request body into the encoder removes the staged copy, but the enc
 #### Keep a canceled uncommitted file as a row until it is removed
 
 **Decision**
-The row of a committed uncommitted file is deleted, and the publication ID keeps resolving through the mapping to the committed file.
+The row of a committed uncommitted file is deleted, and the committed file carries the same publication ID, so the ID keeps resolving.
 A canceled uncommitted file stays as Canceled until remove deletes it.
 The publisher-side remove targets committed files and also removes Canceled and Failed rows.
 
@@ -503,7 +503,7 @@ A terminal row also keeps the reason visible and lets the operator retry from th
 
 **Rejected**
 Deleting the row on cancel, which was the earlier design, makes `GET /publications/{id}` return `404` right after a cancel and breaks the mirror with subscriptions.
-Keeping a committed file as Completed requires a second row deletion before re-import.
+Keeping a committed file as Completed keeps its row in the uncommitted table, so that table cannot use path and name uniqueness to reject a second import.
 
 #### Allow duplicate subscriptions to the same root hash
 

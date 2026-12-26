@@ -17,16 +17,15 @@ use tokio_util::bytes::Bytes;
 use omnius_core_base::{clock::Clock, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{base::storage::KeyValueRocksdbStorage, generated::axus::file::MAX_BLOCK_LENGTH};
-
 use super::{
-    repo::{FilePublisherRepo, PublicationRecord},
+    repo::{DUPLICATE_COMMITTED_FILE_MESSAGE, FilePublisherRepo},
     *,
 };
+use crate::{base::storage::KeyValueRocksdbStorage, generated::axus::file::MAX_BLOCK_LENGTH};
 
 pub enum PublicationView {
     Uncommitted(PublishedUncommittedFile),
-    Committed(PublicationRecord, PublishedCommittedFile),
+    Committed(PublishedCommittedFile),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -148,7 +147,7 @@ impl FilePublisherStore {
 
         let _guard = self.lock.lock().await;
         let id = self.tsid_provider.lock().create().to_string();
-        if self.repo.contains_uncommitted_file(&id).await? || self.repo.find_publication_record(&id).await?.is_some() {
+        if self.repo.contains_uncommitted_file(&id).await? || self.repo.find_committed_file_by_id(&id).await?.is_some() {
             return Err(Error::new(ErrorKind::AlreadyExists).with_message("publication id already exists"));
         }
         tokio::fs::create_dir_all(staging_dir).await?;
@@ -282,26 +281,16 @@ impl FilePublisherStore {
         if let Some(file) = self.repo.find_uncommitted_file_by_id(id).await? {
             return Ok(Some(PublicationView::Uncommitted(file)));
         }
-        let Some(record) = self.repo.find_publication_record(id).await? else {
+        let Some(file) = self.repo.find_committed_file_by_id(id).await? else {
             return Ok(None);
         };
-        let Some(file) = self.repo.find_committed_file(&record.root_hash, &record.file_name).await? else {
-            return Ok(None);
-        };
-        Ok(Some(PublicationView::Committed(record, file)))
+        Ok(Some(PublicationView::Committed(file)))
     }
 
     pub async fn list_publications(&self) -> Result<Vec<PublicationView>> {
         let mut views: Vec<PublicationView> = self.repo.get_uncommitted_files().await?.into_iter().map(PublicationView::Uncommitted).collect();
-        let mut seen = HashSet::new();
-        for record in self.repo.get_publication_records().await? {
-            let key = (record.root_hash.clone(), record.file_name.clone());
-            if !seen.insert(key) {
-                continue;
-            }
-            if let Some(file) = self.repo.find_committed_file(&record.root_hash, &record.file_name).await? {
-                views.push(PublicationView::Committed(record, file));
-            }
+        for file in self.repo.get_committed_files().await? {
+            views.push(PublicationView::Committed(file));
         }
         Ok(views)
     }
@@ -324,19 +313,16 @@ impl FilePublisherStore {
             return Ok(PublicationRemoveResult::Removed);
         }
 
-        let Some(record) = self.repo.find_publication_record(id).await? else {
+        let Some(file) = self.repo.find_committed_file_by_id(id).await? else {
             return Ok(PublicationRemoveResult::NotFound);
         };
-        self.repo.delete_publication_record(id).await?;
-        if self.repo.count_publication_records(&record.root_hash, &record.file_name).await? == 0 {
-            self.repo.remove_committed_file(&record.root_hash, &record.file_name).await?;
-            if !self.repo.contains_committed_file(&record.root_hash).await? {
-                let result = self.delete_prefix(&format!("C/{}/", record.root_hash)).await;
-                if result.is_err() {
-                    self.sweep_after_failure_locked().await;
-                }
-                result?;
+        self.repo.remove_committed_file(&file.root_hash, &file.file_name).await?;
+        if !self.repo.contains_committed_file(&file.root_hash).await? {
+            let result = self.delete_prefix(&format!("C/{}/", file.root_hash)).await;
+            if result.is_err() {
+                self.sweep_after_failure_locked().await;
             }
+            result?;
         }
         Ok(PublicationRemoveResult::Removed)
     }
@@ -509,10 +495,15 @@ impl FilePublisherStore {
         {
             return Ok(false);
         }
+        if self.repo.find_committed_file(root_hash, &file.file_name).await?.is_some() {
+            return Err(Error::new(ErrorKind::AlreadyExists).with_message(DUPLICATE_COMMITTED_FILE_MESSAGE));
+        }
         let now = self.clock.now();
         let committed = PublishedCommittedFile {
+            id: file.id.clone(),
             root_hash: root_hash.clone(),
             file_name: file.file_name.clone(),
+            size: file.size.unwrap_or(0),
             block_size: file.block_size,
             attrs: file.attrs.clone(),
             created_at: now,
@@ -520,7 +511,7 @@ impl FilePublisherStore {
         };
         if self.repo.contains_committed_file(root_hash).await? {
             self.cleanup_blocks_locked(&file.id).await?;
-            self.repo.commit_file_without_blocks(&committed, &file.id, file.size.unwrap_or(0)).await?;
+            self.repo.commit_file_without_blocks(&committed).await?;
         } else {
             let deletions = self.keys_with_prefix(&format!("C/{root_hash}/"))?;
             let mut hashes = HashSet::new();
@@ -544,7 +535,7 @@ impl FilePublisherStore {
                     index: block.index,
                 })
                 .collect();
-            self.repo.commit_file_with_blocks(&committed, &committed_blocks, &file.id, file.size.unwrap_or(0)).await?;
+            self.repo.commit_file_with_blocks(&committed, &committed_blocks).await?;
         }
         Ok(true)
     }
@@ -855,16 +846,14 @@ mod tests {
             drop(store);
 
             let store = fixture.open().await?;
-            let next = if interrupted == Interrupted::AfterTheCommit {
-                assert_eq!(stored_keys(&store)?.len(), 3, "{interrupted:?}");
-                store.import("source", "a", 256, None, 0).await?
+            if interrupted == Interrupted::AfterTheCommit {
+                assert!(matches!(store.get_publication(&id).await?, Some(PublicationView::Committed(file)) if file.id == id && file.root_hash == root));
             } else {
                 assert!(stored_keys(&store)?.is_empty(), "{interrupted:?}");
                 assert!(store.get_published_root_hashes().await?.is_empty(), "{interrupted:?}");
-                id
-            };
-            let (file, root, blocks) = stage_blocks(&store, &next).await?;
-            assert!(store.commit(&file, &root, &blocks).await?, "{interrupted:?}");
+                let (file, root, blocks) = stage_blocks(&store, &id).await?;
+                assert!(store.commit(&file, &root, &blocks).await?, "{interrupted:?}");
+            }
             assert_eq!(stored_keys(&store)?.len(), 3, "{interrupted:?}");
             assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")), "{interrupted:?}");
         }
@@ -952,7 +941,7 @@ mod tests {
             .fetch_one(&mut fixture.database().await?)
             .await?;
         assert_eq!(count, 4);
-        let second = store.import("source", "a", 512, Some("ignored"), 1).await?;
+        let second = store.import("source", "b", 512, Some("other"), 1).await?;
         let file = store.claim(&second).await?.unwrap();
         // The block of the shared root is not overwritten either.
         let block = PublishedUncommittedBlock {
@@ -964,14 +953,36 @@ mod tests {
         store.write_block(&block, Bytes::from_static(b"unused")).await?;
         assert!(store.commit(&file, &root, &[block]).await?);
         assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"root")));
-        assert_eq!(store.repo.get_committed_files().await?.len(), 1);
-        assert_eq!(store.repo.get_committed_files().await?[0].block_size, 256);
+        let files = store.repo.get_committed_files().await?;
+        assert_eq!(files.len(), 2);
+        let first_file = files.iter().find(|file| file.id == first).unwrap();
+        assert_eq!(first_file.block_size, 256);
+        assert_eq!(first_file.attrs, None);
+        let second_file = files.iter().find(|file| file.id == second).unwrap();
+        assert_eq!(second_file.block_size, 512);
+        assert_eq!(second_file.attrs.as_deref(), Some("other"));
         assert_eq!(stored_keys(&store)?.len(), 3);
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM committed_blocks")
             .fetch_one(&mut fixture.database().await?)
             .await?;
         assert_eq!(count, 4);
         assert!(store.repo.find_uncommitted_file_by_id(&second).await?.is_none());
+
+        let third = store.import("source", "a", 256, None, 0).await?;
+        let file = store.claim(&third).await?.unwrap();
+        let block = PublishedUncommittedBlock {
+            file_id: third.clone(),
+            block_hash: root.clone(),
+            rank: 0,
+            index: 0,
+        };
+        store.write_block(&block, Bytes::from_static(b"unused")).await?;
+        let error = store.commit(&file, &root, &[block]).await.unwrap_err();
+        assert_eq!(error.kind(), &ErrorKind::AlreadyExists);
+        store.fail(&third, &error.to_string()).await?;
+        store.cleanup_blocks(&third).await?;
+        assert_eq!(store.repo.get_committed_files().await?.len(), 2);
+        assert_eq!(stored_keys(&store)?.len(), 3);
         Ok(())
     }
 
@@ -1031,10 +1042,22 @@ mod tests {
         assert_eq!(store.import("source", "a", 256, None, 0).await.unwrap_err().kind(), &ErrorKind::AlreadyExists);
         let root = commit_dummy(&store, &first).await?;
         assert!(store.repo.find_uncommitted_file_by_id(&first).await?.is_none());
-        // The same name already committed must also remove its uncommitted row and keys.
         let second = store.import("source", "a", 256, None, 0).await?;
-        assert_eq!(commit_dummy(&store, &second).await?, root);
-        assert!(store.repo.find_uncommitted_file_by_id(&second).await?.is_none());
+        let file = store.claim(&second).await?.unwrap();
+        let block = PublishedUncommittedBlock {
+            file_id: second.clone(),
+            block_hash: root.clone(),
+            rank: 0,
+            index: 0,
+        };
+        store.write_block(&block, Bytes::from_static(b"block")).await?;
+        let error = store.commit(&file, &root, &[block]).await.unwrap_err();
+        assert_eq!(error.kind(), &ErrorKind::AlreadyExists);
+        store.fail(&second, &error.to_string()).await?;
+        store.cleanup_blocks(&second).await?;
+        let failed = store.repo.find_uncommitted_file_by_id(&second).await?.unwrap();
+        assert!(failed.status == PublishedUncommittedFileStatus::Failed);
+        assert!(failed.failed_reason.is_some());
         assert!(store.blocks_storage.get_keys()?.all(|key| !key.starts_with(b"U/")));
         let third = store.import("source", "a", 256, None, 0).await?;
         store.cancel(&third).await?;
@@ -1057,6 +1080,49 @@ mod tests {
     }
 
     // Data loss: two names share the blocks of one root hash, and removing one must not delete them.
+    #[tokio::test]
+    async fn remove_publication_by_id_preserves_shared_root_until_last_name() -> TestResult {
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let first = store.import("source", "a", 256, None, 0).await?;
+        let root = commit_dummy(&store, &first).await?;
+        match store.get_publication(&first).await? {
+            Some(PublicationView::Committed(file)) => {
+                assert_eq!(file.id, first);
+                assert_eq!(file.root_hash, root);
+                assert_eq!(file.file_name, "a");
+                assert_eq!(file.size, 0);
+            }
+            _ => panic!("committed publication is not readable"),
+        }
+        let second = store.import("source", "b", 512, None, 0).await?;
+        assert_eq!(commit_dummy(&store, &second).await?, root);
+        let ids: HashSet<String> = store
+            .list_publications()
+            .await?
+            .into_iter()
+            .map(|view| match view {
+                PublicationView::Uncommitted(file) => file.id,
+                PublicationView::Committed(file) => file.id,
+            })
+            .collect();
+        assert_eq!(ids, HashSet::from([first.clone(), second.clone()]));
+        assert_eq!(store.remove_publication(&first).await?, PublicationRemoveResult::Removed);
+        assert!(store.get_publication(&first).await?.is_none());
+        match store.get_publication(&second).await? {
+            Some(PublicationView::Committed(file)) => assert_eq!(file.id, second),
+            _ => panic!("remaining publication is not readable"),
+        }
+        assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"block")));
+        assert_eq!(store.remove_publication(&second).await?, PublicationRemoveResult::Removed);
+        assert!(store.get_publication(&second).await?.is_none());
+        assert!(store.read_block(&root, &root).await?.is_none());
+        assert_eq!(store.repo.contains_committed_blocks(&root, std::slice::from_ref(&root)).await?, [false]);
+        assert!(store.repo.get_committed_files().await?.is_empty());
+        Ok(())
+    }
+
+    // Data loss: the same for a removal by root hash and name.
     #[tokio::test]
     async fn remove_preserves_shared_root_until_last_name() -> TestResult {
         let fixture = Fixture::new()?;

@@ -89,13 +89,13 @@ Loopback exchanges pass through the new interfaces. A worker test can supply blo
 ### Step 2. Move publication execution
 
 **Locations to change**
-[store.rs](../../daemon/modules/engine/src/core/negotiator/file/file_publisher/store.rs#L508) and [repo.rs](../../daemon/modules/engine/src/core/negotiator/file/file_publisher/repo.rs#L15). Move encoding, staging and the private repository under `service/publication/`.
+[store.rs](../../daemon/modules/engine/src/core/negotiator/file/file_publisher/store.rs#L469) and [repo.rs](../../daemon/modules/engine/src/core/negotiator/file/file_publisher/repo.rs#L14). Move encoding, staging and the private repository under `service/publication/`.
 
 **What to do**
-Transfer ownership of encoder tasks from FileExchanger to the publication service. Preserve commit order, alias handling, retries and reconciliation. Identify successful commit and removal outcomes for future Profile updates without changing signed lists.
+Transfer ownership of encoder tasks from FileExchanger to the publication service. Preserve commit order, duplicate rejection, shared-root blocks, retries and reconciliation. Identify successful commit and removal outcomes for future Profile updates without changing signed lists.
 
 **Completion criterion**
-Offset recovery, changed Library file rejection, alias deletion and shared-root reclamation tests pass. Canceled imports produce no committed change.
+Offset recovery, changed Library file rejection, duplicate commit rejection, shared-root reclamation and removal tests pass. Canceled imports produce no committed change.
 
 <a id="s-3"></a>
 ### Step 3. Move subscription execution and output handling

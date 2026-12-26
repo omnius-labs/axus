@@ -252,9 +252,7 @@ impl AxusService {
     fn publication_from_view(view: PublicationView) -> Publication {
         match view {
             PublicationView::Uncommitted(file) => Publication::from_uncommitted(file),
-            PublicationView::Committed(record, _file) => {
-                Publication::from_committed(record.publication_id, record.file_name, record.size, record.root_hash, record.created_at, record.updated_at)
-            }
+            PublicationView::Committed(file) => Publication::from_committed(file.id, file.file_name, file.size, file.root_hash, file.created_at, file.updated_at),
         }
     }
 

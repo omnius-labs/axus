@@ -116,12 +116,12 @@ A subscription has the states of [file-transfer.md §4.2](./file-transfer.md#42-
 | `Pending` | All content bytes are present; encoding has not started | no |
 | `Processing` | Encoding is running | no |
 | `Committed` | The root hash is fixed and the file can be advertised | yes |
-| `Failed` | Encoding stopped with a reason | yes |
+| `Failed` | Encoding or commit stopped with a reason | yes |
 | `Canceled` | Cancel was requested before the commit | yes |
 
-The list of publications has one entry per committed file plus one entry per active publication.
-A repeated import of the same content under the same name keeps its own publication ID readable, but does not add a second list entry; the entry is the oldest ID of that pair.
-Deleting that entry removes the committed file and every ID of the pair.
+The list of publications has one entry per committed file plus one entry per publication that is not committed, including failed and canceled ones.
+Committing a root hash under a file name that already has a committed file fails with `AlreadyExists`, and the publication stays visible as `Failed` with its reason until it is removed.
+A committed publication's ID is the committed file's ID, so deleting it removes the committed file.
 
 ### 5.2 Creating a publication and sending its content
 
@@ -129,7 +129,7 @@ Deleting that entry removes the committed file and every ID of the pair.
 An upload declares the file name and the final size; a library source declares a root and a relative path, and the daemon derives the name and size from the file.
 A declared size above `api.max_upload_size` returns `413` before any byte is sent.
 An empty upload therefore needs no content request.
-The daemon allocates the publication ID at this point and reuses it as the identity of the import, so the ID does not change when the file commits.
+The daemon allocates the publication ID at this point and stores it on the committed file at commit, so the ID does not change when the file commits.
 
 The client sends the bytes with `PUT /publications/{id}/content`, carrying `Content-Range` with the offset it writes and the total size.
 The daemon accepts a range only at the reported received offset.
@@ -179,12 +179,12 @@ Cancellation and deletion are separate, and both resources behave the same way.
 | --- | --- | --- |
 | Active (`Receiving`, `Pending`, `Processing`, `Downloading`, `Decoding`) | Stops the work and makes the row `Canceled` | `409`; cancel first |
 | `Finalizing` | `409`; placement is already running | `409` |
-| Terminal (`Canceled`, `Failed`, `Committed`, `Completed`) | Returns the row unchanged | Removes the row; a committed publication also removes the committed file and every mapping to it |
+| Terminal (`Canceled`, `Failed`, `Committed`, `Completed`) | Returns the row unchanged | Removes the row; a committed publication also removes the committed file |
 | Unknown ID | `404` | `404` |
 
 Keeping the canceled row makes the reason visible in the list and lets the client offer a retry, and it lets `DELETE` mean one thing on both resources.
 Cancel on a terminal row changes nothing, so a client can repeat it safely.
-Deleting any publication ID that maps to a committed file removes that file and all of its IDs, because the IDs are views of one advertised file.
+Deleting a committed publication removes its committed file; blocks shared with another committed file under the same root hash remain until the last one is removed.
 
 ### 5.6 Errors and status codes
 

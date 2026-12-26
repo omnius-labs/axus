@@ -1,16 +1,14 @@
 use std::{collections::HashSet, path::Path, str::FromStr as _, sync::Arc};
 
-use jiff::Timestamp;
 use sqlx::{QueryBuilder, sqlite::SqlitePool};
 
 use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
+use super::*;
 use crate::StoredTimestamp;
 use crate::core::negotiator::file::model::PublishedUncommittedFileStatus;
-
-use super::*;
 
 #[allow(unused)]
 pub struct FilePublisherRepo {
@@ -41,20 +39,22 @@ impl FilePublisherRepo {
     }
 
     async fn migrate(db: &SqlitePool) -> Result<()> {
-        let requests = vec![
-            MigrationRequest {
-                name: "2024-06-23_init".to_string(),
-                queries: r#"
+        let requests = vec![MigrationRequest {
+            name: "2024-06-23_init".to_string(),
+            queries: r#"
 -- committed
 CREATE TABLE IF NOT EXISTS committed_files (
+    id TEXT NOT NULL,
     root_hash TEXT NOT NULL,
     file_name TEXT NOT NULL,
+    size INTEGER NOT NULL,
     block_size INTEGER NOT NULL,
     attrs TEXT,
     created_at TIMESTAMP NOT NULL,
     updated_at TIMESTAMP NOT NULL,
     PRIMARY KEY (root_hash, file_name)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS unique_index_id_for_committed_files ON committed_files (id);
 CREATE TABLE IF NOT EXISTS committed_blocks (
     root_hash TEXT NOT NULL,
     block_hash TEXT NOT NULL,
@@ -69,8 +69,12 @@ CREATE TABLE IF NOT EXISTS uncommitted_files (
     id TEXT NOT NULL PRIMARY KEY,
     file_path TEXT NOT NULL,
     file_name TEXT NOT NULL,
+    size INTEGER,
+    received_bytes INTEGER NOT NULL DEFAULT 0,
     block_size INTEGER NOT NULL,
     attrs TEXT,
+    source_owned INTEGER NOT NULL DEFAULT 0,
+    source_modified_at INTEGER,
     priority INTEGER NOT NULL,
     status TEXT NOT NULL,
     failed_reason TEXT,
@@ -87,28 +91,8 @@ CREATE TABLE IF NOT EXISTS uncommitted_blocks (
 );
 CREATE INDEX IF NOT EXISTS index_file_id_rank_index_for_uncommitted_blocks ON uncommitted_blocks (file_id, rank ASC, `index` ASC);
 "#
-                .to_string(),
-            },
-            MigrationRequest {
-                name: "2026-11-06_publication".to_string(),
-                queries: r#"
-ALTER TABLE uncommitted_files ADD COLUMN size INTEGER;
-ALTER TABLE uncommitted_files ADD COLUMN received_bytes INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE uncommitted_files ADD COLUMN source_owned INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE uncommitted_files ADD COLUMN source_modified_at INTEGER;
-CREATE TABLE IF NOT EXISTS publication_records (
-    publication_id TEXT NOT NULL PRIMARY KEY,
-    root_hash TEXT NOT NULL,
-    file_name TEXT NOT NULL,
-    size INTEGER NOT NULL DEFAULT 0,
-    created_at TIMESTAMP NOT NULL,
-    updated_at TIMESTAMP NOT NULL
-);
-CREATE INDEX IF NOT EXISTS index_root_hash_file_name_for_publication_records ON publication_records (root_hash, file_name);
-"#
-                .to_string(),
-            },
-        ];
+            .to_string(),
+        }];
 
         SqliteMigrator::migrate(db, requests).await?;
 
@@ -217,11 +201,6 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
             .bind(file_name)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("DELETE FROM publication_records WHERE root_hash = ? AND file_name = ?")
-            .bind(root_hash.to_string())
-            .bind(file_name)
-            .execute(&mut *tx)
-            .await?;
         sqlx::query("DELETE FROM committed_blocks WHERE root_hash = ? AND NOT EXISTS (SELECT 1 FROM committed_files WHERE root_hash = ?)")
             .bind(root_hash.to_string())
             .bind(root_hash.to_string())
@@ -250,8 +229,9 @@ SELECT COUNT(1)
     pub async fn get_committed_files(&self) -> Result<Vec<PublishedCommittedFile>> {
         let res: Vec<PublishedCommittedFileRow> = sqlx::query_as(
             r#"
-SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
+SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
     FROM committed_files
+    ORDER BY created_at ASC
 "#,
         )
         .fetch_all(self.db.as_ref())
@@ -264,13 +244,28 @@ SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
     pub async fn find_committed_file(&self, root_hash: &OmniHash, file_name: &str) -> Result<Option<PublishedCommittedFile>> {
         let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
             r#"
-SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
+SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
     FROM committed_files
     WHERE root_hash = ? AND file_name = ?
 "#,
         )
         .bind(root_hash.to_string())
         .bind(file_name)
+        .fetch_optional(self.db.as_ref())
+        .await?;
+
+        res.map(|r| r.into()).transpose()
+    }
+
+    pub async fn find_committed_file_by_id(&self, id: &str) -> Result<Option<PublishedCommittedFile>> {
+        let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
+            r#"
+SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
+    FROM committed_files
+    WHERE id = ?
+"#,
+        )
+        .bind(id)
         .fetch_optional(self.db.as_ref())
         .await?;
 
@@ -297,43 +292,43 @@ SELECT root_hash, file_name, block_size, attrs, created_at, updated_at
         Ok(block_hashes.iter().map(|block_hash| found.contains(&block_hash.to_string())).collect())
     }
 
-    async fn insert_publication_record(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, publication_id: &str, file: &PublishedCommittedFile, size: i64) -> Result<()> {
-        sqlx::query(
+    async fn ensure_committed_file_available(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, file: &PublishedCommittedFile) -> Result<()> {
+        let exists: Option<(i64,)> = sqlx::query_as(
             r#"
-INSERT INTO publication_records (publication_id, root_hash, file_name, size, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(publication_id) DO UPDATE SET
-        root_hash = excluded.root_hash,
-        file_name = excluded.file_name,
-        size = excluded.size,
-        updated_at = excluded.updated_at
+SELECT 1
+    FROM committed_files
+    WHERE (root_hash = ? AND file_name = ?) OR id = ?
+    LIMIT 1
 "#,
         )
-        .bind(publication_id)
         .bind(file.root_hash.to_string())
         .bind(&file.file_name)
-        .bind(size)
-        .bind(StoredTimestamp::from(file.created_at))
-        .bind(StoredTimestamp::from(file.updated_at))
-        .execute(&mut **tx)
+        .bind(&file.id)
+        .fetch_optional(&mut **tx)
         .await?;
+        if exists.is_some() {
+            return Err(Error::new(ErrorKind::AlreadyExists).with_message(DUPLICATE_COMMITTED_FILE_MESSAGE));
+        }
         Ok(())
     }
 
-    pub async fn commit_file_with_blocks(&self, file: &PublishedCommittedFile, blocks: &[PublishedCommittedBlock], uncommitted_file_id: &str, size: i64) -> Result<()> {
+    pub async fn commit_file_with_blocks(&self, file: &PublishedCommittedFile, blocks: &[PublishedCommittedBlock]) -> Result<()> {
         let mut tx = self.db.begin().await?;
 
+        Self::ensure_committed_file_available(&mut tx, file).await?;
         let row = PublishedCommittedFileRow::from(file)?;
         sqlx::query(
             r#"
-INSERT INTO committed_files (root_hash, file_name, block_size, attrs, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+INSERT INTO committed_files (id, root_hash, file_name, size, block_size, attrs, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 "#,
         )
-        .bind(row.root_hash)
-        .bind(row.file_name)
+        .bind(&row.id)
+        .bind(&row.root_hash)
+        .bind(&row.file_name)
+        .bind(row.size)
         .bind(row.block_size)
-        .bind(row.attrs)
+        .bind(&row.attrs)
         .bind(row.created_at)
         .bind(row.updated_at)
         .execute(&mut *tx)
@@ -360,15 +355,13 @@ INSERT INTO committed_blocks (root_hash, block_hash, rank, `index`)
             query_builder.build().execute(&mut *tx).await?;
         }
 
-        Self::insert_publication_record(&mut tx, uncommitted_file_id, file, size).await?;
-
         sqlx::query(
             r#"
 DELETE FROM uncommitted_files
     WHERE id = ?
 "#,
         )
-        .bind(uncommitted_file_id)
+        .bind(&file.id)
         .execute(&mut *tx)
         .await?;
 
@@ -378,7 +371,7 @@ DELETE FROM uncommitted_blocks
     WHERE file_id = ?
 "#,
         )
-        .bind(uncommitted_file_id)
+        .bind(&file.id)
         .execute(&mut *tx)
         .await?;
 
@@ -387,26 +380,27 @@ DELETE FROM uncommitted_blocks
         Ok(())
     }
 
-    pub async fn commit_file_without_blocks(&self, file: &PublishedCommittedFile, uncommitted_file_id: &str, size: i64) -> Result<()> {
+    pub async fn commit_file_without_blocks(&self, file: &PublishedCommittedFile) -> Result<()> {
         let mut tx = self.db.begin().await?;
 
+        Self::ensure_committed_file_available(&mut tx, file).await?;
         let row = PublishedCommittedFileRow::from(file)?;
         sqlx::query(
             r#"
-INSERT INTO committed_files (root_hash, file_name, block_size, attrs, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+INSERT INTO committed_files (id, root_hash, file_name, size, block_size, attrs, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 "#,
         )
-        .bind(row.root_hash)
-        .bind(row.file_name)
+        .bind(&row.id)
+        .bind(&row.root_hash)
+        .bind(&row.file_name)
+        .bind(row.size)
         .bind(row.block_size)
-        .bind(row.attrs)
+        .bind(&row.attrs)
         .bind(row.created_at)
         .bind(row.updated_at)
         .execute(&mut *tx)
         .await?;
-
-        Self::insert_publication_record(&mut tx, uncommitted_file_id, file, size).await?;
 
         sqlx::query(
             r#"
@@ -414,7 +408,7 @@ DELETE FROM uncommitted_files
     WHERE id = ?
 "#,
         )
-        .bind(uncommitted_file_id)
+        .bind(&file.id)
         .execute(&mut *tx)
         .await?;
 
@@ -424,7 +418,7 @@ DELETE FROM uncommitted_blocks
     WHERE file_id = ?
 "#,
         )
-        .bind(uncommitted_file_id)
+        .bind(&file.id)
         .execute(&mut *tx)
         .await?;
 
@@ -641,50 +635,6 @@ UPDATE uncommitted_files
         Ok(changed)
     }
 
-    pub async fn find_publication_record(&self, publication_id: &str) -> Result<Option<PublicationRecord>> {
-        let row: Option<PublicationRecordRow> = sqlx::query_as(
-            r#"
-SELECT publication_id, root_hash, file_name, size, created_at, updated_at
-    FROM publication_records
-    WHERE publication_id = ?
-"#,
-        )
-        .bind(publication_id)
-        .fetch_optional(self.db.as_ref())
-        .await?;
-        row.map(|row| row.into()).transpose()
-    }
-
-    pub async fn get_publication_records(&self) -> Result<Vec<PublicationRecord>> {
-        let rows: Vec<PublicationRecordRow> = sqlx::query_as(
-            r#"
-SELECT publication_id, root_hash, file_name, size, created_at, updated_at
-    FROM publication_records
-    ORDER BY created_at ASC
-"#,
-        )
-        .fetch_all(self.db.as_ref())
-        .await?;
-        rows.into_iter().map(|row| row.into()).collect()
-    }
-
-    pub async fn delete_publication_record(&self, publication_id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM publication_records WHERE publication_id = ?")
-            .bind(publication_id)
-            .execute(self.db.as_ref())
-            .await?;
-        Ok(())
-    }
-
-    pub async fn count_publication_records(&self, root_hash: &OmniHash, file_name: &str) -> Result<i64> {
-        let (count,): (i64,) = sqlx::query_as("SELECT COUNT(1) FROM publication_records WHERE root_hash = ? AND file_name = ?")
-            .bind(root_hash.to_string())
-            .bind(file_name)
-            .fetch_one(self.db.as_ref())
-            .await?;
-        Ok(count)
-    }
-
     pub async fn find_uncommitted_blocks_by_file_id(&self, file_id: &str) -> Result<Vec<PublishedUncommittedBlock>> {
         let res: Vec<PublishedUncommittedBlockRow> = sqlx::query_as(
             r#"
@@ -745,43 +695,14 @@ DELETE FROM uncommitted_blocks
     }
 }
 
-#[derive(Clone)]
-pub struct PublicationRecord {
-    pub publication_id: String,
-    pub root_hash: OmniHash,
-    pub file_name: String,
-    pub size: i64,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-#[derive(sqlx::FromRow)]
-struct PublicationRecordRow {
-    publication_id: String,
-    root_hash: String,
-    file_name: String,
-    size: i64,
-    created_at: StoredTimestamp,
-    updated_at: StoredTimestamp,
-}
-
-impl PublicationRecordRow {
-    fn into(self) -> Result<PublicationRecord> {
-        Ok(PublicationRecord {
-            publication_id: self.publication_id,
-            root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
-            file_name: self.file_name,
-            size: self.size,
-            created_at: self.created_at.into(),
-            updated_at: self.updated_at.into(),
-        })
-    }
-}
+pub(super) const DUPLICATE_COMMITTED_FILE_MESSAGE: &str = "a committed file with the same root hash and file name already exists";
 
 #[derive(sqlx::FromRow)]
 struct PublishedCommittedFileRow {
+    id: String,
     root_hash: String,
     file_name: String,
+    size: i64,
     block_size: u32,
     attrs: Option<String>,
     created_at: StoredTimestamp,
@@ -791,8 +712,10 @@ struct PublishedCommittedFileRow {
 impl PublishedCommittedFileRow {
     pub fn into(self) -> Result<PublishedCommittedFile> {
         Ok(PublishedCommittedFile {
+            id: self.id,
             root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
             file_name: self.file_name,
+            size: self.size,
             block_size: self.block_size,
             attrs: self.attrs,
             created_at: self.created_at.into(),
@@ -803,8 +726,10 @@ impl PublishedCommittedFileRow {
     #[allow(unused)]
     pub fn from(item: &PublishedCommittedFile) -> Result<Self> {
         Ok(Self {
+            id: item.id.to_string(),
             root_hash: item.root_hash.to_string(),
             file_name: item.file_name.to_string(),
+            size: item.size,
             block_size: item.block_size,
             attrs: item.attrs.as_ref().map(|n| n.to_string()),
             created_at: StoredTimestamp::from(item.created_at),

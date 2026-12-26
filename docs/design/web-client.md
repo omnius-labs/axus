@@ -57,9 +57,9 @@ The session travels as an `HttpOnly` cookie, so a script on the page cannot read
 
 ### 3.2 Publications
 
-The list shows one row per committed file and per active publication, with the name, the state, the progress while receiving, the root hash when committed, and the time.
+The list shows one row per committed file and per publication that is not committed, with the name, the state, the progress while receiving, the root hash when committed, and the time.
 The row of a committed publication offers the share text: the root hash and the name, which the recipient enters in their own node.
-A repeated import of the same content under the same name appears once, under the oldest ID, and the detail of any ID stays reachable.
+A repeated import of the same content under the same name fails at commit and stays readable as `Failed`, while the existing committed file remains in the list.
 
 The detail shows the same fields, the reason of a failure, and the operations the state allows.
 Cancel and delete follow [daemon-api.md §5.5](./daemon-api.md#55-cancellation-and-deletion); the client does not offer a button whose answer would be `409`.

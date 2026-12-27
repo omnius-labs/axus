@@ -145,7 +145,8 @@ jobs:
           cache-key-salt: ${{ github.sha }}
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-executables: "true"
-          cache-c-cpp: "true"
+          # Keep MSVC on Windows; cc wraps it through RUSTC_WRAPPER.
+          cache-c-cpp: ${{ runner.os != 'Windows' }}
           cache-dir: ${{ runner.temp }}/kache
           pr-comment: "false"
           job-summary: "true"
@@ -222,7 +223,8 @@ jobs:
           cache-key-salt: ${{ github.sha }}
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-executables: "true"
-          cache-c-cpp: "true"
+          # Keep MSVC on Windows; cc wraps it through RUSTC_WRAPPER.
+          cache-c-cpp: ${{ runner.os != 'Windows' }}
           cache-dir: ${{ runner.temp }}/kache
           pr-comment: "false"
           job-summary: "true"
@@ -342,7 +344,8 @@ jobs:
           cache-key-salt: ${{ github.sha }}
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-executables: "true"
-          cache-c-cpp: "true"
+          # Keep MSVC on Windows; cc wraps it through RUSTC_WRAPPER.
+          cache-c-cpp: ${{ runner.os != 'Windows' }}
           cache-dir: ${{ runner.temp }}/kache
           pr-comment: "false"
           job-summary: "true"

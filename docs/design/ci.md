@@ -140,7 +140,7 @@ A skipped job does not report, and a native `paths:` filter on a workflow skips 
 | Concurrency | One group per workflow and ref. A new pull request run cancels the previous one; a run on `main` or `release/*` is never cancelled |
 | Token | The workflow grants the read-only `contents` permission, and no job asks for more |
 | Time limits | Every job sets `timeout-minutes`: 30 for the daemon jobs and `e2e`, which builds the daemon, 20 for `ui` and `interface`, and 5 for `changes` and `gate` |
-| Rust cache | Kache 2.6.0 caches compiler outputs, executables, and C/C++ objects per job and operating system, saved only on `main`. `Swatinem/rust-cache` keeps only the Cargo registry, also saved only on `main`. Pull requests read the cache of `main` without crowding the cache quota |
+| Rust cache | Kache 2.6.0 caches compiler outputs and executables per job and operating system, and C/C++ objects through the action on Linux and macOS, saved only on `main`. Windows disables `cache-c-cpp` to keep MSVC; `cc` routes MSVC through `RUSTC_WRAPPER`. `Swatinem/rust-cache` keeps only the Cargo registry, also saved only on `main`. Pull requests read the cache of `main` without crowding the cache quota |
 | Node cache | The npm cache keyed by the lockfile, the mise tool cache, and the Playwright browsers keyed by the hash of the lockfile |
 | Setup steps | The free-space step, the submodule checkout, the timestamp restore, LLVM 20.1, cargo-make, and nextest stay as the current workflows have them. The client jobs install Node and the client's OpenAPI type generator with mise |
 | Actions | Pinned to a version tag and updated weekly by Dependabot, which also covers the Rust crates and the client's npm packages. `kache-action` is pinned to commit `a4e048218bb20d769640f2620a28987cc2361edd` because `v1` lacks `cache-key-salt`, and returns to `v1` once the tag includes it |
@@ -249,17 +249,19 @@ Keeping the generator in `devDependencies` forces TypeScript to the generator's 
 #### Use Kache for Rust compiler artifacts
 
 **Decision**
-The Rust jobs in `ci` use Kache 2.6.0 through `kunobi-ninja/kache-action`, with executable and C/C++ object caching enabled, and save the cache only from `main`.
+The Rust jobs in `ci` use Kache 2.6.0 through `kunobi-ninja/kache-action`, with executable caching on every operating system, C/C++ object caching through the action on Linux and macOS, and caches saved only from `main`.
 `Swatinem/rust-cache` remains only for the Cargo registry.
 
 **Reason**
 Kache reuses matching compiler outputs across checkouts and CI runs, including executables and native objects that the target cache of `rust-cache` treated as one block.
+Windows disables `cache-c-cpp` so the action leaves MSVC selected instead of choosing clang-cl; `cc` still routes MSVC through `RUSTC_WRAPPER` and caches its C/C++ objects, while CMake-built objects are not wrapped there.
 Keeping the registry cache avoids downloading crates on every run, and saving only from `main` keeps pull requests from consuming the cache quota.
 The action is pinned to the commit that adds `cache-key-salt`, because an immutable GitHub cache entry does not update while `Cargo.lock` stays the same.
 
 **Rejected alternatives**
 Keeping the target directory cache of `Swatinem/rust-cache` alongside Kache would restore a fresh target directory, keep Kache from being called, and store the build twice.
 Leaving `kache-action` on `v1` keeps the tag pin, but that tag lacks `cache-key-salt`.
+Leaving `cache-c-cpp` enabled on Windows selects clang-cl and builds C/C++ with a different compiler from the MSVC toolchain used outside this job.
 
 ### 8.2 Deferred
 

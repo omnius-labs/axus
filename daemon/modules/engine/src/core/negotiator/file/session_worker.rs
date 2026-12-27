@@ -9,7 +9,7 @@ use tokio::{
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
-    base::connection::{FramedRecvExt as _, FramedSendExt as _, FramedStream},
+    base::connection::{FramedRecvExt as _, FramedSendExt as _},
     generated::axus::file::{ExchangeMessage, MAX_BLOCK_LENGTH, MAX_PENDING_REQUESTS, MAX_REQUEST_BLOCK_HASHES},
     prelude::*,
     protocol::file::ExchangeMessageCodec,
@@ -260,10 +260,8 @@ impl SessionWorker {
     }
 
     fn closing_by_receive_error(error: &Error) -> Closing {
-        if FramedStream::is_receive_timeout(error) {
-            return Closing::Timeout("no message within the receive deadline");
-        }
         match error.kind() {
+            ErrorKind::Timeout => Closing::Timeout("no message within the receive deadline"),
             ErrorKind::InvalidFormat | ErrorKind::SerdeError => Closing::Violation("invalid message or frame over the limit"),
             _ => Closing::Normal,
         }

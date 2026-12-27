@@ -18,7 +18,7 @@ impl ExchangeHandshake {
 
     /// The dialing side conveys the root hash and waits for the peer to accept it.
     pub async fn dial(session: &Session, root_hash: &OmniHash, receive_timeout: Duration) -> Result<()> {
-        session.stream.set_receive_timeout(receive_timeout);
+        session.stream.set_receive_idle_timeout(receive_timeout).await;
 
         Self::send(session, &ExchangeMessage::Hello { version: Self::VERSION_V1 }).await?;
         Self::receive_hello(session).await?;
@@ -33,7 +33,7 @@ impl ExchangeHandshake {
     /// The accepting side learns the root hash and answers with `can_serve`'s judgment.
     /// Returns the root hash only when it accepted.
     pub async fn accept(session: &Session, receive_timeout: Duration, can_serve: impl FnOnce(&OmniHash) -> bool) -> Result<OmniHash> {
-        session.stream.set_receive_timeout(receive_timeout);
+        session.stream.set_receive_idle_timeout(receive_timeout).await;
 
         Self::receive_hello(session).await?;
         Self::send(session, &ExchangeMessage::Hello { version: Self::VERSION_V1 }).await?;

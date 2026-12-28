@@ -167,7 +167,7 @@ impl ProfileExchanger {
     }
 
     async fn fetch_from_session(&self, session: &Session, id: &ProfileId) -> Result<Profile> {
-        session.stream.set_receive_timeout(self.intervals.receive_timeout);
+        session.stream.set_receive_idle_timeout(self.intervals.receive_timeout).await;
 
         let request = ExchangeMessage::Request { profile_id: id.to_string() };
         session.stream.sender.lock().await.send_message_with::<ExchangeMessageCodec>(&request).await?;
@@ -317,7 +317,7 @@ mod tests {
             let accepter = self.session_accepter.clone();
             tokio::spawn(async move {
                 let session = accepter.accept(&SessionType::ProfileExchanger).await?;
-                session.stream.set_receive_timeout(Duration::from_secs(5));
+                session.stream.set_receive_idle_timeout(Duration::from_secs(5)).await;
                 let _ = session.stream.receiver.lock().await.recv_message_with::<ExchangeMessageCodec>().await?;
                 session
                     .stream
@@ -334,7 +334,7 @@ mod tests {
             let accepter = self.session_accepter.clone();
             tokio::spawn(async move {
                 let session = accepter.accept(&SessionType::ProfileExchanger).await?;
-                session.stream.set_receive_timeout(Duration::from_secs(5));
+                session.stream.set_receive_idle_timeout(Duration::from_secs(5)).await;
                 let message = session.stream.receiver.lock().await.recv_message_with::<ExchangeMessageCodec>().await?;
                 let ExchangeMessage::Request { profile_id } = message else {
                     return Err(Error::new(ErrorKind::InvalidFormat).with_message("unexpected message instead of a profile request"));

@@ -91,7 +91,7 @@ impl TaskAccepter {
         receive_timeout: std::time::Duration,
         cancellation_token: tokio_util::sync::CancellationToken,
     ) -> Result<()> {
-        session.stream.set_receive_timeout(receive_timeout);
+        session.stream.set_receive_idle_timeout(receive_timeout).await;
 
         loop {
             let mut receiver = session.stream.receiver.lock().await;

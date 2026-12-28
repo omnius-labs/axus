@@ -84,6 +84,7 @@ pub enum ErrorKind {
 
     InvalidFormat,
     EndOfStream,
+    Timeout,
     UnsupportedType,
     Reject,
     NotFound,
@@ -110,6 +111,7 @@ impl std::fmt::Display for ErrorKind {
 
             ErrorKind::InvalidFormat => write!(fmt, "invalid format"),
             ErrorKind::EndOfStream => write!(fmt, "end of stream"),
+            ErrorKind::Timeout => write!(fmt, "timeout"),
             ErrorKind::UnsupportedType => write!(fmt, "unsupported type"),
             ErrorKind::Reject => write!(fmt, "reject"),
             ErrorKind::NotFound => write!(fmt, "not found"),
@@ -224,6 +226,7 @@ impl From<omnius_core_omnikit::Error> for Error {
 
             omnius_core_omnikit::ErrorKind::InvalidFormat => Error::from_error(e, ErrorKind::InvalidFormat),
             omnius_core_omnikit::ErrorKind::EndOfStream => Error::from_error(e, ErrorKind::EndOfStream),
+            omnius_core_omnikit::ErrorKind::Timeout => Error::from_error(e, ErrorKind::Timeout),
             omnius_core_omnikit::ErrorKind::UnsupportedType => Error::from_error(e, ErrorKind::UnsupportedType),
             omnius_core_omnikit::ErrorKind::AlreadyConnected => Error::from_error(e, ErrorKind::AlreadyConnected),
             omnius_core_omnikit::ErrorKind::NotConnected => Error::from_error(e, ErrorKind::NotConnected),

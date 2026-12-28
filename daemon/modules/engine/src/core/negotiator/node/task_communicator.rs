@@ -235,7 +235,7 @@ impl TaskCommunicator {
     }
 
     pub async fn handshake(session: &Session, node_profile: &NodeProfile, receive_timeout: Duration) -> Result<NodeProfile> {
-        session.stream.set_receive_timeout(receive_timeout);
+        session.stream.set_receive_idle_timeout(receive_timeout).await;
         let send_hello_message = NodeMessage::Hello {
             version: make_bitflags!(NodeFinderVersion::V1),
         };

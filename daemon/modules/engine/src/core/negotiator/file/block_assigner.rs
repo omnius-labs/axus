@@ -3,8 +3,9 @@ use std::{
     time::Duration,
 };
 
-use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use tokio::time::Instant;
+
+use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use super::expirations::Expirations;
 
@@ -172,8 +173,9 @@ impl RootAssignments {
 mod tests {
     use std::{collections::HashSet, time::Duration};
 
-    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
     use tokio::time::Instant;
+
+    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
     use super::{BlockAssigner, TailOption, WantedBlock};
 

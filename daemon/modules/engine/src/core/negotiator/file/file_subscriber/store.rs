@@ -519,23 +519,26 @@ pub struct OutputWriter {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use omnius_core_base::{
-        clock::{Clock, ClockUtc},
-        sleeper::SleeperImpl,
-        tsid::{TsidProvider, TsidProviderImpl},
-    };
-    use omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType;
+    use std::{sync::Arc, time::Duration};
+
     use parking_lot::Mutex;
     use rand::{
         SeedableRng as _,
         rngs::{ChaCha20Rng, SysRng},
     };
     use rand_core::UnwrapErr;
-    use std::{sync::Arc, time::Duration};
     use testresult::TestResult;
 
+    use omnius_core_base::{
+        clock::{Clock, ClockUtc},
+        sleeper::SleeperImpl,
+        tsid::{TsidProvider, TsidProviderImpl},
+    };
+    use omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType;
+
     use crate::test_support::{RecordingSleeper, TEST_WATCHDOG};
+
+    use super::*;
 
     /// A state directory that a test can open more than once, next to the directory for the outputs.
     struct Fixture {

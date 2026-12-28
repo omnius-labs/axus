@@ -399,16 +399,18 @@ UPDATE fetched_profiles
 #[cfg(test)]
 mod tests {
     use jiff::Timestamp;
+    use testresult::TestResult;
+
     use omnius_core_base::clock::{Clock as _, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use omnius_core_rocketpack::RocketPackStruct as _;
-    use testresult::TestResult;
 
-    use super::{FetchedProfileReplaceResult, ProfileReplaceResult, ProfileRepo};
     use crate::{
         model::{Profile, ProfileDraft, ProfileId},
         prelude::*,
     };
+
+    use super::{FetchedProfileReplaceResult, ProfileReplaceResult, ProfileRepo};
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).unwrap()

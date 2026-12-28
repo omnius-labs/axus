@@ -7,7 +7,7 @@ use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::StoredTimestamp;
+use crate::base::storage::StoredTimestamp;
 
 use super::*;
 

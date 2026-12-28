@@ -1,6 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use jiff::Timestamp;
+
 use omnius_core_base::clock::Clock;
 
 use crate::{
@@ -11,12 +12,11 @@ use crate::{
 mod key;
 mod repo;
 
+pub(crate) use self::repo::FetchedProfileReplaceResult;
 use self::{
     key::ProfileKeyStore,
     repo::{FetchedProfile, ProfileReplaceResult, ProfileRepo},
 };
-
-pub(crate) use self::repo::FetchedProfileReplaceResult;
 
 /// The display name of the Profile a fresh state directory starts with.
 const DEFAULT_PROFILE_NAME: &str = "Anonymous";
@@ -148,12 +148,14 @@ mod tests {
     use std::sync::Arc;
 
     use jiff::Timestamp;
-    use omnius_core_base::clock::{Clock as _, FakeClockUtc};
     use sqlx::Connection as _;
     use testresult::TestResult;
 
-    use super::ProfileStore;
+    use omnius_core_base::clock::{Clock as _, FakeClockUtc};
+
     use crate::{model::ProfileDraft, prelude::*};
+
+    use super::ProfileStore;
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).unwrap()

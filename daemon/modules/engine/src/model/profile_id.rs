@@ -1,6 +1,7 @@
 use std::{fmt, str::FromStr};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
 use omnius_core_omnikit::generated::{
     omni_hash::{OmniHash, OmniHashAlgorithmType},
     omni_sign::OmniSigner,

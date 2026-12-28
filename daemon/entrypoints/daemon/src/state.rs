@@ -1,6 +1,6 @@
-use tempfile::TempDir;
-
 use std::str::FromStr as _;
+
+use tempfile::TempDir;
 
 use omnius_axus_engine::{
     model::NodeProfile,

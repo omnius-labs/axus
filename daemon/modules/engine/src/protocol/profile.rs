@@ -1,5 +1,6 @@
-use super::MessageCodec;
 use crate::{generated::axus::profile as wire, model::Profile, prelude::*};
+
+use super::MessageCodec;
 
 /// The largest frame a ProfileExchanger message may be: the largest Profile plus the response envelope.
 pub const MAX_FRAME_LENGTH: usize = Profile::MAX_ENCODED_LENGTH + 256;
@@ -27,9 +28,10 @@ impl MessageCodec for ExchangeMessageCodec {
 #[cfg(test)]
 mod tests {
     use jiff::Timestamp;
+    use testresult::TestResult;
+
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use omnius_core_rocketpack::RocketPackBytesEncoder;
-    use testresult::TestResult;
 
     use crate::{
         generated::axus::profile::{ExchangeMessage, MAX_PROFILE_ID_LENGTH},

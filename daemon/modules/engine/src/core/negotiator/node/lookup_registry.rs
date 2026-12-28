@@ -50,8 +50,9 @@ impl LookupRegistry {
 
 #[cfg(test)]
 mod tests {
-    use omnius_core_omnikit::model::omni_addr::OmniAddr;
     use testresult::TestResult;
+
+    use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use crate::test_support::TestNodeProfile;
 

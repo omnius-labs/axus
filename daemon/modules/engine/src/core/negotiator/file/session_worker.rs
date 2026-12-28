@@ -601,8 +601,9 @@ impl SessionWorker {
 mod tests {
     use std::time::Duration;
 
-    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
     use tokio::time::Instant;
+
+    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
     use super::{PendingRequest, PresenceBitmap};
 

@@ -6,12 +6,11 @@ pub(crate) mod profile;
 pub(crate) mod session;
 pub(crate) mod uri;
 
-pub(crate) use encoded_size::EncodedSize;
-pub(crate) use node_profile::NodeProfileCodec;
-
 use omnius_core_rocketpack::RocketPackBytesDecoder;
 
 use crate::prelude::*;
+pub(crate) use encoded_size::EncodedSize;
+pub(crate) use node_profile::NodeProfileCodec;
 
 /// Domain values cross the wire only through an explicit codec.
 pub(crate) trait MessageCodec {

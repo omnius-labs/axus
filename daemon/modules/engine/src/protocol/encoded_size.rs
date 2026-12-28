@@ -1,5 +1,6 @@
-use omnius_core_rocketpack::RocketPackBytesEncoder;
 use std::io::{self, Write};
+
+use omnius_core_rocketpack::RocketPackBytesEncoder;
 
 use crate::prelude::*;
 

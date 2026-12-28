@@ -8,7 +8,6 @@ pub use connector::*;
 
 #[cfg(test)]
 mod tests {
-    use crate::protocol::session::*;
     use std::{
         net::{IpAddr, SocketAddr},
         sync::Arc,
@@ -42,6 +41,7 @@ mod tests {
         service::connection::secure::{OmniSecureStream, OmniSecureStreamType},
     };
 
+    use crate::protocol::session::*;
     use crate::{
         base::{
             connection::{

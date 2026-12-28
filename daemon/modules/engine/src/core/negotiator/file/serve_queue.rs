@@ -120,6 +120,7 @@ impl ServeQueue {
 #[cfg(test)]
 mod tests {
     use futures::FutureExt as _;
+
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
     use super::{ServeItem, ServeQueue};

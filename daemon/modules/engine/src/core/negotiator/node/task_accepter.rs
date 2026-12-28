@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use omnius_core_base::sleeper::Sleeper;
 use tokio::{
     select,
     sync::{Mutex as TokioMutex, mpsc},
 };
+
+use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
     base::lifecycle::{Shutdown, TaskGroup},

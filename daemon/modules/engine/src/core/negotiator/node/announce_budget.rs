@@ -54,11 +54,12 @@ impl AnnounceLocationsBudget {
 
 #[cfg(test)]
 mod tests {
+    use testresult::TestResult;
+
     use omnius_core_omnikit::{
         generated::omni_hash::{OmniHash, OmniHashAlgorithmType},
         model::omni_addr::OmniAddr,
     };
-    use testresult::TestResult;
 
     use crate::{
         model::NodeProfile,

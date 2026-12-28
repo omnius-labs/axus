@@ -86,8 +86,9 @@ impl ProfileKeyStore {
 
 #[cfg(test)]
 mod tests {
-    use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use testresult::TestResult;
+
+    use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
 
     use super::ProfileKeyStore;
 

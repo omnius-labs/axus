@@ -15,9 +15,9 @@ members = [
   "./refs/core-rs/entrypoints/lint-style",
 
   "./entrypoints/daemon",
+  "./entrypoints/interface",
   "./modules/engine",
 ]
-exclude = ["refs/core-rs"]
 resolver = "3"
 
 [workspace.package]

@@ -90,9 +90,10 @@ impl SessionRegistry {
 
 #[cfg(test)]
 mod tests {
+    use testresult::TestResult;
+
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
-    use testresult::TestResult;
 
     use crate::{
         base::connection::FramedStream,

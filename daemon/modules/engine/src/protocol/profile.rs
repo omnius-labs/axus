@@ -28,9 +28,10 @@ impl MessageCodec for ExchangeMessageCodec {
 #[cfg(test)]
 mod tests {
     use jiff::Timestamp;
+    use testresult::TestResult;
+
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
     use omnius_core_rocketpack::RocketPackBytesEncoder;
-    use testresult::TestResult;
 
     use crate::{
         generated::axus::profile::{ExchangeMessage, MAX_PROFILE_ID_LENGTH},

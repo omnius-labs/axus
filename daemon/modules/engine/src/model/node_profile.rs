@@ -1,6 +1,7 @@
 use std::{sync::OnceLock, time::Duration};
 
 use jiff::Timestamp;
+
 use omnius_core_base::error::OmniError as _;
 use omnius_core_omnikit::{
     generated::{
@@ -146,12 +147,13 @@ impl std::hash::Hash for NodeProfile {
 #[cfg(test)]
 mod tests {
     use jiff::Timestamp;
+    use testresult::TestResult;
+
     use omnius_core_omnikit::{
         generated::omni_hash::{OmniHash, OmniHashAlgorithmType},
         model::omni_addr::OmniAddr,
     };
     use omnius_core_rocketpack::RocketPackBytesEncoder;
-    use testresult::TestResult;
 
     use crate::{
         prelude::*,

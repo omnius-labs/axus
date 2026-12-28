@@ -1,6 +1,7 @@
 use std::{collections::HashSet, time::Duration};
 
 use jiff::Timestamp;
+
 use omnius_core_omnikit::generated::omni_sign::{OmniCert, OmniSignType, OmniSigner};
 
 use crate::{generated::axus::model as wire, model::ProfileId, prelude::*, result::Result};
@@ -254,11 +255,12 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use jiff::Timestamp;
+    use testresult::TestResult;
+
     use omnius_core_omnikit::generated::{
         omni_hash::{OmniHash, OmniHashAlgorithmType},
         omni_sign::{OmniSignType, OmniSigner},
     };
-    use testresult::TestResult;
 
     use crate::{generated::axus::model as wire, model::ProfileId, prelude::*};
 

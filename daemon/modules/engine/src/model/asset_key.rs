@@ -48,9 +48,10 @@ impl AssetKey {
 
 #[cfg(test)]
 mod tests {
+    use testresult::TestResult;
+
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
     use omnius_core_rocketpack::RocketPackBytesEncoder;
-    use testresult::TestResult;
 
     use crate::prelude::*;
 

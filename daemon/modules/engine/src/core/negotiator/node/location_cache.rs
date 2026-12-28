@@ -1,6 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use jiff::{SignedDuration, Timestamp};
+
 use omnius_core_base::clock::Clock;
 
 use crate::model::{AssetKey, NodeProfile};
@@ -121,9 +122,10 @@ impl LocationCache {
 
 #[cfg(test)]
 mod tests {
+    use testresult::TestResult;
+
     use omnius_core_base::clock::FakeClockUtc;
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
-    use testresult::TestResult;
 
     use crate::test_support::TestNodeProfile;
 

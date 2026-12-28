@@ -1,8 +1,9 @@
 use std::collections::VecDeque;
 
-use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
+
+use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 /// The next message that answers a request, in the order the requests arrived.
 /// The presence bitmap of a request always precedes the blocks of that request, so the requesting node
@@ -119,6 +120,7 @@ impl ServeQueue {
 #[cfg(test)]
 mod tests {
     use futures::FutureExt as _;
+
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
     use super::{ServeItem, ServeQueue};

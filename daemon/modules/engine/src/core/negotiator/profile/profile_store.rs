@@ -1,6 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use jiff::Timestamp;
+
 use omnius_core_base::clock::Clock;
 
 use crate::{
@@ -147,9 +148,10 @@ mod tests {
     use std::sync::Arc;
 
     use jiff::Timestamp;
-    use omnius_core_base::clock::{Clock as _, FakeClockUtc};
     use sqlx::Connection as _;
     use testresult::TestResult;
+
+    use omnius_core_base::clock::{Clock as _, FakeClockUtc};
 
     use crate::{model::ProfileDraft, prelude::*};
 

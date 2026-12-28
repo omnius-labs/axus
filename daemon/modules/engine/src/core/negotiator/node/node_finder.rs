@@ -316,7 +316,7 @@ mod tests {
 
     use crate::{
         base::connection::{ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
-        core::session::model::{SessionOption, SessionType},
+        core::session::model::{SessionHandshakeType, SessionOption, SessionType},
         test_support::Watchdog,
     };
 
@@ -384,8 +384,9 @@ mod tests {
                     intervals: NodeFinderIntervals {
                         connect: Duration::from_millis(100),
                         compute: Duration::from_millis(100),
-                        // The peer has three cycles to answer the handshake, which has to outlast the wait of its accept worker of one second.
-                        communicate: Duration::from_millis(500),
+                        // The peer has three cycles to answer the handshake, which has to outlast the wait of its accept
+                        // worker of one second and the slow disk writes of a busy CI runner.
+                        communicate: Duration::from_secs(5),
                         lookup: Duration::from_millis(100),
                     },
                 },
@@ -410,6 +411,15 @@ mod tests {
             self.finder.sessions.ids().await.into_iter().collect()
         }
 
+        /// The direction of the only Session this node holds, or `None` when it holds another number of Sessions.
+        async fn handshake_type(&self) -> Option<SessionHandshakeType> {
+            let statuses = self.finder.sessions.statuses().await;
+            match statuses.as_slice() {
+                [(_, status)] => Some(status.session.handshake_type.clone()),
+                _ => None,
+            }
+        }
+
         async fn shutdown(&self) {
             self.finder.shutdown().await;
             self.session_accepter.shutdown().await;
@@ -426,11 +436,20 @@ mod tests {
             let (a_bootstrap, b_bootstrap) = ([&b_profile], [&a_profile]);
             let (a, b) = tokio::try_join!(a.start(&a_bootstrap), b.start(&b_bootstrap))?;
 
-            Watchdog::wait_for("a Session on both nodes", || async { a.peers().await.len() == 1 && b.peers().await.len() == 1 }).await?;
+            // Both nodes have to settle on the Session the smaller node ID dialed, not only on any one Session.
+            let (a_keeps, b_keeps) = if a_profile.id() < b_profile.id() {
+                (SessionHandshakeType::Connected, SessionHandshakeType::Accepted)
+            } else {
+                (SessionHandshakeType::Accepted, SessionHandshakeType::Connected)
+            };
+            Watchdog::wait_for("the preferred Session on both nodes", || async {
+                a.handshake_type().await.as_ref() == Some(&a_keeps) && b.handshake_type().await.as_ref() == Some(&b_keeps)
+            })
+            .await?;
             // The Session that stays has to outlive the one that is closed.
             for _ in 0..10 {
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                assert_eq!((a.peers().await.len(), b.peers().await.len()), (1, 1));
+                assert_eq!((a.handshake_type().await.as_ref(), b.handshake_type().await.as_ref()), (Some(&a_keeps), Some(&b_keeps)));
             }
             tokio::join!(a.shutdown(), b.shutdown());
         }

@@ -43,11 +43,48 @@ impl KnownNode {
     }
 }
 
+/// The parsed profiles of the last read, dropped whenever the store is written.
+///
+/// A fetch that started before a write must not restore its result after the write invalidated the cache, so the cache
+/// records the generation that a fetch read and stores only the results of the same generation.
+#[derive(Default)]
+struct ProfileCache {
+    state: Mutex<ProfileCacheState>,
+}
+
+#[derive(Default)]
+struct ProfileCacheState {
+    generation: u64,
+    profiles: Option<Vec<KnownNode>>,
+}
+
+impl ProfileCache {
+    /// The cached profiles and the generation they belong to.
+    fn snapshot(&self) -> (u64, Option<Vec<KnownNode>>) {
+        let state = self.state.lock();
+        (state.generation, state.profiles.clone())
+    }
+
+    /// Keeps `profiles` unless a write invalidated the cache after the fetch read its generation.
+    fn store(&self, generation: u64, profiles: Vec<KnownNode>) {
+        let mut state = self.state.lock();
+        if state.generation == generation {
+            state.profiles = Some(profiles);
+        }
+    }
+
+    /// Drops the cached profiles and advances the generation so that fetches already in flight do not restore them.
+    fn invalidate(&self) {
+        let mut state = self.state.lock();
+        state.generation = state.generation.wrapping_add(1);
+        state.profiles = None;
+    }
+}
+
 pub struct NodeFinderRepo {
     db: Arc<SqlitePool>,
     clock: Arc<dyn Clock + Send + Sync>,
-    /// The parsed profiles of the last read, dropped whenever the store is written.
-    cache: Mutex<Option<Vec<KnownNode>>>,
+    cache: ProfileCache,
 }
 
 impl NodeFinderRepo {
@@ -71,7 +108,7 @@ impl NodeFinderRepo {
         Ok(Self {
             db,
             clock,
-            cache: Mutex::new(None),
+            cache: ProfileCache::default(),
         })
     }
 
@@ -102,8 +139,9 @@ CREATE TABLE IF NOT EXISTS node_profiles (
     ///
     /// The parsed profiles are kept until the next write, because every cycle reads them and verifying the signature again each time costs more than the query.
     pub async fn fetch_node_profiles(&self) -> Result<Vec<KnownNode>> {
-        if let Some(cache) = self.cache.lock().as_ref() {
-            return Ok(cache.clone());
+        let (generation, cached) = self.cache.snapshot();
+        if let Some(cached) = cached {
+            return Ok(cached);
         }
 
         let res: Vec<(String, i64, i64, i64)> = sqlx::query_as(
@@ -132,7 +170,7 @@ SELECT value, last_seen, fail_count, last_attempt
             })
             .collect();
 
-        *self.cache.lock() = Some(known.clone());
+        self.cache.store(generation, known.clone());
 
         Ok(known)
     }
@@ -175,7 +213,7 @@ ON CONFLICT (node_id) DO UPDATE SET
             query_builder.build().execute(self.db.as_ref()).await?;
         }
 
-        self.cache.lock().take();
+        self.cache.invalidate();
 
         Ok(())
     }
@@ -196,7 +234,7 @@ UPDATE node_profiles
         .execute(self.db.as_ref())
         .await?;
 
-        self.cache.lock().take();
+        self.cache.invalidate();
 
         Ok(())
     }
@@ -216,7 +254,7 @@ UPDATE node_profiles
         .execute(self.db.as_ref())
         .await?;
 
-        self.cache.lock().take();
+        self.cache.invalidate();
 
         Ok(())
     }
@@ -249,7 +287,7 @@ DELETE FROM node_profiles
             .execute(self.db.as_ref())
             .await?;
 
-            self.cache.lock().take();
+            self.cache.invalidate();
         }
 
         Ok(())
@@ -282,6 +320,32 @@ mod tests {
         let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
         let repo = NodeFinderRepo::new(dir.path().to_str().unwrap(), clock.clone()).await?;
         Ok((dir, clock, repo))
+    }
+
+    // Concurrency: a fetch that raced a write must not put its stale result back into the cache.
+    #[test]
+    fn a_fetch_that_raced_a_write_is_not_cached() -> TestResult {
+        use super::{KnownNode, ProfileCache};
+
+        let cache = ProfileCache::default();
+        let known = KnownNode {
+            profile: TestNodeProfile::random(vec![OmniAddr::new("test")]),
+            last_seen: 0,
+            fail_count: 0,
+            last_attempt: 0,
+        };
+
+        let (generation, cached) = cache.snapshot();
+        assert!(cached.is_none());
+        cache.store(generation, vec![known.clone()]);
+        assert_eq!(cache.snapshot().1, Some(vec![known.clone()]), "a fetch without a write is cached");
+
+        let (generation, cached) = cache.snapshot();
+        assert!(cached.is_some());
+        cache.invalidate();
+        cache.store(generation, vec![known]);
+        assert!(cache.snapshot().1.is_none(), "a fetch that raced a write does not restore the cache");
+        Ok(())
     }
 
     // Data loss: a write that is not durable is lost only in a power failure, so the test reads the settings of the connections.

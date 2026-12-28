@@ -1,5 +1,6 @@
-use omnius_core_rocketpack::{RocketPackBytesEncoder, RocketPackStruct as _};
 use std::{collections::HashMap, sync::Arc};
+
+use omnius_core_rocketpack::{RocketPackBytesEncoder, RocketPackStruct as _};
 
 use crate::{
     core::negotiator::node::{AnnounceLocation, NodeMessage},
@@ -53,19 +54,19 @@ impl AnnounceLocationsBudget {
 
 #[cfg(test)]
 mod tests {
-    use testresult::TestResult;
-
     use omnius_core_omnikit::{
         generated::omni_hash::{OmniHash, OmniHashAlgorithmType},
         model::omni_addr::OmniAddr,
     };
+    use testresult::TestResult;
 
-    use super::*;
     use crate::{
         model::NodeProfile,
         protocol::node::{MAX_FRAME_LENGTH, NodeMessageCodec},
         test_support::TestNodeProfile,
     };
+
+    use super::*;
 
     fn profile() -> Arc<NodeProfile> {
         Arc::new(TestNodeProfile::random(vec![OmniAddr::new("a".repeat(512)); NodeProfile::MAX_WIRE_ADDRS]))

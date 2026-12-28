@@ -4,10 +4,9 @@ use std::{
 };
 
 use async_trait::async_trait;
-use tokio::net::{TcpListener, TcpStream};
-
 use omnius_core_base::net::Reachable;
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
+use tokio::net::{TcpListener, TcpStream};
 
 use crate::{base::lifecycle::Shutdown, prelude::*};
 
@@ -137,10 +136,9 @@ impl Shutdown for UpnpPortMapping {
 
 #[cfg(test)]
 mod tests {
+    use omnius_core_omnikit::model::omni_addr::OmniAddr;
     use testresult::TestResult;
     use tokio::net::TcpStream;
-
-    use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use super::ConnectionTcpAccepterImpl;
 

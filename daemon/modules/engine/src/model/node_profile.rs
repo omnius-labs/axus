@@ -153,12 +153,13 @@ mod tests {
     use omnius_core_rocketpack::RocketPackBytesEncoder;
     use testresult::TestResult;
 
-    use super::NodeProfile;
     use crate::{
         prelude::*,
         protocol::{MessageCodec, NodeProfileCodec},
         test_support::TestNodeProfile,
     };
+
+    use super::NodeProfile;
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).unwrap()

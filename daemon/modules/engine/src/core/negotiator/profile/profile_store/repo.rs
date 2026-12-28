@@ -1,10 +1,9 @@
 use std::{path::Path, sync::Arc};
 
 use jiff::Timestamp;
-use sqlx::sqlite::SqlitePool;
-
 use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
+use sqlx::sqlite::SqlitePool;
 
 use crate::{
     model::{Profile, ProfileId},
@@ -404,11 +403,12 @@ mod tests {
     use omnius_core_rocketpack::RocketPackStruct as _;
     use testresult::TestResult;
 
-    use super::{FetchedProfileReplaceResult, ProfileReplaceResult, ProfileRepo};
     use crate::{
         model::{Profile, ProfileDraft, ProfileId},
         prelude::*,
     };
+
+    use super::{FetchedProfileReplaceResult, ProfileReplaceResult, ProfileRepo};
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).unwrap()

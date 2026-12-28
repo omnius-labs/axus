@@ -1,7 +1,8 @@
-pub use crate::generated::axus::model::AssetKey;
-use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 use std::cmp::Ordering;
 
+use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
+
+pub use crate::generated::axus::model::AssetKey;
 use crate::model::ProfileId;
 impl Ord for AssetKey {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -47,12 +48,13 @@ impl AssetKey {
 
 #[cfg(test)]
 mod tests {
+    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
     use omnius_core_rocketpack::RocketPackBytesEncoder;
     use testresult::TestResult;
 
-    use super::AssetKey;
     use crate::prelude::*;
-    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
+
+    use super::AssetKey;
 
     #[test]
     fn a_type_over_the_byte_limit_is_rejected() -> TestResult {

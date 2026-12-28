@@ -1,12 +1,11 @@
 use std::{collections::HashSet, sync::Arc};
 
+use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use tokio::{
     select,
     sync::mpsc,
     time::{Instant, MissedTickBehavior, interval, timeout},
 };
-
-use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     base::connection::{FramedRecvExt as _, FramedSendExt as _},

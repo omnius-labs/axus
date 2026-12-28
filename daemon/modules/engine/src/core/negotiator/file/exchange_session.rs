@@ -1,8 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tokio_util::sync::CancellationToken;
-
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
+use tokio_util::sync::CancellationToken;
 
 use crate::core::session::model::{Session, SessionHandshakeType};
 

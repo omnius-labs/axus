@@ -1,5 +1,6 @@
-use super::MessageCodec;
 use crate::{core::session::message as domain, generated::axus::session as wire, prelude::*};
+
+use super::MessageCodec;
 
 pub(crate) struct HelloMessageCodec;
 impl MessageCodec for HelloMessageCodec {

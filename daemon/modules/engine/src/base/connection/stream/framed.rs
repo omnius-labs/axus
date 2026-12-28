@@ -1,11 +1,10 @@
 use std::{sync::Arc, time::Duration};
 
+use omnius_core_omnikit::service::connection::codec::{FramedReceiver, FramedRecv, FramedSend, FramedSender};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::Mutex as TokioMutex,
 };
-
-use omnius_core_omnikit::service::connection::codec::{FramedReceiver, FramedRecv, FramedSend, FramedSender};
 
 #[derive(Clone)]
 pub struct FramedStream {

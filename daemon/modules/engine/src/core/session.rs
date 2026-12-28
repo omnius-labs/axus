@@ -8,7 +8,6 @@ pub use connector::*;
 
 #[cfg(test)]
 mod tests {
-    use crate::protocol::session::*;
     use std::{
         net::{IpAddr, SocketAddr},
         sync::Arc,
@@ -16,6 +15,16 @@ mod tests {
     };
 
     use async_trait::async_trait;
+    use omnius_core_base::{clock::ClockUtc, sleeper::FakeSleeper};
+    use omnius_core_omnikit::model::omni_addr::OmniAddr;
+    use omnius_core_omnikit::{
+        generated::{
+            omni_secure::{AuthType, ProfileMessage},
+            omni_sign::{OmniSignType, OmniSigner},
+        },
+        model::omni_secure::{CipherAlgorithmType, HashAlgorithmType, KeyDerivationAlgorithmType, KeyExchangeAlgorithmType},
+        service::connection::secure::{OmniSecureStream, OmniSecureStreamType},
+    };
     use parking_lot::Mutex;
     use rand::{
         SeedableRng as _,
@@ -31,17 +40,7 @@ mod tests {
     };
     use tokio_util::bytes::Bytes;
 
-    use omnius_core_base::{clock::ClockUtc, sleeper::FakeSleeper};
-    use omnius_core_omnikit::model::omni_addr::OmniAddr;
-    use omnius_core_omnikit::{
-        generated::{
-            omni_secure::{AuthType, ProfileMessage},
-            omni_sign::{OmniSignType, OmniSigner},
-        },
-        model::omni_secure::{CipherAlgorithmType, HashAlgorithmType, KeyDerivationAlgorithmType, KeyExchangeAlgorithmType},
-        service::connection::secure::{OmniSecureStream, OmniSecureStreamType},
-    };
-
+    use crate::protocol::session::*;
     use crate::{
         base::{
             connection::{

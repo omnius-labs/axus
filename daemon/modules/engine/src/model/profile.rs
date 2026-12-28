@@ -260,8 +260,9 @@ mod tests {
     };
     use testresult::TestResult;
 
-    use super::{Profile, ProfileDraft};
     use crate::{generated::axus::model as wire, model::ProfileId, prelude::*};
+
+    use super::{Profile, ProfileDraft};
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).unwrap()

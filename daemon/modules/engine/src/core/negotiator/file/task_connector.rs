@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use omnius_core_base::sleeper::Sleeper;
+use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use rand::seq::{IndexedRandom as _, SliceRandom as _};
 use tokio::select;
 use tracing::warn;
-
-use omnius_core_base::sleeper::Sleeper;
-use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     base::lifecycle::{Shutdown, TaskGroup},

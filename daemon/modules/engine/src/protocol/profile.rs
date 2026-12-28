@@ -1,5 +1,6 @@
-use super::MessageCodec;
 use crate::{generated::axus::profile as wire, model::Profile, prelude::*};
+
+use super::MessageCodec;
 
 /// The largest frame a ProfileExchanger message may be: the largest Profile plus the response envelope.
 pub const MAX_FRAME_LENGTH: usize = Profile::MAX_ENCODED_LENGTH + 256;

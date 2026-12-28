@@ -96,8 +96,9 @@ impl OutputPublication {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use testresult::TestResult;
+
+    use super::*;
 
     // Data loss: whatever is at the destination must survive the placement of an output.
     #[test]

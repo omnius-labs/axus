@@ -71,8 +71,6 @@ impl ExchangeHandshake {
 mod tests {
     use std::time::Duration;
 
-    use testresult::TestResult;
-
     use omnius_core_omnikit::{
         generated::{
             omni_hash::{OmniHash, OmniHashAlgorithmType},
@@ -80,6 +78,7 @@ mod tests {
         },
         model::omni_addr::OmniAddr,
     };
+    use testresult::TestResult;
 
     use crate::{
         base::connection::{FramedRecvExt as _, FramedSendExt as _, FramedStream},

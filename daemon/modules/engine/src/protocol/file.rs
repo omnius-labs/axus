@@ -1,5 +1,6 @@
-use super::MessageCodec;
 use crate::{generated::axus::file as wire, prelude::*};
+
+use super::MessageCodec;
 
 /// The largest frame a FileExchanger message may be: the largest block plus the hash and the tags a block message carries.
 pub const MAX_FRAME_LENGTH: usize = wire::MAX_BLOCK_LENGTH as usize + 256;

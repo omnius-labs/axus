@@ -2721,6 +2721,7 @@ name = "omnius-core-lint-style"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "glob",
  "proc-macro2",
  "serde",
  "syn 3.0.10",

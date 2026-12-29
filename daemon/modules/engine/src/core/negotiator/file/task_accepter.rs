@@ -5,12 +5,12 @@ use tokio::select;
 use tracing::warn;
 
 use crate::{
-    base::lifecycle::{Shutdown, TaskGroup},
-    core::session::{SessionAccepter, model::SessionType},
+    base::lifecycle::{Shutdown, task_group::TaskGroup},
+    core::session::{accepter::SessionAccepter, model::SessionType},
     prelude::*,
 };
 
-use super::*;
+use super::{exchange_context::ExchangeContext, exchange_handshake::ExchangeHandshake, exchange_session::ExchangeSession};
 
 /// Accepts the Sessions that peers dialed, and keeps the ones for the root hashes this node provides.
 pub struct TaskAccepter {

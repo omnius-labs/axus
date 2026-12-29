@@ -1,9 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{
-    core::negotiator::node::{Kadex, KnownNode},
-    model::NodeProfile,
-};
+use crate::model::NodeProfile;
+
+use super::{kadx::Kadex, node_finder_repo::KnownNode};
 
 /// Picks known nodes by their XOR distance to a target.
 pub struct RoutingTable;

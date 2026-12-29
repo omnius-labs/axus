@@ -2,6 +2,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
 use crc::{CRC_32_ISCSI, Crc};
 use tokio_util::bytes::Bytes;
 
+use omnius_core_rocketpack::RocketPackStruct;
+
 use crate::prelude::*;
 
 const CASTAGNOLI: Crc<u32> = Crc::<u32>::new(&CRC_32_ISCSI);

@@ -9,14 +9,13 @@ use crate::{
     prelude::*,
 };
 
-mod key;
-mod repo;
-
-pub(crate) use self::repo::FetchedProfileReplaceResult;
 use self::{
     key::ProfileKeyStore,
-    repo::{FetchedProfile, ProfileReplaceResult, ProfileRepo},
+    repo::{FetchedProfile, FetchedProfileReplaceResult, ProfileReplaceResult, ProfileRepo},
 };
+
+mod key;
+pub(super) mod repo;
 
 /// The display name of the Profile a fresh state directory starts with.
 const DEFAULT_PROFILE_NAME: &str = "Anonymous";

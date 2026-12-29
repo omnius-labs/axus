@@ -9,13 +9,13 @@ use omnius_core_base::sleeper::Sleeper;
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
-    base::lifecycle::{Shutdown, TaskGroup},
-    core::session::{SessionConnector, model::SessionType},
+    base::lifecycle::{Shutdown, task_group::TaskGroup},
+    core::session::{connector::SessionConnector, model::SessionType},
     model::{AssetKey, NodeProfile},
     prelude::*,
 };
 
-use super::*;
+use super::{exchange_context::ExchangeContext, exchange_handshake::ExchangeHandshake, exchange_session::ExchangeSession};
 
 /// Dials the nodes that hold the root hashes this node fetches or provides.
 pub struct TaskConnector {

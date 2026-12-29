@@ -13,12 +13,14 @@ use crate::{
     prelude::*,
 };
 
-use super::*;
+use self::{store::FilePublisherStore, task_encoder::TaskEncoder};
+
+use super::model::{published_file_record::PublishedFileRecord, published_uncommitted_file_record::PublishedUncommittedFileRecord};
+
 mod repo;
 mod store;
 mod task_encoder;
 mod util;
-use self::{store::FilePublisherStore, task_encoder::TaskEncoder};
 
 pub struct FilePublisher {
     store: Arc<FilePublisherStore>,

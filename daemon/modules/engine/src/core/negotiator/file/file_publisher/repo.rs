@@ -6,9 +6,14 @@ use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{base::storage::StoredTimestamp, core::negotiator::file::model::PublishedUncommittedFileRecordStatus};
-
-use super::*;
+use crate::{
+    base::storage::timestamp::StoredTimestamp,
+    core::negotiator::file::model::{
+        published_committed_file_record::{PublishedCommittedBlockRecord, PublishedCommittedFileRecord},
+        published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus},
+    },
+    prelude::*,
+};
 
 #[allow(unused)]
 pub struct FilePublisherRepo {
@@ -866,7 +871,9 @@ mod tests {
     use omnius_core_base::clock::{Clock, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
-    use crate::core::negotiator::file::model::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus};
+    use crate::core::negotiator::file::model::published_uncommitted_file_record::{
+        PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus,
+    };
 
     use super::FilePublisherRepo;
 

@@ -10,15 +10,19 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 use crate::{
     base::{
         lifecycle::Shutdown,
-        sync::{FnHandle, FnHub},
+        sync::fn_hub::{FnHandle, FnHub},
     },
-    core::session::{SessionAccepter, SessionConnector},
+    core::session::{accepter::SessionAccepter, connector::SessionConnector},
     model::{AssetKey, NodeProfile},
     prelude::*,
-    protocol::{MessageCodec, NodeProfileCodec},
+    protocol::{MessageCodec, node_profile::NodeProfileCodec},
 };
 
-use super::*;
+use super::{
+    dialed_peers::DialedPeers, location_cache::LocationCache, lookup_registry::LookupRegistry, node_finder_repo::NodeFinderRepo, node_profile_fetcher::NodeProfileFetcher,
+    session_registry::SessionRegistry, session_status::SessionStatus, task_accepter::TaskAccepter, task_communicator::TaskCommunicator, task_computer::TaskComputer,
+    task_connector::TaskConnector, task_lookup::TaskLookup, want_cache::WantCache,
+};
 
 #[allow(dead_code)]
 pub struct NodeFinder {
@@ -315,8 +319,14 @@ mod tests {
     };
 
     use crate::{
-        base::connection::{ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
-        core::session::model::{SessionHandshakeType, SessionOption, SessionType},
+        base::connection::tcp::{
+            accepter::ConnectionTcpAccepterImpl,
+            connector::{ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+        },
+        core::{
+            negotiator::node::node_profile_fetcher::NodeProfileFetcherImpl,
+            session::model::{SessionHandshakeType, SessionOption, SessionType},
+        },
         test_support::Watchdog,
     };
 

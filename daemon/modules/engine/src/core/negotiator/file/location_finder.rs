@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 
 use crate::{
-    base::sync::FnHandle,
-    core::negotiator::NodeFinder,
+    base::sync::fn_hub::FnHandle,
+    core::negotiator::node::node_finder::NodeFinder,
     model::{AssetKey, NodeProfile},
     prelude::*,
 };

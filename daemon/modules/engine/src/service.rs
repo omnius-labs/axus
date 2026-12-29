@@ -16,19 +16,37 @@ use omnius_core_base::{
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
+pub use crate::core::negotiator::node::node_finder::NodeFinderIntervals;
 use crate::{
     base::{
-        connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnector, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+        connection::tcp::{
+            accepter::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl},
+            connector::{ConnectionTcpConnector, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+        },
         lifecycle::Shutdown,
     },
     core::{
         identity::NodeIdentity,
         negotiator::{
-            FileExchanger, FileExchangerIntervals, FileExchangerOption, NodeFinder, NodeFinderLocationFinder, NodeFinderOption, NodeFinderProfileLocationFinder, NodeFinderRepo,
-            NodeProfileFetcherImpl, ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, ProfileStore,
+            file::{
+                file_exchanger::{FileExchanger, FileExchangerOption},
+                file_exchanger_intervals::FileExchangerIntervals,
+                location_finder::NodeFinderLocationFinder,
+            },
+            node::{
+                node_finder::{NodeFinder, NodeFinderOption},
+                node_finder_repo::NodeFinderRepo,
+                node_profile_fetcher::NodeProfileFetcherImpl,
+            },
+            profile::{
+                location_finder::NodeFinderProfileLocationFinder,
+                profile_exchanger::{ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption},
+                profile_store::ProfileStore,
+            },
         },
         session::{
-            SessionAccepter, SessionConnector,
+            accepter::SessionAccepter,
+            connector::SessionConnector,
             model::{SessionOption, SessionType},
         },
     },
@@ -311,8 +329,6 @@ impl AxusService {
     }
 }
 
-pub use crate::core::negotiator::NodeFinderIntervals;
-
 #[cfg(test)]
 mod tests {
     use std::{sync::Arc, time::Duration};
@@ -322,10 +338,10 @@ mod tests {
 
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
-    use crate::protocol::MessageCodec;
     use crate::{
-        core::negotiator::NodeFinderIntervals,
+        core::negotiator::node::node_finder::NodeFinderIntervals,
         model::{NodeProfile, Profile},
+        protocol::{MessageCodec as _, node_profile::NodeProfileCodec},
         test_support::Watchdog,
     };
 
@@ -356,7 +372,7 @@ mod tests {
         let service = AxusService::new(dir.path().join("state"), "127.0.0.1:0", dir.path(), option).await?;
         let profile = service.my_node_profile();
         assert_eq!(profile.addrs(), &addrs[..NodeProfile::MAX_WIRE_ADDRS]);
-        assert_eq!(crate::protocol::NodeProfileCodec::decode(&crate::protocol::NodeProfileCodec::encode(&profile)?)?, profile);
+        assert_eq!(NodeProfileCodec::decode(&NodeProfileCodec::encode(&profile)?)?, profile);
         service.shutdown().await;
         Ok(())
     }

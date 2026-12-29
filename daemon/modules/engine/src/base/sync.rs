@@ -1,3 +1,1 @@
-mod fn_hub;
-
-pub use fn_hub::*;
+pub(crate) mod fn_hub;

@@ -12,16 +12,22 @@ use tracing::{debug, warn};
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
-    base::lifecycle::{Shutdown, TaskGroup},
+    base::lifecycle::{Shutdown, task_group::TaskGroup},
     core::session::{
-        SessionConnector,
+        connector::SessionConnector,
         model::{SessionHandshakeType, SessionType},
     },
     model::NodeProfile,
     prelude::*,
 };
 
-use super::*;
+use super::{
+    dialed_peers::DialedPeers,
+    node_finder::NodeFinderOption,
+    node_finder_repo::{KnownNode, NodeFinderRepo},
+    session_registry::SessionRegistry,
+    session_status::SessionStatus,
+};
 
 pub struct TaskConnector {
     my_node_profile: Arc<Mutex<NodeProfile>>,
@@ -206,19 +212,32 @@ mod tests {
 
     use crate::{
         base::{
-            connection::{ConnectionTcpAccepterImpl, ConnectionTcpConnector, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+            connection::tcp::{
+                accepter::ConnectionTcpAccepterImpl,
+                connector::{ConnectionTcpConnector, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+            },
             lifecycle::Shutdown as _,
         },
-        core::session::{
-            SessionAccepter, SessionConnector,
-            model::{SessionOption, SessionType},
+        core::{
+            negotiator::node::{
+                dialed_peers::DialedPeers,
+                node_finder::{NodeFinderIntervals, NodeFinderOption},
+                node_finder_repo::NodeFinderRepo,
+                session_registry::SessionRegistry,
+                session_status::SessionStatus,
+            },
+            session::{
+                accepter::SessionAccepter,
+                connector::SessionConnector,
+                model::{SessionOption, SessionType},
+            },
         },
         model::NodeProfile,
         prelude::*,
         test_support::{TEST_WATCHDOG, TestNodeProfile},
     };
 
-    use super::{DialedPeers, NodeFinderIntervals, NodeFinderOption, NodeFinderRepo, SessionRegistry, SessionStatus, TaskConnector};
+    use super::TaskConnector;
 
     #[tokio::test]
     async fn connect_skips_own_node_profile() -> TestResult {

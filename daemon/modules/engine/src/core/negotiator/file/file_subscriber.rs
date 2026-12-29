@@ -9,14 +9,16 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{base::lifecycle::Shutdown, prelude::*};
 
-use super::*;
+use self::{output_publication::OutputPublication, store::FileSubscriberStore, task_decoder::TaskDecoder};
+
+use super::model::{subscribed_file_record::SubscribedFileRecord, write_block_result::WriteBlockResult};
+
 mod output_locks;
 mod output_publication;
 mod repo;
 mod store;
 mod task_decoder;
 mod util;
-use self::{output_publication::OutputPublication, store::FileSubscriberStore, task_decoder::TaskDecoder};
 
 pub struct FileSubscriber {
     store: Arc<FileSubscriberStore>,
@@ -108,9 +110,17 @@ mod tests {
         tsid::{TsidProvider, TsidProviderImpl},
     };
 
-    use crate::{base::lifecycle::Shutdown as _, core::negotiator::file::FilePublisher, prelude::*, test_support::TEST_WATCHDOG};
+    use crate::{
+        base::lifecycle::Shutdown as _,
+        core::negotiator::file::{
+            file_publisher::FilePublisher,
+            model::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus},
+        },
+        prelude::*,
+        test_support::TEST_WATCHDOG,
+    };
 
-    use super::{FileSubscriber, SubscribedFileRecord, SubscribedFileRecordStatus};
+    use super::FileSubscriber;
 
     const BLOCK_SIZE: u32 = 256;
 

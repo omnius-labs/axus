@@ -6,17 +6,17 @@ use tracing::warn;
 
 use crate::{
     base::{
-        connection::{FramedRecvExt as _, FramedSendExt as _},
-        lifecycle::{Shutdown, TaskGroup},
+        connection::stream::packet::{FramedRecvExt as _, FramedSendExt as _},
+        lifecycle::{Shutdown, task_group::TaskGroup},
     },
-    core::session::{SessionAccepter, model::SessionType},
+    core::session::{accepter::SessionAccepter, model::SessionType},
     generated::axus::profile::ExchangeMessage,
     model::ProfileId,
     prelude::*,
     protocol::profile::ExchangeMessageCodec,
 };
 
-use super::*;
+use super::{profile_exchanger::ProfileExchangerIntervals, profile_store::ProfileStore};
 
 /// Accepts the Sessions peers dialed for a Profile and runs one serve worker per Session.
 pub struct TaskAccepter {

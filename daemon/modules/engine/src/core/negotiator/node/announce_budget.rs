@@ -3,11 +3,12 @@ use std::{collections::HashMap, sync::Arc};
 use omnius_core_rocketpack::{RocketPackBytesEncoder, RocketPackStruct as _};
 
 use crate::{
-    core::negotiator::node::{AnnounceLocation, NodeMessage},
     generated::axus::node as wire,
     model::AssetKey,
-    protocol::{EncodedSize, MessageCodec, NodeProfileCodec},
+    protocol::{MessageCodec, encoded_size::EncodedSize, node_profile::NodeProfileCodec},
 };
+
+use super::message::{AnnounceLocation, NodeMessage};
 
 /// Narrows the locations of one advertisement to what fits in one frame.
 pub(crate) struct AnnounceLocationsBudget;

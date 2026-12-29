@@ -11,7 +11,7 @@ use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
 use crate::{base::lifecycle::Shutdown, prelude::*};
 
-use super::UpnpClient;
+use super::upnp_client::UpnpClient;
 
 #[async_trait]
 pub trait ConnectionTcpAccepter: Shutdown {

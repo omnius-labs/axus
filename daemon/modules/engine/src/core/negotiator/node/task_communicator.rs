@@ -14,22 +14,29 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
     base::{
-        connection::{FramedRecvExt as _, FramedSendExt as _},
-        lifecycle::{Shutdown, TaskGroup},
+        connection::stream::packet::{FramedRecvExt as _, FramedSendExt as _},
+        lifecycle::{Shutdown, task_group::TaskGroup},
     },
-    core::{
-        negotiator::node::{AnnounceLocation, NodeFinderVersion, NodeMessage},
-        session::{
-            SessionConnector,
-            model::{Session, SessionHandshakeType, SessionType},
-        },
+    core::session::{
+        connector::SessionConnector,
+        model::{Session, SessionHandshakeType, SessionType},
     },
     model::{AssetKey, NodeProfile},
     prelude::*,
     protocol::node::NodeMessageCodec,
 };
 
-use super::*;
+use super::{
+    announce_budget::AnnounceLocationsBudget,
+    location_cache::LocationCache,
+    lookup_registry::{LookupAnswer, LookupRegistry},
+    message::{AnnounceLocation, NodeFinderVersion, NodeMessage},
+    node_finder::NodeFinderOption,
+    node_finder_repo::NodeFinderRepo,
+    routing_table::RoutingTable,
+    session_registry::{Registration, SessionRegistry},
+    session_status::SessionStatus,
+};
 
 pub struct TaskCommunicator {
     my_node_profile: Arc<Mutex<NodeProfile>>,
@@ -459,8 +466,11 @@ mod tests {
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use crate::{
-        base::connection::FramedStream,
-        core::session::model::{Session, SessionHandshakeType, SessionType},
+        base::connection::stream::framed::FramedStream,
+        core::{
+            negotiator::node::{message::MAX_HOPS, node_finder::NodeFinderIntervals},
+            session::model::{Session, SessionHandshakeType, SessionType},
+        },
         model::{AssetKey, NodeProfile},
         protocol::node::MAX_FRAME_LENGTH,
         test_support::{TEST_WATCHDOG, TestNodeProfile, Watchdog},
@@ -547,7 +557,7 @@ mod tests {
     struct UnusedTcpConnector;
 
     #[async_trait::async_trait]
-    impl crate::base::connection::ConnectionTcpConnector for UnusedTcpConnector {
+    impl crate::base::connection::tcp::connector::ConnectionTcpConnector for UnusedTcpConnector {
         async fn connect(&self, _addr: &OmniAddr) -> Result<tokio::net::TcpStream> {
             Err(Error::new(ErrorKind::NotConnected).with_message("the test does not dial"))
         }

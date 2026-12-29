@@ -1,6 +1,9 @@
 use crate::model::{PublishedFile, PublishedFileStatus};
 
-use super::{PublishedCommittedFileRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus};
+use super::{
+    published_committed_file_record::PublishedCommittedFileRecord,
+    published_uncommitted_file_record::{PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus},
+};
 
 /// The stored state a publication ID resolves to.
 pub enum PublishedFileRecord {

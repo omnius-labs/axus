@@ -11,10 +11,16 @@ use omnius_core_omnikit::generated::omni_sign::OmniSigner;
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 use omnius_core_omnikit::service::connection::secure::{OmniSecureStream, OmniSecureStreamType};
 
-use crate::protocol::session::*;
 use crate::{
-    base::connection::{ConnectionTcpConnector, FramedRecvExt as _, FramedSendExt as _, FramedStream},
+    base::connection::{
+        stream::{
+            framed::FramedStream,
+            packet::{FramedRecvExt as _, FramedSendExt as _},
+        },
+        tcp::connector::ConnectionTcpConnector,
+    },
     prelude::*,
+    protocol::session::*,
 };
 
 use super::{

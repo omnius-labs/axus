@@ -1,5 +1,2 @@
-mod stream;
-mod tcp;
-
-pub use stream::*;
-pub use tcp::*;
+pub(crate) mod stream;
+pub(crate) mod tcp;

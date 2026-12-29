@@ -18,14 +18,20 @@ use omnius_core_base::{clock::Clock, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
-    base::storage::KeyValueRocksdbStorage,
+    base::storage::key_value_rocksdb_storage::KeyValueRocksdbStorage,
+    core::negotiator::file::model::{
+        published_committed_file_record::{PublishedCommittedBlockRecord, PublishedCommittedFileRecord},
+        published_file_record::PublishedFileRecord,
+        published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus},
+    },
     generated::axus::file::MAX_BLOCK_LENGTH,
     model::{AppendContentResult, PublishedFileRemoveResult},
+    prelude::*,
 };
 
 use super::{
     repo::{DUPLICATE_COMMITTED_FILE_MESSAGE, FilePublisherRepo},
-    *,
+    util,
 };
 
 pub struct FilePublisherStore {
@@ -588,7 +594,11 @@ mod tests {
     };
     use omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType;
 
-    use crate::test_support::{RecordingSleeper, TEST_WATCHDOG};
+    use crate::{
+        base::lifecycle::Shutdown as _,
+        core::negotiator::file::file_publisher::{FilePublisher, task_encoder::TaskEncoder},
+        test_support::{RecordingSleeper, TEST_WATCHDOG},
+    };
 
     use super::*;
 

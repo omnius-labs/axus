@@ -8,11 +8,12 @@ use omnius_core_base::clock::Clock;
 
 use crate::{
     base::{
-        connection::{FramedRecvExt as _, FramedSendExt as _},
+        connection::stream::packet::{FramedRecvExt as _, FramedSendExt as _},
         lifecycle::Shutdown,
     },
     core::session::{
-        SessionAccepter, SessionConnector,
+        accepter::SessionAccepter,
+        connector::SessionConnector,
         model::{Session, SessionType},
     },
     generated::axus::profile::ExchangeMessage,
@@ -21,7 +22,11 @@ use crate::{
     protocol::profile::ExchangeMessageCodec,
 };
 
-use super::*;
+use super::{
+    location_finder::ProfileLocationFinder,
+    profile_store::{ProfileStore, repo::FetchedProfileReplaceResult},
+    task_accepter::TaskAccepter,
+};
 
 #[derive(Debug, Clone)]
 pub struct ProfileExchangerOption {
@@ -233,11 +238,16 @@ mod tests {
     };
 
     use crate::{
-        base::connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+        base::connection::tcp::{
+            accepter::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl},
+            connector::{ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+        },
         core::{
             identity::NodeIdentity,
+            negotiator::profile::location_finder::FixedProfileLocationFinder,
             session::{
-                SessionAccepter, SessionConnector,
+                accepter::SessionAccepter,
+                connector::SessionConnector,
                 model::{SessionOption, SessionType},
             },
         },

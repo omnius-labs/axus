@@ -4,7 +4,7 @@ use tokio::sync::RwLock as TokioRwLock;
 
 use crate::core::session::model::SessionHandshakeType;
 
-use super::SessionStatus;
+use super::session_status::SessionStatus;
 
 /// 登録の結果。
 #[derive(Debug, PartialEq, Eq)]
@@ -96,7 +96,7 @@ mod tests {
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use crate::{
-        base::connection::FramedStream,
+        base::connection::stream::framed::FramedStream,
         core::session::model::{Session, SessionType},
     };
 

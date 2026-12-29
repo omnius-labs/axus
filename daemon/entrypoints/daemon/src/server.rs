@@ -19,13 +19,13 @@ use tower::ServiceExt as _;
 
 use omnius_axus_engine::{
     ErrorKind as EngineErrorKind,
-    model::{AppendContentResult, Publication, PublicationRemoveResult, PublicationStatus, SubscribedFile, SubscribedFileStatus},
+    model::{AppendContentResult, PublishedFile, PublishedFileRemoveResult, PublishedFileStatus, SubscribedFile, SubscribedFileStatus},
 };
 use omnius_axus_interface::{
     apis::{
         authentication as authentication_api,
         health::{GetHealthResponse, Health},
-        library as library_api, publications as publications_api, subscriptions as subscriptions_api,
+        library as library_api, published_files as published_files_api, subscribed_files as subscribed_files_api,
     },
     models,
 };
@@ -151,21 +151,21 @@ macro_rules! impl_from_api_error {
     };
 }
 
-impl_from_api_error!(publications_api::CreatePublicationResponse {
+impl_from_api_error!(published_files_api::CreatePublishedFileResponse {
     StatusCode::BAD_REQUEST => Status400_TheRequestIsMalformed,
     StatusCode::CONFLICT => Status409_TheRequestConflictsWithTheCurrentState,
     StatusCode::PAYLOAD_TOO_LARGE => Status413_TheContentIsOverTheDeclaredOrConfiguredSize,
     StatusCode::INSUFFICIENT_STORAGE => Status507_TheDestinationHasInsufficientSpace,
 });
-impl_from_api_error!(publications_api::ListPublicationsResponse {});
-impl_from_api_error!(publications_api::GetPublicationResponse {
+impl_from_api_error!(published_files_api::ListPublishedFilesResponse {});
+impl_from_api_error!(published_files_api::GetPublishedFileResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
 });
-impl_from_api_error!(publications_api::CancelPublicationResponse {
+impl_from_api_error!(published_files_api::CancelPublishedFileResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
     StatusCode::CONFLICT => Status409_TheRequestConflictsWithTheCurrentState,
 });
-impl_from_api_error!(publications_api::DeletePublicationResponse {
+impl_from_api_error!(published_files_api::DeletePublishedFileResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
     StatusCode::CONFLICT => Status409_TheRequestConflictsWithTheCurrentState,
 });
@@ -174,92 +174,89 @@ impl_from_api_error!(library_api::ListLibraryEntriesResponse {
     StatusCode::BAD_REQUEST => Status400_TheRequestIsMalformed,
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
 });
-impl_from_api_error!(subscriptions_api::CreateSubscriptionResponse {
+impl_from_api_error!(subscribed_files_api::CreateSubscribedFileResponse {
     StatusCode::BAD_REQUEST => Status400_TheRequestIsMalformed,
     StatusCode::CONFLICT => Status409_TheRequestConflictsWithTheCurrentState,
 });
-impl_from_api_error!(subscriptions_api::ListSubscriptionsResponse {});
-impl_from_api_error!(subscriptions_api::GetSubscriptionResponse {
+impl_from_api_error!(subscribed_files_api::ListSubscribedFilesResponse {});
+impl_from_api_error!(subscribed_files_api::GetSubscribedFileResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
 });
-impl_from_api_error!(subscriptions_api::CancelSubscriptionResponse {
+impl_from_api_error!(subscribed_files_api::CancelSubscribedFileResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
     StatusCode::CONFLICT => Status409_TheRequestConflictsWithTheCurrentState,
 });
-impl_from_api_error!(subscriptions_api::DeleteSubscriptionResponse {
+impl_from_api_error!(subscribed_files_api::DeleteSubscribedFileResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
     StatusCode::CONFLICT => Status409_TheRequestConflictsWithTheCurrentState,
 });
 
-struct PublicationModel;
+struct PublishedFileModel;
 
-impl PublicationModel {
-    fn from_engine(publication: Publication) -> models::Publication {
-        let status = match publication.status {
-            PublicationStatus::Receiving => models::PublicationStatus::Receiving,
-            PublicationStatus::Pending => models::PublicationStatus::Pending,
-            PublicationStatus::Processing => models::PublicationStatus::Processing,
-            PublicationStatus::Committed => models::PublicationStatus::Committed,
-            PublicationStatus::Failed => models::PublicationStatus::Failed,
-            PublicationStatus::Canceled => models::PublicationStatus::Canceled,
+impl PublishedFileModel {
+    fn from_engine(published_file: PublishedFile) -> models::PublishedFile {
+        let status = match published_file.status {
+            PublishedFileStatus::Receiving => models::PublishedFileStatus::Receiving,
+            PublishedFileStatus::Pending => models::PublishedFileStatus::Pending,
+            PublishedFileStatus::Processing => models::PublishedFileStatus::Processing,
+            PublishedFileStatus::Committed => models::PublishedFileStatus::Committed,
+            PublishedFileStatus::Failed => models::PublishedFileStatus::Failed,
+            PublishedFileStatus::Canceled => models::PublishedFileStatus::Canceled,
         };
-        let mut model = models::Publication::new(
-            publication.id,
-            publication.file_name,
-            publication.size,
-            publication.received_bytes,
+        let mut model = models::PublishedFile::new(
+            published_file.id,
+            published_file.file_name,
+            published_file.size,
+            published_file.received_bytes,
             status,
-            publication.created_at,
-            publication.updated_at,
+            published_file.created_at,
+            published_file.updated_at,
         );
-        model.root_hash = publication.root_hash.map(|hash| hash.to_string());
-        model.failed_reason = publication.failed_reason;
+        model.root_hash = published_file.root_hash.map(|hash| hash.to_string());
+        model.failed_reason = published_file.failed_reason;
         model
     }
 }
 
-struct SubscriptionModel;
+struct SubscribedFileModel;
 
-impl SubscriptionModel {
-    fn from_engine(subscription: SubscribedFile) -> models::Subscription {
-        let status = match subscription.status {
-            SubscribedFileStatus::Downloading => models::SubscriptionStatus::Downloading,
-            SubscribedFileStatus::Decoding => models::SubscriptionStatus::Decoding,
-            SubscribedFileStatus::Finalizing => models::SubscriptionStatus::Finalizing,
-            SubscribedFileStatus::Completed => models::SubscriptionStatus::Completed,
-            SubscribedFileStatus::Failed => models::SubscriptionStatus::Failed,
-            SubscribedFileStatus::Canceled => models::SubscriptionStatus::Canceled,
-            SubscribedFileStatus::Unknown => models::SubscriptionStatus::Failed,
+impl SubscribedFileModel {
+    fn from_engine(subscribed_file: SubscribedFile) -> models::SubscribedFile {
+        let status = match subscribed_file.status {
+            SubscribedFileStatus::Downloading => models::SubscribedFileStatus::Downloading,
+            SubscribedFileStatus::Decoding => models::SubscribedFileStatus::Decoding,
+            SubscribedFileStatus::Finalizing => models::SubscribedFileStatus::Finalizing,
+            SubscribedFileStatus::Completed => models::SubscribedFileStatus::Completed,
+            SubscribedFileStatus::Failed => models::SubscribedFileStatus::Failed,
+            SubscribedFileStatus::Canceled => models::SubscribedFileStatus::Canceled,
         };
-        let mut model = models::Subscription::new(
-            subscription.id,
-            subscription.root_hash.to_string(),
-            subscription.output_name,
+        let mut model = models::SubscribedFile::new(
+            subscribed_file.id,
+            subscribed_file.root_hash.to_string(),
+            subscribed_file.output_name,
             status,
-            i64::from(subscription.block_count_downloaded),
-            i64::from(subscription.block_count_total),
-            subscription.created_at,
-            subscription.updated_at,
+            i64::from(subscribed_file.block_count_downloaded),
+            i64::from(subscribed_file.block_count_total),
+            subscribed_file.created_at,
+            subscribed_file.updated_at,
         );
-        if subscription.rank != SubscribedFile::UNKNOWN_ROOT_RANK {
-            model.rank = Some(i64::from(subscription.rank));
-        }
-        model.failed_reason = subscription.failed_reason;
+        model.rank = subscribed_file.rank.map(i64::from);
+        model.failed_reason = subscribed_file.failed_reason;
         model
     }
 }
 
 #[allow(unused_variables)]
 #[async_trait]
-impl publications_api::Publications for ApiServer {
-    async fn create_publication(
+impl published_files_api::PublishedFiles for ApiServer {
+    async fn create_published_file(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        body: &models::CreatePublicationRequest,
-    ) -> std::result::Result<publications_api::CreatePublicationResponse, ()> {
-        let result: std::result::Result<models::Publication, ApiError> = async {
+        body: &models::CreatePublishedFileRequest,
+    ) -> std::result::Result<published_files_api::CreatePublishedFileResponse, ()> {
+        let result: std::result::Result<models::PublishedFile, ApiError> = async {
             let source = body.source.as_ref();
             if source.is_some_and(|source| source.kind == "library") {
                 let root_id = source
@@ -271,12 +268,12 @@ impl publications_api::Publications for ApiServer {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .ok_or_else(|| ApiError::invalid_request("the library file name is not UTF-8"))?;
-                let publication = self
+                let published_file = self
                     .state
                     .service()
-                    .create_library_publication(&path.to_string_lossy(), file_name, size, modified_at)
+                    .create_published_file_from_library(&path.to_string_lossy(), file_name, size, modified_at)
                     .await?;
-                return Ok(PublicationModel::from_engine(publication));
+                return Ok(PublishedFileModel::from_engine(published_file));
             }
             let file_name = body.file_name.as_deref().ok_or_else(|| ApiError::invalid_request("fileName is required"))?;
             let size = body.size.ok_or_else(|| ApiError::invalid_request("size is required"))?;
@@ -287,91 +284,91 @@ impl publications_api::Publications for ApiServer {
             if self.state.conf.api.max_upload_size > 0 && size > self.state.conf.api.max_upload_size {
                 return Err(ApiError::payload_too_large("the declared size is over api.max_upload_size"));
             }
-            let publication = self.state.service().create_publication(&self.state.uploads_dir(), file_name, size).await?;
-            Ok(PublicationModel::from_engine(publication))
+            let published_file = self.state.service().create_published_file(&self.state.uploads_dir(), file_name, size).await?;
+            Ok(PublishedFileModel::from_engine(published_file))
         }
         .await;
         Ok(match result {
-            Ok(publication) => publications_api::CreatePublicationResponse::Status202_ThePublicationIsReadyToReceiveContent(publication),
+            Ok(published_file) => published_files_api::CreatePublishedFileResponse::Status202_ThePublishedFileIsReadyToReceiveContent(published_file),
             Err(error) => error.into(),
         })
     }
 
-    async fn list_publications(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<publications_api::ListPublicationsResponse, ()> {
-        match self.state.service().list_publications().await {
-            Ok(publications) => Ok(publications_api::ListPublicationsResponse::Status200_KnownPublications(models::PublicationList::new(
-                publications.into_iter().map(PublicationModel::from_engine).collect(),
-            ))),
+    async fn list_published_files(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<published_files_api::ListPublishedFilesResponse, ()> {
+        match self.state.service().list_published_files().await {
+            Ok(published_files) => Ok(published_files_api::ListPublishedFilesResponse::Status200_KnownPublishedFiles(
+                models::PublishedFileList::new(published_files.into_iter().map(PublishedFileModel::from_engine).collect()),
+            )),
             Err(error) => Ok(ApiError::from(error).into()),
         }
     }
 
-    async fn get_publication(
+    async fn get_published_file(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::GetPublicationPathParams,
-    ) -> std::result::Result<publications_api::GetPublicationResponse, ()> {
-        match self.state.service().get_publication(&path_params.publication_id).await {
-            Ok(Some(publication)) => Ok(publications_api::GetPublicationResponse::Status200_PublicationState(PublicationModel::from_engine(
-                publication,
-            ))),
-            Ok(None) => Ok(ApiError::not_found("no such publication").into()),
+        path_params: &models::GetPublishedFilePathParams,
+    ) -> std::result::Result<published_files_api::GetPublishedFileResponse, ()> {
+        match self.state.service().get_published_file(&path_params.published_file_id).await {
+            Ok(Some(published_file)) => Ok(published_files_api::GetPublishedFileResponse::Status200_PublishedFileState(
+                PublishedFileModel::from_engine(published_file),
+            )),
+            Ok(None) => Ok(ApiError::not_found("no such published file").into()),
             Err(error) => Ok(ApiError::from(error).into()),
         }
     }
 
-    async fn cancel_publication(
+    async fn cancel_published_file(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::CancelPublicationPathParams,
-    ) -> std::result::Result<publications_api::CancelPublicationResponse, ()> {
-        let id = &path_params.publication_id;
+        path_params: &models::CancelPublishedFilePathParams,
+    ) -> std::result::Result<published_files_api::CancelPublishedFileResponse, ()> {
+        let id = &path_params.published_file_id;
         let result = async {
-            let Some(current) = self.state.service().get_publication(id).await? else {
-                return Err(ApiError::not_found("no such publication"));
+            let Some(current) = self.state.service().get_published_file(id).await? else {
+                return Err(ApiError::not_found("no such published file"));
             };
-            if matches!(current.status, PublicationStatus::Committed) {
-                return Err(ApiError::conflict("the publication is already committed"));
+            if matches!(current.status, PublishedFileStatus::Committed) {
+                return Err(ApiError::conflict("the published file is already committed"));
             }
-            self.state.service().cancel_publication(id).await?;
-            let updated = self.state.service().get_publication(id).await?.unwrap_or(current);
-            Ok(PublicationModel::from_engine(updated))
+            self.state.service().cancel_published_file(id).await?;
+            let updated = self.state.service().get_published_file(id).await?.unwrap_or(current);
+            Ok(PublishedFileModel::from_engine(updated))
         }
         .await;
         Ok(match result {
-            Ok(publication) => publications_api::CancelPublicationResponse::Status200_ThePublicationStateAfterTheRequest(publication),
+            Ok(published_file) => published_files_api::CancelPublishedFileResponse::Status200_ThePublishedFileStateAfterTheRequest(published_file),
             Err(error) => error.into(),
         })
     }
 
-    async fn delete_publication(
+    async fn delete_published_file(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::DeletePublicationPathParams,
-    ) -> std::result::Result<publications_api::DeletePublicationResponse, ()> {
-        match self.state.service().remove_publication(&path_params.publication_id).await {
-            Ok(PublicationRemoveResult::Removed) => Ok(publications_api::DeletePublicationResponse::Status204_ThePublicationIsGone),
-            Ok(PublicationRemoveResult::Active) => Ok(ApiError::conflict("cancel the publication first").into()),
-            Ok(PublicationRemoveResult::NotFound) => Ok(ApiError::not_found("no such publication").into()),
+        path_params: &models::DeletePublishedFilePathParams,
+    ) -> std::result::Result<published_files_api::DeletePublishedFileResponse, ()> {
+        match self.state.service().remove_published_file(&path_params.published_file_id).await {
+            Ok(PublishedFileRemoveResult::Removed) => Ok(published_files_api::DeletePublishedFileResponse::Status204_ThePublishedFileIsGone),
+            Ok(PublishedFileRemoveResult::Active) => Ok(ApiError::conflict("cancel the published file first").into()),
+            Ok(PublishedFileRemoveResult::NotFound) => Ok(ApiError::not_found("no such published file").into()),
             Err(error) => Ok(ApiError::from(error).into()),
         }
     }
 
-    async fn write_publication_content(
+    async fn write_published_file_content(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        header_params: &models::WritePublicationContentHeaderParams,
-        path_params: &models::WritePublicationContentPathParams,
+        header_params: &models::WritePublishedFileContentHeaderParams,
+        path_params: &models::WritePublishedFileContentPathParams,
         body: &Bytes,
-    ) -> std::result::Result<publications_api::WritePublicationContentResponse, ()> {
+    ) -> std::result::Result<published_files_api::WritePublishedFileContentResponse, ()> {
         Err(())
     }
 }
@@ -460,131 +457,131 @@ impl library_api::Library for ApiServer {
 
 #[allow(unused_variables)]
 #[async_trait]
-impl subscriptions_api::Subscriptions for ApiServer {
-    async fn create_subscription(
+impl subscribed_files_api::SubscribedFiles for ApiServer {
+    async fn create_subscribed_file(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        body: &models::CreateSubscriptionRequest,
-    ) -> std::result::Result<subscriptions_api::CreateSubscriptionResponse, ()> {
-        let result: std::result::Result<models::Subscription, ApiError> = async {
+        body: &models::CreateSubscribedFileRequest,
+    ) -> std::result::Result<subscribed_files_api::CreateSubscribedFileResponse, ()> {
+        let result: std::result::Result<models::SubscribedFile, ApiError> = async {
             FileName::validate(&body.file_name)?;
             let root_hash = OmniHash::from_str(&body.root_hash).map_err(|_| ApiError::invalid_request("the root hash is invalid"))?;
             let output_path = self.state.conf.storage.download_dir.join(&body.file_name);
             let output_path = output_path.to_str().ok_or_else(|| ApiError::invalid_request("the file name is not valid UTF-8"))?;
-            let id = self.state.service().subscribe(&root_hash, output_path).await?;
-            let subscription = self
+            let id = self.state.service().create_subscribed_file(&root_hash, output_path).await?;
+            let subscribed_file = self
                 .state
                 .service()
-                .find_subscription(&id)
+                .get_subscribed_file(&id)
                 .await?
-                .ok_or_else(|| ApiError::internal(&"the subscription disappeared"))?;
-            Ok(SubscriptionModel::from_engine(subscription))
+                .ok_or_else(|| ApiError::internal(&"the subscribed file disappeared"))?;
+            Ok(SubscribedFileModel::from_engine(subscribed_file))
         }
         .await;
         Ok(match result {
-            Ok(subscription) => subscriptions_api::CreateSubscriptionResponse::Status202_TheSubscriptionIsFetching(subscription),
+            Ok(subscribed_file) => subscribed_files_api::CreateSubscribedFileResponse::Status202_TheSubscribedFileIsFetching(subscribed_file),
             Err(error) => error.into(),
         })
     }
 
-    async fn list_subscriptions(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<subscriptions_api::ListSubscriptionsResponse, ()> {
-        match self.state.service().list_subscriptions().await {
-            Ok(subscriptions) => Ok(subscriptions_api::ListSubscriptionsResponse::Status200_KnownSubscriptions(models::SubscriptionList::new(
-                subscriptions.into_iter().map(SubscriptionModel::from_engine).collect(),
-            ))),
+    async fn list_subscribed_files(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<subscribed_files_api::ListSubscribedFilesResponse, ()> {
+        match self.state.service().list_subscribed_files().await {
+            Ok(subscribed_files) => Ok(subscribed_files_api::ListSubscribedFilesResponse::Status200_KnownSubscribedFiles(
+                models::SubscribedFileList::new(subscribed_files.into_iter().map(SubscribedFileModel::from_engine).collect()),
+            )),
             Err(error) => Ok(ApiError::from(error).into()),
         }
     }
 
-    async fn get_subscription(
+    async fn get_subscribed_file(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::GetSubscriptionPathParams,
-    ) -> std::result::Result<subscriptions_api::GetSubscriptionResponse, ()> {
-        match self.state.service().find_subscription(&path_params.subscription_id).await {
-            Ok(Some(subscription)) => Ok(subscriptions_api::GetSubscriptionResponse::Status200_SubscriptionState(SubscriptionModel::from_engine(
-                subscription,
-            ))),
-            Ok(None) => Ok(ApiError::not_found("no such subscription").into()),
+        path_params: &models::GetSubscribedFilePathParams,
+    ) -> std::result::Result<subscribed_files_api::GetSubscribedFileResponse, ()> {
+        match self.state.service().get_subscribed_file(&path_params.subscribed_file_id).await {
+            Ok(Some(subscribed_file)) => Ok(subscribed_files_api::GetSubscribedFileResponse::Status200_SubscribedFileState(
+                SubscribedFileModel::from_engine(subscribed_file),
+            )),
+            Ok(None) => Ok(ApiError::not_found("no such subscribed file").into()),
             Err(error) => Ok(ApiError::from(error).into()),
         }
     }
 
-    async fn cancel_subscription(
+    async fn cancel_subscribed_file(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::CancelSubscriptionPathParams,
-    ) -> std::result::Result<subscriptions_api::CancelSubscriptionResponse, ()> {
-        let id = &path_params.subscription_id;
+        path_params: &models::CancelSubscribedFilePathParams,
+    ) -> std::result::Result<subscribed_files_api::CancelSubscribedFileResponse, ()> {
+        let id = &path_params.subscribed_file_id;
         let result = async {
-            let Some(current) = self.state.service().find_subscription(id).await? else {
-                return Err(ApiError::not_found("no such subscription"));
+            let Some(current) = self.state.service().get_subscribed_file(id).await? else {
+                return Err(ApiError::not_found("no such subscribed file"));
             };
             if matches!(current.status, SubscribedFileStatus::Finalizing) {
-                return Err(ApiError::conflict("the subscription is finalizing"));
+                return Err(ApiError::conflict("the subscribed file is finalizing"));
             }
-            self.state.service().cancel_subscription(id).await?;
-            let updated = self.state.service().find_subscription(id).await?.unwrap_or(current);
-            Ok(SubscriptionModel::from_engine(updated))
+            self.state.service().cancel_subscribed_file(id).await?;
+            let updated = self.state.service().get_subscribed_file(id).await?.unwrap_or(current);
+            Ok(SubscribedFileModel::from_engine(updated))
         }
         .await;
         Ok(match result {
-            Ok(subscription) => subscriptions_api::CancelSubscriptionResponse::Status200_TheSubscriptionStateAfterTheRequest(subscription),
+            Ok(subscribed_file) => subscribed_files_api::CancelSubscribedFileResponse::Status200_TheSubscribedFileStateAfterTheRequest(subscribed_file),
             Err(error) => error.into(),
         })
     }
 
-    async fn delete_subscription(
+    async fn delete_subscribed_file(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::DeleteSubscriptionPathParams,
-        query_params: &models::DeleteSubscriptionQueryParams,
-    ) -> std::result::Result<subscriptions_api::DeleteSubscriptionResponse, ()> {
-        let id = &path_params.subscription_id;
+        path_params: &models::DeleteSubscribedFilePathParams,
+        query_params: &models::DeleteSubscribedFileQueryParams,
+    ) -> std::result::Result<subscribed_files_api::DeleteSubscribedFileResponse, ()> {
+        let id = &path_params.subscribed_file_id;
         let result = async {
-            let Some(current) = self.state.service().find_subscription(id).await? else {
-                return Err(ApiError::not_found("no such subscription"));
+            let Some(current) = self.state.service().get_subscribed_file(id).await? else {
+                return Err(ApiError::not_found("no such subscribed file"));
             };
             if matches!(
                 current.status,
                 SubscribedFileStatus::Downloading | SubscribedFileStatus::Decoding | SubscribedFileStatus::Finalizing
             ) {
-                return Err(ApiError::conflict("cancel the subscription first"));
+                return Err(ApiError::conflict("cancel the subscribed file first"));
             }
             if query_params.delete_output.unwrap_or(false) {
-                let path = current.output_path();
+                let path = current.output_path;
                 match tokio::fs::remove_file(&path).await {
                     Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => return Err(error.into()),
                 }
             }
-            self.state.service().remove_subscription(id).await?;
+            self.state.service().remove_subscribed_file(id).await?;
             Ok(())
         }
         .await;
         Ok(match result {
-            Ok(()) => subscriptions_api::DeleteSubscriptionResponse::Status204_TheSubscriptionIsGone,
+            Ok(()) => subscribed_files_api::DeleteSubscribedFileResponse::Status204_TheSubscribedFileIsGone,
             Err(error) => error.into(),
         })
     }
 
-    async fn get_subscription_content(
+    async fn get_subscribed_file_content(
         &self,
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        header_params: &models::GetSubscriptionContentHeaderParams,
-        path_params: &models::GetSubscriptionContentPathParams,
-    ) -> std::result::Result<subscriptions_api::GetSubscriptionContentResponse, ()> {
+        header_params: &models::GetSubscribedFileContentHeaderParams,
+        path_params: &models::GetSubscribedFileContentPathParams,
+    ) -> std::result::Result<subscribed_files_api::GetSubscribedFileContentResponse, ()> {
         Err(())
     }
 }
@@ -635,12 +632,12 @@ impl ApiServer {
             .route("/api/v1/setup", axum::routing::post(Self::setup))
             .route("/api/v1/auth/session", axum::routing::post(Self::login).delete(Self::logout))
             .route(
-                &format!("{CONTENT_PATH}/publications/{{publicationId}}/content"),
-                axum::routing::put(Self::put_publication_content).fallback_service(generated.clone()),
+                &format!("{CONTENT_PATH}/published-files/{{publishedFileId}}/content"),
+                axum::routing::put(Self::put_published_file_content).fallback_service(generated.clone()),
             )
             .route(
-                &format!("{CONTENT_PATH}/subscriptions/{{subscriptionId}}/content"),
-                axum::routing::get(Self::get_subscription_content).fallback_service(generated.clone()),
+                &format!("{CONTENT_PATH}/subscribed-files/{{subscribedFileId}}/content"),
+                axum::routing::get(Self::get_subscribed_file_content).fallback_service(generated.clone()),
             )
             .with_state(state.clone())
             .fallback_service(generated)
@@ -764,24 +761,24 @@ impl ApiServer {
         ApiError::not_found("no such API path")
     }
 
-    async fn put_publication_content(State(state): State<Arc<DaemonState>>, Path(id): Path<String>, headers: HeaderMap, request: Request) -> Response {
-        match Self::put_publication_content_inner(&state, &id, &headers, request).await {
-            Ok(publication) => (StatusCode::OK, Json(PublicationModel::from_engine(publication))).into_response(),
+    async fn put_published_file_content(State(state): State<Arc<DaemonState>>, Path(id): Path<String>, headers: HeaderMap, request: Request) -> Response {
+        match Self::put_published_file_content_inner(&state, &id, &headers, request).await {
+            Ok(published_file) => (StatusCode::OK, Json(PublishedFileModel::from_engine(published_file))).into_response(),
             Err(error) => error.into_response(),
         }
     }
 
-    async fn put_publication_content_inner(state: &DaemonState, id: &str, headers: &HeaderMap, request: Request) -> std::result::Result<Publication, ApiError> {
+    async fn put_published_file_content_inner(state: &DaemonState, id: &str, headers: &HeaderMap, request: Request) -> std::result::Result<PublishedFile, ApiError> {
         let range = headers
             .get("content-range")
             .and_then(|value| value.to_str().ok())
             .ok_or_else(|| ApiError::invalid_request("Content-Range is required"))?;
         let range = ContentRange::parse(range)?;
-        let Some(current) = state.service().get_publication(id).await? else {
-            return Err(ApiError::not_found("no such publication"));
+        let Some(current) = state.service().get_published_file(id).await? else {
+            return Err(ApiError::not_found("no such published file"));
         };
-        if current.status != PublicationStatus::Receiving {
-            return Err(ApiError::conflict("the publication is not receiving content"));
+        if current.status != PublishedFileStatus::Receiving {
+            return Err(ApiError::conflict("the published file is not receiving content"));
         }
 
         let mut offset = range.start;
@@ -796,7 +793,7 @@ impl ApiServer {
             if total > range.end - range.start + 1 {
                 return Err(ApiError::payload_too_large("the body is longer than Content-Range"));
             }
-            let result = state.service().append_publication_content(id, offset, chunk).await?;
+            let result = state.service().append_published_file_content(id, offset, chunk).await?;
             match result {
                 AppendContentResult::Accepted { received_bytes } => offset = received_bytes,
                 AppendContentResult::OffsetMismatch { received_bytes } => {
@@ -806,34 +803,34 @@ impl ApiServer {
                     return Err(ApiError::payload_too_large(format!("the content is over the declared size {size}")));
                 }
                 AppendContentResult::NotReceiving => {
-                    return Err(ApiError::conflict("the publication is not receiving content"));
+                    return Err(ApiError::conflict("the published file is not receiving content"));
                 }
             }
         }
         if total != range.end - range.start + 1 {
             return Err(ApiError::invalid_request("the body is shorter than Content-Range"));
         }
-        let Some(publication) = state.service().get_publication(id).await? else {
-            return Err(ApiError::not_found("no such publication"));
+        let Some(published_file) = state.service().get_published_file(id).await? else {
+            return Err(ApiError::not_found("no such published file"));
         };
-        Ok(publication)
+        Ok(published_file)
     }
 
-    async fn get_subscription_content(State(state): State<Arc<DaemonState>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-        match Self::get_subscription_content_inner(&state, &id, &headers).await {
+    async fn get_subscribed_file_content(State(state): State<Arc<DaemonState>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+        match Self::get_subscribed_file_content_inner(&state, &id, &headers).await {
             Ok(response) => response,
             Err(error) => error.into_response(),
         }
     }
 
-    async fn get_subscription_content_inner(state: &DaemonState, id: &str, headers: &HeaderMap) -> std::result::Result<Response, ApiError> {
-        let Some(subscription) = state.service().find_subscription(id).await? else {
-            return Err(ApiError::not_found("no such subscription"));
+    async fn get_subscribed_file_content_inner(state: &DaemonState, id: &str, headers: &HeaderMap) -> std::result::Result<Response, ApiError> {
+        let Some(subscribed_file) = state.service().get_subscribed_file(id).await? else {
+            return Err(ApiError::not_found("no such subscribed file"));
         };
-        if subscription.status != SubscribedFileStatus::Completed {
-            return Err(ApiError::conflict("the subscription is not completed"));
+        if subscribed_file.status != SubscribedFileStatus::Completed {
+            return Err(ApiError::conflict("the subscribed file is not completed"));
         }
-        let path = subscription.output_path();
+        let path = subscribed_file.output_path;
         let metadata = tokio::fs::metadata(&path).await?;
         let size = metadata.len();
         let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
@@ -842,7 +839,7 @@ impl ApiServer {
 
         let mut builder = Response::builder()
             .header(header::CONTENT_TYPE, "application/octet-stream")
-            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", subscription.output_name))
+            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", subscribed_file.output_name))
             .header("x-content-type-options", "nosniff")
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::ETAG, etag.clone());
@@ -1119,8 +1116,8 @@ mod tests {
             Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
         }
 
-        async fn create_publication(&self, name: &str, size: usize) -> TestResult<Value> {
-            let (status, value) = self.request_json("POST", "/api/v1/publications", &json!({"fileName": name, "size": size})).await?;
+        async fn create_published_file(&self, name: &str, size: usize) -> TestResult<Value> {
+            let (status, value) = self.request_json("POST", "/api/v1/published-files", &json!({"fileName": name, "size": size})).await?;
             assert_eq!(status, StatusCode::ACCEPTED, "{value}");
             Ok(value)
         }
@@ -1129,7 +1126,7 @@ mod tests {
             let end = offset + bytes.len() - 1;
             let request = Request::builder()
                 .method("PUT")
-                .uri(format!("/api/v1/publications/{id}/content"))
+                .uri(format!("/api/v1/published-files/{id}/content"))
                 .header("host", "localhost")
                 .header("content-range", format!("bytes {offset}-{end}/{total}"))
                 .body(Body::from(bytes.to_vec()))?;
@@ -1153,10 +1150,10 @@ mod tests {
     #[tokio::test]
     async fn an_offset_mismatch_reports_the_received_bytes() -> TestResult {
         let daemon = TestDaemon::start().await?;
-        let publication = daemon.create_publication("a.bin", 4).await?;
-        let id = publication["id"].as_str().unwrap();
-        assert_eq!(publication["status"], "Receiving");
-        assert_eq!(publication["receivedBytes"], 0);
+        let published_file = daemon.create_published_file("a.bin", 4).await?;
+        let id = published_file["id"].as_str().unwrap();
+        assert_eq!(published_file["status"], "Receiving");
+        assert_eq!(published_file["receivedBytes"], 0);
 
         let accepted = daemon.put_chunk(id, 0, b"ab", 4).await?;
         assert_eq!(accepted.status(), StatusCode::OK);
@@ -1179,24 +1176,24 @@ mod tests {
         let subscriber = TestDaemon::start_with(vec![publisher.state.service().my_node_profile().clone()], None, vec![]).await?;
         let content: Vec<u8> = (0..3 * 1024 * 1024 + 17).map(|i: u32| (i % 251) as u8).collect();
 
-        let publication = publisher.create_publication("movie.bin", content.len()).await?;
-        let id = publication["id"].as_str().unwrap();
+        let published_file = publisher.create_published_file("movie.bin", content.len()).await?;
+        let id = published_file["id"].as_str().unwrap();
         let chunk = 1024 * 1024;
         for offset in (0..content.len()).step_by(chunk) {
             let end = (offset + chunk).min(content.len());
             let response = publisher.put_chunk(id, offset, &content[offset..end], content.len()).await?;
             assert_eq!(response.status(), StatusCode::OK);
         }
-        let uri = format!("/api/v1/publications/{id}");
+        let uri = format!("/api/v1/published-files/{id}");
         let committed = publisher.wait_status(&uri, "Committed").await?;
         let root_hash = committed["rootHash"].as_str().unwrap();
 
-        let (status, subscription) = subscriber
-            .request_json("POST", "/api/v1/subscriptions", &json!({"rootHash": root_hash, "fileName": "movie.bin"}))
+        let (status, subscribed_file) = subscriber
+            .request_json("POST", "/api/v1/subscribed-files", &json!({"rootHash": root_hash, "fileName": "movie.bin"}))
             .await?;
-        assert_eq!(status, StatusCode::ACCEPTED, "{subscription}");
-        let id = subscription["id"].as_str().unwrap();
-        let uri = format!("/api/v1/subscriptions/{id}");
+        assert_eq!(status, StatusCode::ACCEPTED, "{subscribed_file}");
+        let id = subscribed_file["id"].as_str().unwrap();
+        let uri = format!("/api/v1/subscribed-files/{id}");
         subscriber.wait_status(&uri, "Completed").await?;
 
         let (status, downloaded) = subscriber.request("GET", &format!("{uri}/content"), Body::empty()).await?;
@@ -1230,7 +1227,7 @@ mod tests {
         let (status, value) = daemon.request_raw_json("GET", "/api/v1/setup/status", &json!({})).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(value["initialized"], false);
-        let (status, _) = daemon.request_raw_json("GET", "/api/v1/publications", &json!({})).await?;
+        let (status, _) = daemon.request_raw_json("GET", "/api/v1/published-files", &json!({})).await?;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         let (status, _) = daemon
             .request_raw_json("POST", "/api/v1/setup", &json!({"name": "owner", "password": "password123"}))
@@ -1269,7 +1266,7 @@ mod tests {
                 .body(Body::empty())
                 .unwrap()
         };
-        assert_eq!(daemon.send_raw(with_cookie("/api/v1/publications")).await?.status(), StatusCode::OK);
+        assert_eq!(daemon.send_raw(with_cookie("/api/v1/published-files")).await?.status(), StatusCode::OK);
         let logout = Request::builder()
             .method("DELETE")
             .uri("/api/v1/auth/session")
@@ -1278,7 +1275,7 @@ mod tests {
             .header(http::header::ORIGIN, "http://localhost")
             .body(Body::empty())?;
         assert_eq!(daemon.send_raw(logout).await?.status(), StatusCode::NO_CONTENT);
-        assert_eq!(daemon.send_raw(with_cookie("/api/v1/publications")).await?.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(daemon.send_raw(with_cookie("/api/v1/published-files")).await?.status(), StatusCode::UNAUTHORIZED);
         daemon.stop().await;
         Ok(())
     }
@@ -1290,7 +1287,7 @@ mod tests {
         let body = serde_json::to_vec(&json!({"fileName": "a.bin", "size": 1}))?;
         let request = Request::builder()
             .method("POST")
-            .uri("/api/v1/publications")
+            .uri("/api/v1/published-files")
             .header("host", "localhost")
             .header(http::header::COOKIE, &cookie)
             .header(http::header::ORIGIN, "http://evil.example")
@@ -1299,7 +1296,7 @@ mod tests {
         assert_eq!(daemon.send_raw(request).await?.status(), StatusCode::FORBIDDEN);
         let request = Request::builder()
             .method("POST")
-            .uri("/api/v1/publications")
+            .uri("/api/v1/published-files")
             .header("host", "localhost")
             .header(http::header::COOKIE, &cookie)
             .header(http::header::ORIGIN, "http://localhost")
@@ -1329,7 +1326,7 @@ mod tests {
         let token = value["token"].as_str().unwrap();
         let request = Request::builder()
             .method("GET")
-            .uri("/api/v1/publications")
+            .uri("/api/v1/published-files")
             .header("host", "localhost")
             .header(http::header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::empty())?;
@@ -1342,21 +1339,21 @@ mod tests {
     async fn an_upload_and_the_session_resume_after_a_restart() -> TestResult {
         let daemon = TestDaemon::start().await?;
         let content: Vec<u8> = (0..2 * 1024 * 1024 + 3).map(|i: u32| (i % 251) as u8).collect();
-        let publication = daemon.create_publication("resume.bin", content.len()).await?;
-        let id = publication["id"].as_str().unwrap().to_string();
+        let published_file = daemon.create_published_file("resume.bin", content.len()).await?;
+        let id = published_file["id"].as_str().unwrap().to_string();
         let split = content.len() / 2;
         assert_eq!(daemon.put_chunk(&id, 0, &content[..split], content.len()).await?.status(), StatusCode::OK);
 
         let (dir, conf, cookie) = daemon.stop_for_restart().await;
         let daemon = TestDaemon::restart(dir, conf, cookie).await?;
 
-        let (status, value) = daemon.get_json(&format!("/api/v1/publications/{id}")).await?;
+        let (status, value) = daemon.get_json(&format!("/api/v1/published-files/{id}")).await?;
         assert_eq!(status, StatusCode::OK, "the session must survive the restart: {value}");
         assert_eq!(value["receivedBytes"], split);
         assert_eq!(value["status"], "Receiving");
 
         assert_eq!(daemon.put_chunk(&id, split, &content[split..], content.len()).await?.status(), StatusCode::OK);
-        let committed = daemon.wait_status(&format!("/api/v1/publications/{id}"), "Committed").await?;
+        let committed = daemon.wait_status(&format!("/api/v1/published-files/{id}"), "Committed").await?;
         assert!(committed["rootHash"].is_string());
 
         daemon.stop().await;
@@ -1380,7 +1377,7 @@ mod tests {
         let (status, _) = daemon
             .request_json(
                 "POST",
-                "/api/v1/publications",
+                "/api/v1/published-files",
                 &json!({"source": {"kind": "library", "rootId": root_id, "path": "movie.bin"}}),
             )
             .await?;
@@ -1388,15 +1385,15 @@ mod tests {
         let (status, _) = daemon
             .request_json(
                 "POST",
-                "/api/v1/publications",
+                "/api/v1/published-files",
                 &json!({"source": {"kind": "library", "rootId": root_id, "path": "../movie.bin"}}),
             )
             .await?;
         assert_eq!(status, StatusCode::BAD_REQUEST);
 
-        let (_, list) = daemon.get_json("/api/v1/publications").await?;
-        let id = list["publications"][0]["id"].as_str().unwrap();
-        let committed = daemon.wait_status(&format!("/api/v1/publications/{id}"), "Committed").await?;
+        let (_, list) = daemon.get_json("/api/v1/published-files").await?;
+        let id = list["publishedFiles"][0]["id"].as_str().unwrap();
+        let committed = daemon.wait_status(&format!("/api/v1/published-files/{id}"), "Committed").await?;
         assert!(committed["rootHash"].is_string());
         daemon.stop().await;
         Ok(())

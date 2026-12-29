@@ -14,14 +14,14 @@ servers:
 tags:
     - name: Health
       description: Daemon liveness checks.
-    - name: Publications
+    - name: PublishedFiles
       description: Files this node sends into the network.
-    - name: Subscriptions
+    - name: SubscribedFiles
       description: Files this node fetches from the network.
     - name: Authentication
       description: The owner and the sessions that prove a login.
     - name: Library
-      description: Files on the daemon's host that a publication may read.
+      description: Files on the daemon's host that can be published.
 
 paths:
     /health:
@@ -43,48 +43,48 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
-    /publications:
+    /published-files:
         get:
             tags:
-                - Publications
-            summary: List publications
+                - PublishedFiles
+            summary: List published files
             description: |
-                One entry per committed file and one entry per publication
-                that is not committed, including failed and canceled ones.
-                Committing a root hash under a file name that already has a
-                committed file fails the publication.
-            operationId: listPublications
+                One entry per committed file and one entry per file that is not
+                committed, including failed and canceled ones. Committing a
+                root hash under a file name that already has a committed file
+                fails the entry.
+            operationId: listPublishedFiles
             responses:
                 "200":
-                    description: Known publications.
+                    description: Known published files.
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/PublicationList"
+                                $ref: "#/components/schemas/PublishedFileList"
                 "500":
                     $ref: "#/components/responses/InternalServerError"
         post:
             tags:
-                - Publications
-            summary: Declare a publication and start receiving its content
+                - PublishedFiles
+            summary: Declare a file to publish and start receiving its content
             description: |
-                The daemon answers with a publication in `Receiving` (or in
+                The daemon answers with a published file in `Receiving` (or in
                 `Pending` when the declared size is zero), and the client sends
                 the bytes to the content route.
-            operationId: createPublication
+            operationId: createPublishedFile
             requestBody:
                 required: true
                 content:
                     application/json:
                         schema:
-                            $ref: "#/components/schemas/CreatePublicationRequest"
+                            $ref: "#/components/schemas/CreatePublishedFileRequest"
             responses:
                 "202":
-                    description: The publication is ready to receive content.
+                    description: The published file is ready to receive content.
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/Publication"
+                                $ref: "#/components/schemas/PublishedFile"
                 "400":
                     $ref: "#/components/responses/BadRequest"
                 "409":
@@ -96,39 +96,39 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
-    /publications/{publicationId}:
+    /published-files/{publishedFileId}:
         get:
             tags:
-                - Publications
-            summary: Get a publication
-            operationId: getPublication
+                - PublishedFiles
+            summary: Get a published file
+            operationId: getPublishedFile
             parameters:
-                - $ref: "#/components/parameters/PublicationIdPath"
+                - $ref: "#/components/parameters/PublishedFileIdPath"
             responses:
                 "200":
-                    description: Publication state.
+                    description: Published file state.
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/Publication"
+                                $ref: "#/components/schemas/PublishedFile"
                 "404":
                     $ref: "#/components/responses/NotFound"
                 "500":
                     $ref: "#/components/responses/InternalServerError"
         delete:
             tags:
-                - Publications
-            summary: Remove a publication
+                - PublishedFiles
+            summary: Remove a published file
             description: |
-                Removes a terminal publication. Removing a committed
-                publication also removes the committed file. An active
-                publication must be canceled first.
-            operationId: deletePublication
+                Removes a terminal published file. Removing a committed
+                published file also removes the committed file. An active
+                published file must be canceled first.
+            operationId: deletePublishedFile
             parameters:
-                - $ref: "#/components/parameters/PublicationIdPath"
+                - $ref: "#/components/parameters/PublishedFileIdPath"
             responses:
                 "204":
-                    description: The publication is gone.
+                    description: The published file is gone.
                 "404":
                     $ref: "#/components/responses/NotFound"
                 "409":
@@ -136,24 +136,24 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
-    /publications/{publicationId}/cancel:
+    /published-files/{publishedFileId}/cancel:
         post:
             tags:
-                - Publications
-            summary: Cancel a publication
+                - PublishedFiles
+            summary: Cancel a published file
             description: |
-                Stops an active publication and leaves it in `Canceled`. A
-                terminal publication is returned unchanged.
-            operationId: cancelPublication
+                Stops an active published file and leaves it in `Canceled`. A
+                terminal published file is returned unchanged.
+            operationId: cancelPublishedFile
             parameters:
-                - $ref: "#/components/parameters/PublicationIdPath"
+                - $ref: "#/components/parameters/PublishedFileIdPath"
             responses:
                 "200":
-                    description: The publication state after the request.
+                    description: The published file state after the request.
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/Publication"
+                                $ref: "#/components/schemas/PublishedFile"
                 "404":
                     $ref: "#/components/responses/NotFound"
                 "409":
@@ -161,24 +161,24 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
-    /publications/{publicationId}/content:
+    /published-files/{publishedFileId}/content:
         put:
             tags:
-                - Publications
+                - PublishedFiles
             summary: Append content at the received offset
             description: |
                 Carries the bytes at the offset in `Content-Range` and returns
-                the publication with the new `receivedBytes`. A gap or an
+                the published file with the new `receivedBytes`. A gap or an
                 overlap returns `409` with the current `receivedBytes`.
-            operationId: writePublicationContent
+            operationId: writePublishedFileContent
             parameters:
-                - $ref: "#/components/parameters/PublicationIdPath"
+                - $ref: "#/components/parameters/PublishedFileIdPath"
                 - name: Content-Range
                   in: header
                   required: true
                   description: |
                       `bytes <start>-<end>/<size>` with a start equal to the
-                      publication's `receivedBytes`.
+                      published file's `receivedBytes`.
                   schema:
                       type: string
             requestBody:
@@ -194,7 +194,7 @@ paths:
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/Publication"
+                                $ref: "#/components/schemas/PublishedFile"
                 "400":
                     $ref: "#/components/responses/BadRequest"
                 "404":
@@ -208,39 +208,39 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
-    /subscriptions:
+    /subscribed-files:
         get:
             tags:
-                - Subscriptions
-            summary: List subscriptions
-            operationId: listSubscriptions
+                - SubscribedFiles
+            summary: List subscribed files
+            operationId: listSubscribedFiles
             responses:
                 "200":
-                    description: Known subscriptions.
+                    description: Known subscribed files.
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/SubscriptionList"
+                                $ref: "#/components/schemas/SubscribedFileList"
                 "500":
                     $ref: "#/components/responses/InternalServerError"
         post:
             tags:
-                - Subscriptions
+                - SubscribedFiles
             summary: Start fetching a file
-            operationId: createSubscription
+            operationId: createSubscribedFile
             requestBody:
                 required: true
                 content:
                     application/json:
                         schema:
-                            $ref: "#/components/schemas/CreateSubscriptionRequest"
+                            $ref: "#/components/schemas/CreateSubscribedFileRequest"
             responses:
                 "202":
-                    description: The subscription is fetching.
+                    description: The subscribed file is fetching.
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/Subscription"
+                                $ref: "#/components/schemas/SubscribedFile"
                 "400":
                     $ref: "#/components/responses/BadRequest"
                 "409":
@@ -248,36 +248,36 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
-    /subscriptions/{subscriptionId}:
+    /subscribed-files/{subscribedFileId}:
         get:
             tags:
-                - Subscriptions
-            summary: Get a subscription
-            operationId: getSubscription
+                - SubscribedFiles
+            summary: Get a subscribed file
+            operationId: getSubscribedFile
             parameters:
-                - $ref: "#/components/parameters/SubscriptionIdPath"
+                - $ref: "#/components/parameters/SubscribedFileIdPath"
             responses:
                 "200":
-                    description: Subscription state.
+                    description: Subscribed file state.
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/Subscription"
+                                $ref: "#/components/schemas/SubscribedFile"
                 "404":
                     $ref: "#/components/responses/NotFound"
                 "500":
                     $ref: "#/components/responses/InternalServerError"
         delete:
             tags:
-                - Subscriptions
-            summary: Remove a subscription
+                - SubscribedFiles
+            summary: Remove a subscribed file
             description: |
-                Removes a terminal subscription and leaves the placed output.
+                Removes a terminal subscribed file and leaves the placed output.
                 `deleteOutput=true` also deletes the output file. An active
-                subscription must be canceled first.
-            operationId: deleteSubscription
+                subscribed file must be canceled first.
+            operationId: deleteSubscribedFile
             parameters:
-                - $ref: "#/components/parameters/SubscriptionIdPath"
+                - $ref: "#/components/parameters/SubscribedFileIdPath"
                 - name: deleteOutput
                   in: query
                   required: false
@@ -286,7 +286,7 @@ paths:
                       default: false
             responses:
                 "204":
-                    description: The subscription is gone.
+                    description: The subscribed file is gone.
                 "404":
                     $ref: "#/components/responses/NotFound"
                 "409":
@@ -294,24 +294,24 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
-    /subscriptions/{subscriptionId}/cancel:
+    /subscribed-files/{subscribedFileId}/cancel:
         post:
             tags:
-                - Subscriptions
-            summary: Cancel a subscription
+                - SubscribedFiles
+            summary: Cancel a subscribed file
             description: |
-                Stops an active subscription and leaves it in `Canceled`. A
-                subscription in `Finalizing` cannot be canceled.
-            operationId: cancelSubscription
+                Stops an active subscribed file and leaves it in `Canceled`. A
+                subscribed file in `Finalizing` cannot be canceled.
+            operationId: cancelSubscribedFile
             parameters:
-                - $ref: "#/components/parameters/SubscriptionIdPath"
+                - $ref: "#/components/parameters/SubscribedFileIdPath"
             responses:
                 "200":
-                    description: The subscription state after the request.
+                    description: The subscribed file state after the request.
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/Subscription"
+                                $ref: "#/components/schemas/SubscribedFile"
                 "404":
                     $ref: "#/components/responses/NotFound"
                 "409":
@@ -319,17 +319,17 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
-    /subscriptions/{subscriptionId}/content:
+    /subscribed-files/{subscribedFileId}/content:
         get:
             tags:
-                - Subscriptions
+                - SubscribedFiles
             summary: Download the output
             description: |
                 Serves the output after `Completed` with `Range` and `ETag`.
                 The response is always an attachment.
-            operationId: getSubscriptionContent
+            operationId: getSubscribedFileContent
             parameters:
-                - $ref: "#/components/parameters/SubscriptionIdPath"
+                - $ref: "#/components/parameters/SubscribedFileIdPath"
                 - name: Range
                   in: header
                   required: false
@@ -504,14 +504,14 @@ components:
             required: true
             schema:
                 type: string
-        PublicationIdPath:
-            name: publicationId
+        PublishedFileIdPath:
+            name: publishedFileId
             in: path
             required: true
             schema:
                 type: string
-        SubscriptionIdPath:
-            name: subscriptionId
+        SubscribedFileIdPath:
+            name: subscribedFileId
             in: path
             required: true
             schema:
@@ -628,7 +628,7 @@ components:
                 token:
                     type: string
 
-        CreatePublicationRequest:
+        CreatePublishedFileRequest:
             type: object
             properties:
                 fileName:
@@ -639,9 +639,9 @@ components:
                     format: int64
                     description: The final size in bytes, required for an upload source.
                 source:
-                    $ref: "#/components/schemas/PublicationSource"
+                    $ref: "#/components/schemas/PublishedFileSource"
 
-        PublicationSource:
+        PublishedFileSource:
             type: object
             required:
                 - kind
@@ -706,7 +706,7 @@ components:
                     type: integer
                     format: int64
 
-        Publication:
+        PublishedFile:
             type: object
             required:
                 - id
@@ -728,7 +728,7 @@ components:
                     type: integer
                     format: int64
                 status:
-                    $ref: "#/components/schemas/PublicationStatus"
+                    $ref: "#/components/schemas/PublishedFileStatus"
                 rootHash:
                     type: string
                     description: Present when Committed.
@@ -742,17 +742,17 @@ components:
                     type: string
                     format: date-time
 
-        PublicationList:
+        PublishedFileList:
             type: object
             required:
-                - publications
+                - publishedFiles
             properties:
-                publications:
+                publishedFiles:
                     type: array
                     items:
-                        $ref: "#/components/schemas/Publication"
+                        $ref: "#/components/schemas/PublishedFile"
 
-        PublicationStatus:
+        PublishedFileStatus:
             type: string
             enum:
                 - Receiving
@@ -762,7 +762,7 @@ components:
                 - Failed
                 - Canceled
 
-        CreateSubscriptionRequest:
+        CreateSubscribedFileRequest:
             type: object
             required:
                 - rootHash
@@ -773,7 +773,7 @@ components:
                 fileName:
                     type: string
 
-        Subscription:
+        SubscribedFile:
             type: object
             required:
                 - id
@@ -792,7 +792,7 @@ components:
                 fileName:
                     type: string
                 status:
-                    $ref: "#/components/schemas/SubscriptionStatus"
+                    $ref: "#/components/schemas/SubscribedFileStatus"
                 rank:
                     type: integer
                     format: int64
@@ -813,17 +813,17 @@ components:
                     type: string
                     format: date-time
 
-        SubscriptionList:
+        SubscribedFileList:
             type: object
             required:
-                - subscriptions
+                - subscribedFiles
             properties:
-                subscriptions:
+                subscribedFiles:
                     type: array
                     items:
-                        $ref: "#/components/schemas/Subscription"
+                        $ref: "#/components/schemas/SubscribedFile"
 
-        SubscriptionStatus:
+        SubscribedFileStatus:
             type: string
             enum:
                 - Downloading

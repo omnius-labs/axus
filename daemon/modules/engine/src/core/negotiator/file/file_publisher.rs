@@ -7,15 +7,20 @@ use tokio_util::bytes::Bytes;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{base::lifecycle::Shutdown, prelude::*};
+use crate::{
+    base::lifecycle::Shutdown,
+    model::{AppendContentResult, PublishedFileRemoveResult},
+    prelude::*,
+};
 
-use super::*;
+use self::{store::FilePublisherStore, task_encoder::TaskEncoder};
+
+use super::model::{published_file_record::PublishedFileRecord, published_uncommitted_file_record::PublishedUncommittedFileRecord};
+
 mod repo;
 mod store;
 mod task_encoder;
 mod util;
-pub use self::store::{AppendContentResult, PublicationRemoveResult, PublicationView};
-use self::{store::FilePublisherStore, task_encoder::TaskEncoder};
 
 pub struct FilePublisher {
     store: Arc<FilePublisherStore>,
@@ -48,7 +53,7 @@ impl FilePublisher {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn create_publication(
+    pub async fn create_published_file(
         &self,
         staging_dir: &std::path::Path,
         file_name: &str,
@@ -56,13 +61,13 @@ impl FilePublisher {
         block_size: u32,
         attrs: Option<&str>,
         priority: i64,
-    ) -> Result<PublishedUncommittedFile> {
-        let file = self.store.create_publication(staging_dir, file_name, size, block_size, attrs, priority).await?;
+    ) -> Result<PublishedUncommittedFileRecord> {
+        let file = self.store.create_published_file(staging_dir, file_name, size, block_size, attrs, priority).await?;
         self.task_encoder.wake();
         Ok(file)
     }
 
-    pub async fn import_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64, block_size: u32) -> Result<PublishedUncommittedFile> {
+    pub async fn import_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64, block_size: u32) -> Result<PublishedUncommittedFileRecord> {
         let file = self.store.import_library(file_path, file_name, size, modified_at, block_size).await?;
         self.task_encoder.wake();
         Ok(file)
@@ -76,23 +81,23 @@ impl FilePublisher {
         Ok(result)
     }
 
-    pub async fn get_publication(&self, id: &str) -> Result<Option<PublicationView>> {
-        self.store.get_publication(id).await
+    pub async fn get_published_file(&self, id: &str) -> Result<Option<PublishedFileRecord>> {
+        self.store.get_published_file(id).await
     }
 
-    pub async fn list_publications(&self) -> Result<Vec<PublicationView>> {
-        self.store.list_publications().await
+    pub async fn list_published_files(&self) -> Result<Vec<PublishedFileRecord>> {
+        self.store.list_published_files().await
     }
 
-    pub async fn cancel_publication(&self, id: &str) -> Result<bool> {
+    pub async fn cancel_published_file(&self, id: &str) -> Result<bool> {
         self.task_encoder.cancel(id);
-        let changed = self.store.cancel_publication(id).await?;
+        let changed = self.store.cancel_published_file(id).await?;
         Ok(changed)
     }
 
-    pub async fn remove_publication(&self, id: &str) -> Result<PublicationRemoveResult> {
+    pub async fn remove_published_file(&self, id: &str) -> Result<PublishedFileRemoveResult> {
         self.task_encoder.cancel(id);
-        self.store.remove_publication(id).await
+        self.store.remove_published_file(id).await
     }
     pub async fn cancel(&self, id: &str) -> Result<()> {
         self.store.cancel(id).await?;

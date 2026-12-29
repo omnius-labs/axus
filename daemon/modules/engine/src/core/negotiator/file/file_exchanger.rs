@@ -7,16 +7,19 @@ use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 
 use crate::{
     base::lifecycle::Shutdown,
-    core::session::{SessionAccepter, SessionConnector},
+    core::session::{accepter::SessionAccepter, connector::SessionConnector},
     prelude::*,
 };
 
-use super::*;
+use super::{
+    exchange_context::ExchangeContext, file_exchanger_intervals::FileExchangerIntervals, file_publisher::FilePublisher, file_subscriber::FileSubscriber,
+    location_finder::LocationFinder, task_accepter::TaskAccepter, task_connector::TaskConnector, task_upkeep::TaskUpkeep,
+};
 
 #[derive(Debug, Clone)]
 pub struct FileExchangerOption {
     pub state_dir: PathBuf,
-    /// Sessions dialed for the root hashes of Downloading subscriptions.
+    /// Sessions dialed for the root hashes of Downloading subscribed files.
     pub max_connected_session_for_fetch_count: usize,
     /// Sessions dialed for the other provided root hashes.
     pub max_connected_session_for_serve_count: usize,
@@ -146,12 +149,30 @@ mod tests {
     };
 
     use crate::{
-        base::connection::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, TcpProxyOption, TcpProxyType},
+        base::connection::{
+            stream::packet::{FramedRecvExt as _, FramedSendExt as _},
+            tcp::{
+                accepter::{ConnectionTcpAccepter, ConnectionTcpAccepterImpl},
+                connector::{ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+            },
+        },
         core::{
             identity::NodeIdentity,
-            negotiator::{NodeFinder, NodeFinderIntervals, NodeFinderOption, NodeFinderRepo, NodeProfileFetcherImpl},
+            negotiator::{
+                file::{
+                    exchange_handshake::ExchangeHandshake,
+                    location_finder::{FixedLocationFinder, NodeFinderLocationFinder},
+                    model::subscribed_file_record::SubscribedFileRecordStatus,
+                },
+                node::{
+                    node_finder::{NodeFinder, NodeFinderIntervals, NodeFinderOption},
+                    node_finder_repo::NodeFinderRepo,
+                    node_profile_fetcher::NodeProfileFetcherImpl,
+                },
+            },
             session::{
-                SessionAccepter, SessionConnector,
+                accepter::SessionAccepter,
+                connector::SessionConnector,
                 model::{Session, SessionOption, SessionType},
             },
         },
@@ -198,15 +219,15 @@ mod tests {
         (0..len).map(|i| (i % 251) as u8).collect()
     }
 
-    fn status_name(status: &SubscribedFileStatus) -> &'static str {
+    fn status_name(status: &SubscribedFileRecordStatus) -> &'static str {
         match status {
-            SubscribedFileStatus::Unknown => "Unknown",
-            SubscribedFileStatus::Downloading => "Downloading",
-            SubscribedFileStatus::Decoding => "Decoding",
-            SubscribedFileStatus::Finalizing => "Finalizing",
-            SubscribedFileStatus::Completed => "Completed",
-            SubscribedFileStatus::Failed => "Failed",
-            SubscribedFileStatus::Canceled => "Canceled",
+            SubscribedFileRecordStatus::Unknown => "Unknown",
+            SubscribedFileRecordStatus::Downloading => "Downloading",
+            SubscribedFileRecordStatus::Decoding => "Decoding",
+            SubscribedFileRecordStatus::Finalizing => "Finalizing",
+            SubscribedFileRecordStatus::Completed => "Completed",
+            SubscribedFileRecordStatus::Failed => "Failed",
+            SubscribedFileRecordStatus::Canceled => "Canceled",
         }
     }
 
@@ -419,7 +440,7 @@ mod tests {
         async fn wait_completed(&self, id: &str) -> TestResult {
             let ctx = self.ctx().clone();
             Watchdog::wait_for_with_snapshot(
-                "the subscription completes",
+                "the subscribed file completes",
                 || {
                     let subscriber = ctx.file_subscriber.clone();
                     let id = id.to_string();
@@ -428,11 +449,11 @@ mod tests {
                             return false;
                         };
                         assert!(
-                            !matches!(file.status, SubscribedFileStatus::Failed | SubscribedFileStatus::Canceled),
-                            "the subscription ended without completing: {:?}",
+                            !matches!(file.status, SubscribedFileRecordStatus::Failed | SubscribedFileRecordStatus::Canceled),
+                            "the subscribed file ended without completing: {:?}",
                             file.failed_reason
                         );
-                        file.status == SubscribedFileStatus::Completed
+                        file.status == SubscribedFileRecordStatus::Completed
                     }
                 },
                 || {
@@ -751,7 +772,7 @@ mod tests {
         assert_eq!(subscriber.ctx().file_subscriber.read_provided_block(&root_hash, &root_hash).await?, None, "{case}");
 
         if violation {
-            // Another node still provides the file, and the subscription completes without the excluded one.
+            // Another node still provides the file, and the subscribed file completes without the excluded one.
             subscriber.knows(&[&peer.endpoint.profile, &publisher.endpoint.profile]);
             subscriber.wait_completed(&id).await?;
             assert_eq!(tokio::fs::read(&output).await?, content, "{case}");
@@ -767,7 +788,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_peer_that_breaks_the_protocol_or_stops_answering_is_excluded() -> TestResult {
-        // The last value is whether the peer violates the protocol. The subscription then completes from another node.
+        // The last value is whether the peer violates the protocol. The subscribed file then completes from another node.
         for (name, behavior, violation) in [
             ("a block that does not match its hash", Behavior::BadBlock, true),
             ("a block nobody requested", Behavior::UnrequestedBlock, true),
@@ -818,7 +839,7 @@ mod tests {
         assert_eq!(subscriber.ctx().registry.count_by_root_hash(&root_hash), 1);
         assert!(matches!(
             subscriber.ctx().file_subscriber.find_file(&id).await?.map(|file| file.status),
-            Some(SubscribedFileStatus::Downloading)
+            Some(SubscribedFileRecordStatus::Downloading)
         ));
 
         // The retraction keeps the silent peer from holding the blocks, so another peer serves them.

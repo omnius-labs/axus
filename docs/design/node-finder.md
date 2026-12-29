@@ -25,7 +25,7 @@ The implementation status and remaining work are consolidated in §7.
 NodeFinder handles the exchange of known nodes and the location information of nodes that advertise an AssetKey.
 A request is conveyed with only the AssetKey and does not carry the requester's NodeProfile, so NodeFinder returns only the nodes that advertise that AssetKey.
 Which assets to advertise is decided by the higher-level component.
-Because FileExchanger also advertises files being fetched, the location info of a file can include nodes that hold only some of the blocks (see [file-transfer.md](./file-transfer.md#subscriptions-are-advertised-as-locations-from-the-start)).
+Because FileExchanger also advertises files being fetched, the location info of a file can include nodes that hold only some of the blocks (see [file-transfer.md](./file-transfer.md#subscribed-files-are-advertised-as-locations-from-the-start)).
 NodeFinder does not interpret the content of an asset and returns only the AssetKey-to-NodeProfile mapping.
 FileExchanger uses this boundary, so lookup messages and file transfer messages are not mixed.
 

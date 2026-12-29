@@ -16,13 +16,23 @@ use tracing::warn;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 
 use crate::{
-    base::lifecycle::{Shutdown, TaskGroup},
-    core::negotiator::node::{LookupAnswer, LookupRegistry, NodeMessage, RoutingTable},
+    base::lifecycle::{Shutdown, task_group::TaskGroup},
     model::{AssetKey, NodeProfile},
     prelude::*,
 };
 
-use super::*;
+use super::{
+    location_cache::LocationCache,
+    lookup_registry::{LookupAnswer, LookupRegistry},
+    message::NodeMessage,
+    node_finder::NodeFinderOption,
+    node_finder_repo::NodeFinderRepo,
+    routing_table::RoutingTable,
+    session_registry::SessionRegistry,
+    session_status::SessionStatus,
+    task_communicator::TaskCommunicator,
+    want_cache::WantCache,
+};
 
 /// Finds the nodes that advertise an AssetKey by asking the known nodes closest to it.
 ///
@@ -256,7 +266,10 @@ mod tests {
     use jiff::Timestamp;
     use rand::SeedableRng as _;
     use testresult::TestResult;
-    use tokio::{net::TcpStream, sync::Mutex as TokioMutex};
+    use tokio::{
+        net::TcpStream,
+        sync::{Mutex as TokioMutex, mpsc},
+    };
 
     use omnius_core_base::{clock::FakeClockUtc, sleeper::SleeperImpl};
     use omnius_core_omnikit::{
@@ -265,8 +278,11 @@ mod tests {
     };
 
     use crate::{
-        base::connection::ConnectionTcpConnector,
-        core::session::{SessionConnector, model::SessionOption},
+        base::connection::tcp::connector::ConnectionTcpConnector,
+        core::{
+            negotiator::node::node_finder::NodeFinderIntervals,
+            session::{connector::SessionConnector, model::SessionOption},
+        },
         test_support::{TEST_WATCHDOG, TestNodeProfile},
     };
 

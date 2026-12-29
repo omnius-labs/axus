@@ -8,7 +8,7 @@ use sqlx::sqlite::SqlitePool;
 use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 
-use crate::{base::storage::StoredTimestamp, model::NodeProfile, prelude::*};
+use crate::{base::storage::timestamp::StoredTimestamp, model::NodeProfile, prelude::*};
 
 /// A node the store knows, with what the connection task needs to decide when to dial it again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,7 +309,7 @@ mod tests {
 
     use crate::{
         model::NodeProfile,
-        protocol::{MessageCodec as _, NodeProfileCodec},
+        protocol::{MessageCodec as _, node_profile::NodeProfileCodec},
         test_support::TestNodeProfile,
     };
 

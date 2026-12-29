@@ -28,12 +28,12 @@ export function LibraryPicker() {
     const publish = useMutation({
         mutationFn: async (path: string) =>
             unwrap(
-                await api.POST("/publications", { body: { source: { kind: "library", rootId, path } } }),
+                await api.POST("/published-files", { body: { source: { kind: "library", rootId, path } } }),
                 messages.library.publishFailed,
             ),
         onSuccess: async (created) => {
-            await queryClient.invalidateQueries({ queryKey: ["publications"] });
-            await navigate({ to: "/publications/$publicationId", params: { publicationId: created.id } });
+            await queryClient.invalidateQueries({ queryKey: ["publishedFiles"] });
+            await navigate({ to: "/published-files/$publishedFileId", params: { publishedFileId: created.id } });
         },
     });
     const parent = dir.split("/").slice(0, -1).join("/");

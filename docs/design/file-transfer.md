@@ -106,12 +106,12 @@ stateDiagram-v2
 Receiving, Pending, Processing, Canceled, and Failed are the states of an uncommitted file, and only Committed can be advertised to the network.
 Receiving means the row exists with a declared size and the content is still arriving; the encoder does not start until the received offset reaches the size.
 A declared size of 0 satisfies that condition at creation, so an empty upload moves to Pending without a content request.
-A publication that reads a library file starts at Pending, because its content is already present.
-Until the root hash is finalized, the import is an uncommitted file keyed by its publication ID; on commit the committed file carries the same ID and the root hash, so a process that failed midway is distinguished from a file that can be advertised.
+A published file that reads a library file starts at Pending, because its content is already present.
+Until the root hash is finalized, the import is an uncommitted file keyed by its published file ID; on commit the committed file carries the same ID and the root hash, so a process that failed midway is distinguished from a file that can be advertised.
 
-An uncommitted file's row disappears on commit, and `GET /publications/{id}` resolves the committed file by its ID ([storage.md §4.3](./storage.md#43-publishing-commit-and-reclamation)).
+An uncommitted file's row disappears on commit, and `GET /published-files/{id}` resolves the committed file by its ID ([storage.md §4.3](./storage.md#43-publishing-commit-and-reclamation)).
 On cancel the row stays as Canceled until it is removed, so the state and the reason remain readable.
-When a committed file with the same root hash and file name already exists, the commit fails with `AlreadyExists`, and the encoder marks the publication Failed; a commit of the same root hash under another file name adds a committed file that shares the blocks.
+When a committed file with the same root hash and file name already exists, the commit fails with `AlreadyExists`, and the encoder marks the published file Failed; a commit of the same root hash under another file name adds a committed file that shares the blocks.
 Only one active uncommitted file per path and file name can exist, where active means Receiving, Pending, or Processing.
 Importing a pair with an active file is rejected with `AlreadyExists`.
 A Failed or Canceled row does not take part in that uniqueness, so a re-import creates a new ID and the old row stays readable until it is removed.
@@ -144,35 +144,35 @@ stateDiagram-v2
 
 The hash set of the next rank obtained during decoding becomes the fetch target of the next Downloading.
 cancel turns Downloading and Decoding into Canceled, keeping the rows and the blocks.
-remove deletes the rows of subscriptions other than Finalizing, and when no subscription references the root hash anymore, also deletes the block rows and bodies.
+remove deletes the rows of subscribed files other than Finalizing, and when no subscribed file references the root hash anymore, also deletes the block rows and bodies.
 cancel and remove of Finalizing are rejected. cancel of Completed, Failed, and Canceled does not change state.
 
-Multiple subscriptions may reference the same root hash, and the block rows and bodies are shared per root hash.
-Saving a block updates the progress of all Downloading subscriptions that reference that root hash.
-If the next rank's blocks are already complete through another subscription, the next layer is decoded without waiting for reception.
+Multiple subscribed files may reference the same root hash, and the block rows and bodies are shared per root hash.
+Saving a block updates the progress of all Downloading subscribed files that reference that root hash.
+If the next rank's blocks are already complete through another subscribed file, the next layer is decoded without waiting for reception.
 
-The root hashes FileExchanger looks up peers for are limited to those of Downloading subscriptions.
-The range of subscriptions that provide blocks is handled by §5.1.
-Rank 0 is decoded into each subscription's temporary output.
-The temporary output is created in the same directory as the destination with a conventional name including the subscription ID. The daemon creates and deletes only files with this name.
+The root hashes FileExchanger looks up peers for are limited to those of Downloading subscribed files.
+The range of subscribed files that provide blocks is handled by §5.1.
+Rank 0 is decoded into each subscribed file's temporary output.
+The temporary output is created in the same directory as the destination with a conventional name including the subscribed file ID. The daemon creates and deletes only files with this name.
 A completed output file is treated as the user's file and is not deleted by remove.
 
 #### Output reservation and finalization
 
 subscribe fails when an existing entry, such as a file, directory, or symlink, exists at the destination and does not overwrite it.
-A name of the form `.<entry name>.axus-<subscription ID>.part` is the reserved name the daemon owns for temporary outputs and cannot be registered as a user file's final destination.
+A name of the form `.<entry name>.axus-<subscribed file ID>.part` is the reserved name the daemon owns for temporary outputs and cannot be registered as a user file's final destination.
 The reserved name is judged by the name string alone at registration, without distinguishing ASCII letter case, and rejected with an error distinguishable from existing entries.
-This is because registering subscription A's temporary output name as subscription B's final destination would make A, when it recreates its temporary output after B finishes, delete B's completed output.
+This is because registering subscribed file A's temporary output name as subscribed file B's final destination would make A, when it recreates its temporary output after B finishes, delete B's completed output.
 The rules for generating and judging the reserved name follow [storage.md §4.5](./storage.md#45-output-finalization-and-recovery).
-A subscription already using the same destination in Downloading, Decoding, or Finalizing is also rejected at start.
+A subscribed file already using the same destination in Downloading, Decoding, or Finalizing is also rejected at start.
 Subscribing to the same root hash at a different destination is allowed.
 Rejections at start other than the reserved name are early detection, and alternative representations differing only in letter case or Unicode normalization are not judged.
-A collision between alternative representations and an entry an external process created after the start are detected by the non-overwriting placement failing at finalization, turning the subscription Failed.
+A collision between alternative representations and an entry an external process created after the start are detected by the non-overwriting placement failing at finalization, turning the subscribed file Failed.
 
 Finishing the write into the temporary output is not yet Completed.
 The point where the Store persists the temporary output and records Finalizing in the DB is the start of finalization.
 Afterwards, the output is placed with a rename that does not replace an existing entry, the placement is persisted, and then Completed is recorded.
-After finalization starts, cancellation is not allowed through; the subscription advances to Completed, Failed, or Finalizing awaiting retry.
+After finalization starts, cancellation is not allowed through; the subscribed file advances to Completed, Failed, or Finalizing awaiting retry.
 
 At restart, whether placement happened is judged from the presence of the temporary output and the destination.
 The judgment rules, and the handling that keeps Finalizing and retries when the destination directory is unreachable, follow [storage.md §4.5](./storage.md#45-output-finalization-and-recovery).
@@ -182,8 +182,8 @@ In no case is an existing file at the destination overwritten or deleted.
 
 The state transitions advanced by the Task are written in one update whose condition includes the expected state before the transition.
 If no matching row exists, nothing is written, following the earlier state change.
-A failure record is also written with the same condition, so a cancelled subscription or publication is not overwritten with Failed.
-Registering a block row does not overwrite an existing row and does not roll back the progress of other subscriptions sharing the same root hash.
+A failure record is also written with the same condition, so a cancelled subscribed file or published file is not overwritten with Failed.
+Registering a block row does not overwrite an existing row and does not roll back the progress of other subscribed files sharing the same root hash.
 
 For block operations that cannot be guarded by a state condition alone, the following locks are used.
 
@@ -192,12 +192,12 @@ For block operations that cannot be guarded by a state condition alone, the foll
 | FilePublisherStore | If remove deletes the last reference after a commit is judged done, a committed file with no blocks results. If a commit runs while remove or the sweep is deleting bodies, a newly committed body gets deleted | mutex. Serializes commit, remove, and the sweep from the reference checks through the body operations and metadata updates. The recovery inside open also runs in the same mutex. Encoding itself runs outside the lock |
 | FileSubscriberStore | If a subscribe and a block save come in after remove or the sweep checks the last reference but before the block bodies are deleted, the bodies of blocks recorded as downloaded disappear | read-write lock. subscribe and block saves take read, remove and the sweep take write. Block receptions stay concurrent and only pause between remove and the sweep |
 
-The subscription destination is guarded by a DB unique constraint over in-progress subscription rows.
+The subscribed file destination is guarded by a DB unique constraint over in-progress subscribed file rows.
 The conditional update from Decoding to Finalizing is paired with the conditional update to Canceled that cancel/remove performs first.
 If Finalizing is recorded first, cancel/remove is rejected; if Canceled is recorded first, output placement does not start. The temporary output is deleted only after this update is finalized.
 When the result of the Finalizing DB commit is unknown, placement and temporary output deletion wait until the row is re-read and the state confirmed.
 The shared-block lock is not held throughout decoding and the file's synchronous writes.
-Because the temporary output name includes the subscription ID, a late-finishing Task or sweep never deletes another subscription's temporary output or output file.
+Because the temporary output name includes the subscribed file ID, a late-finishing Task or sweep never deletes another subscribed file's temporary output or output file.
 
 The order of rewrites across the two storages and the recovery of a state that ended midway are handled by [storage.md](./storage.md#4-logical-keys-and-migration).
 
@@ -209,12 +209,12 @@ FileExchanger's messages are defined as one RocketPack enum, and the field struc
 
 ### 5.1 Participating nodes and advertisement
 
-Blocks are provided by a publisher side holding committed files and a subscriber side holding a subscription in Downloading, Decoding, Finalizing, or Completed.
-The blocks of a root hash referenced only by Canceled and Failed subscriptions are not provided even if they remain in the Store.
+Blocks are provided by a publisher side holding committed files and a subscriber side holding a subscribed file in Downloading, Decoding, Finalizing, or Completed.
+The blocks of a root hash referenced only by Canceled and Failed subscribed files are not provided even if they remain in the Store.
 
 FileExchanger advertises its provided root hashes to NodeFinder by push and requests the same root hashes with want.
 NodeFinder returns the location to a node that sent a want, so even a node with all blocks must send a want to obtain the locations of nodes in the middle of fetching.
-A subscription is an advertisement target from before saving blocks.
+A subscribed file is an advertisement target from before saving blocks.
 Therefore, the nodes in a file's location info do not necessarily hold all blocks and may not hold any block.
 
 Both the publisher side and the subscriber side connect to the locations of their own root hashes.
@@ -230,8 +230,8 @@ When both sides dial the same node/root-hash pair, the Session established by th
 
 Connection slots are limited in two stages.
 An overall limit is placed on each of fetch dialing, serve dialing, and acceptance, and a further limit on the Sessions one root hash can use.
-Fetch dialing targets the root hashes of Downloading subscriptions; serve dialing targets the other provided root hashes.
-When the fetch dialing slots are insufficient, they are allocated from the subscriptions with the higher priority.
+Fetch dialing targets the root hashes of Downloading subscribed files; serve dialing targets the other provided root hashes.
+When the fetch dialing slots are insufficient, they are allocated from the subscribed files with the higher priority.
 
 ### 5.3 State messages and Session lifetime
 
@@ -307,7 +307,7 @@ import rejects a block size over 1 MiB, and FileExchanger's frame limit is based
 FileExchanger manages, per root hash, which block is requested from which Session in one place.
 The per-Session workers only send and receive and do not judge which block to request.
 
-Request targets are the un-fetched blocks of the current rank that the Store holds, shared between subscriptions referencing the same root hash.
+Request targets are the un-fetched blocks of the current rank that the Store holds, shared between subscribed files referencing the same root hash.
 A block is requested from one Session at a time, except for the last blocks of a root hash (see [tail duplication](#tail-duplication)).
 An assigned block is returned to unassigned on an absent bit of the presence bitmap, on a choke, when the Session closes, when the content hash does not match, and when its request exceeds the soft deadline, and is reassigned to another Session.
 Because the bitmap names the absent hashes of a whole request at once, one request releases every block that peer lacks.
@@ -461,25 +461,25 @@ A conditional update performs the judgment and the write in one SQLite statement
 Checking for cancellation immediately before the write cannot prevent an interruption between the check and the write and does not protect saves of blocks that are not cancellation targets.
 Serializing with a per-file lock requires managing a lock table, and cancel waits for the end of a long decode.
 
-#### Separate subscription cancel and remove
+#### Separate cancel and remove of a subscribed file
 
 **Decision**
-cancel turns a subscription that is fetching or decoding into Canceled, keeping the row and blocks.
+cancel turns a subscribed file that is fetching or decoding into Canceled, keeping the row and blocks.
 remove deletes rows other than Finalizing and deletes blocks that have lost their references.
 Both are rejected during finalization, and output files are not deletion targets.
 
 **Rationale**
-To keep a cancelled subscription as a record while still having a way to delete every row including Completed and Failed.
+To keep a cancelled subscribed file as a record while still having a way to delete every row including Completed and Failed.
 Limiting the block-deletion paths to the single remove lets the release conditions be checked in one place.
 
 **Rejected**
 Having cancel delete the rows leaves no record of the cancellation.
-Releasing blocks as soon as no in-progress subscription remains requires writing the release into each of the cancel, completion, and failure paths.
+Releasing blocks as soon as no in-progress subscribed file remains requires writing the release into each of the cancel, completion, and failure paths.
 
-#### Receive content into the publication row before encoding
+#### Receive content into the published file row before encoding
 
 **Decision**
-A publication that reads an upload is created with a declared size, stores its received offset on the row, and stays in Receiving until the received size reaches the declared size.
+A published file that reads an upload is created with a declared size, stores its received offset on the row, and stays in Receiving until the received size reaches the declared size.
 The encoder starts at Pending and reads the staged file.
 
 **Rationale**
@@ -493,7 +493,7 @@ Streaming the request body into the encoder removes the staged copy, but the enc
 #### Keep a canceled uncommitted file as a row until it is removed
 
 **Decision**
-The row of a committed uncommitted file is deleted, and the committed file carries the same publication ID, so the ID keeps resolving.
+The row of a committed uncommitted file is deleted, and the committed file carries the same published file ID, so the ID keeps resolving.
 A canceled uncommitted file stays as Canceled until remove deletes it.
 The publisher-side remove targets committed files and also removes Canceled and Failed rows.
 
@@ -502,21 +502,21 @@ Cancel and delete are separate operations on both API resources ([daemon-api.md 
 A terminal row also keeps the reason visible and lets the operator retry from the list.
 
 **Rejected**
-Deleting the row on cancel, which was the earlier design, makes `GET /publications/{id}` return `404` right after a cancel and breaks the mirror with subscriptions.
+Deleting the row on cancel, which was the earlier design, makes `GET /published-files/{id}` return `404` right after a cancel and breaks the mirror with subscribed files.
 Keeping a committed file as Completed keeps its row in the uncommitted table, so that table cannot use path and name uniqueness to reject a second import.
 
-#### Allow duplicate subscriptions to the same root hash
+#### Allow duplicate subscribed files to the same root hash
 
 **Decision**
-Multiple subscriptions may reference the same root hash.
+Multiple subscribed files may reference the same root hash.
 Block rows and bodies are shared per root hash.
 
 **Rationale**
 To keep the use of writing the same content to different paths.
-Sharing blocks lets a later subscription use the blocks that came together earlier without receiving them.
+Sharing blocks lets a later subscribed file use the blocks that came together earlier without receiving them.
 
 **Rejected**
-Rejecting a subscribe to a root hash with an in-progress subscription fixes the subscriptions a block save updates to one, but the same content cannot be written to multiple paths at the same time.
+Rejecting a subscribe to a root hash with an in-progress subscribed file fixes the subscribed files a block save updates to one, but the same content cannot be written to multiple paths at the same time.
 
 #### Delete block bodies in place on remove
 
@@ -525,7 +525,7 @@ remove deletes the last reference from the metadata and then, in the same lock, 
 When body deletion fails, the sweep reclaims the blocks as unreferenced.
 
 **Rationale**
-To release the capacity of a deleted subscription or publication without waiting for a restart.
+To release the capacity of a deleted subscribed file or published file without waiting for a restart.
 
 **Rejected**
 A design where remove deletes only metadata and reclaims block bodies only at startup recovery removes the need for the §4.3 lock, but the capacity is not released until the next startup.
@@ -533,11 +533,11 @@ A design where remove deletes only metadata and reclaims block bodies only at st
 #### Do not overwrite outputs, and do not cancel during finalization
 
 **Decision**
-Existing outputs and another in-progress subscription to the same destination are rejected, and Finalizing is recorded after the temporary output's decode finishes.
+Existing outputs and another in-progress subscribed file to the same destination are rejected, and Finalizing is recorded after the temporary output's decode finishes.
 cancel/remove are rejected until the non-overwriting placement, the placement persistence, and the Completed record finish.
 
 **Rationale**
-To protect a user's existing files and completed outputs while recovering a subscription that ended between the filesystem and DB finalization.
+To protect a user's existing files and completed outputs while recovering a subscribed file that ended between the filesystem and DB finalization.
 Not deleting the row during finalization lets the temporary output name and destination be derived from the row after a restart.
 
 **Rejected**
@@ -558,29 +558,29 @@ Excluding terminal rows from the per-path uniqueness is what lets both exist.
 Reusing the Failed row and temporary ID by returning it to Pending makes the reclamation of the old attempt's blocks race the new attempt, requiring a mechanism to reject re-import until reclamation finishes.
 Replacing the Failed row, which was the earlier design, loses the reason as soon as the next import starts and leaves the API with no terminal row.
 
-#### Subscriptions in the middle of fetching also provide blocks
+#### Subscribed files in the middle of fetching also provide blocks
 
 **Decision**
-In addition to the publisher side, a node with a subscription in any of Downloading, Decoding, Finalizing, and Completed provides blocks.
-The blocks of a root hash referenced only by Canceled and Failed subscriptions are not provided.
+In addition to the publisher side, a node with a subscribed file in any of Downloading, Decoding, Finalizing, and Completed provides blocks.
+The blocks of a root hash referenced only by Canceled and Failed subscribed files are not provided.
 
 **Rationale**
 The more nodes that fetch, the more providers exist, and a file whose publisher stopped can keep being fetched as long as a node holding blocks remains.
 Because the subscriber-side Store keeps blocks until remove, no extra storage is needed for providing.
 The cost is that the peer cannot be assumed to hold all blocks, and the presence bitmap and the rule for not asking for an absent rank again are needed (§5.4, §5.5).
 cancel is the operation of the user stopping the fetch, so it also stops providing and advertising.
-The way to stop providing for a completed subscription is remove.
+The way to stop providing for a completed subscribed file is remove.
 
 **Rejected**
 A design where only the publisher side provides is the simplest, but the providers are limited to the importing node.
-Adding only completed subscriptions always has providers holding all blocks, so no hold-state procedure is needed, but blocks cannot be passed between nodes fetching at the same time.
+Adding only completed subscribed files always has providers holding all blocks, so no hold-state procedure is needed, but blocks cannot be passed between nodes fetching at the same time.
 Providing as long as a row exists, including Canceled and Failed, keeps sending and advertising after cancel and makes remove the only way to stop.
 Stopping the provision at Completed reduces all-block providers exactly when they are completed.
 
-#### Subscriptions are advertised as locations from the start
+#### Subscribed files are advertised as locations from the start
 
 **Decision**
-The subscriptions that provide blocks (§5.1) advertise the root hash by push from the start, before saving any block.
+The subscribed files that provide blocks (§5.1) advertise the root hash by push from the start, before saving any block.
 Both the publisher side and the subscriber side request their own root hashes by want and connect to the obtained locations.
 NodeFinder's want does not carry the requester's NodeProfile.
 
@@ -750,7 +750,7 @@ Per-Session workers randomly choosing from un-fetched blocks share no state, but
 
 **Decision**
 An overall limit is placed on each of fetch dialing, serve dialing, and acceptance, and a limit on the Sessions one root hash can use.
-When the fetch dialing slots are insufficient, they are allocated from higher-priority subscriptions.
+When the fetch dialing slots are insufficient, they are allocated from higher-priority subscribed files.
 
 **Rationale**
 Because Sessions are established per node/root-hash pair, an overall limit alone lets one file consume all slots and stall other files' fetches.
@@ -842,7 +842,7 @@ Decide when adding transfer settings to the publish and subscribe REST API, or w
 ## 7. Current status and remaining work
 
 FilePublisher ingests a file, block-izes it, generates MerkleLayers, finalizes the root hash, commits, and reads out committed blocks.
-FileSubscriber starts a subscription, saves blocks, and decodes per rank, confirmed from publishing to decoding by engine-internal round-trip tests.
+FileSubscriber starts a subscribed file, saves blocks, and decodes per rank, confirmed from publishing to decoding by engine-internal round-trip tests.
 
 The publisher and subscriber sides are split into the §2 three layers, and the metadata and block-body rewrites are consolidated in the Store.
 Task state transitions and failure records are updated with a condition on the expected state, and the Store-internal locks control races between commit, remove, subscribe, and block saves.
@@ -853,7 +853,7 @@ The publisher side creates a Receiving row before its content, advances the rece
 A restart reconciles the received offset with the staged file, and the upload resumes.
 Importing to the same path and file name of a Failed file deletes the old row and creates a Pending row of a new temporary ID in one SQLite transaction.
 Even if the reclamation of the old attempt's blocks is delayed, the new attempt's blocks are not deleted.
-The subscriber side allows subscriptions to the same root hash and reflects shared-block progress into all Downloading subscriptions.
+The subscriber side allows subscribed files to the same root hash and reflects shared-block progress into all Downloading subscribed files.
 When the fetched blocks are complete, the next layer is decoded without waiting for reception, and only Downloading root hashes are returned as the peers to look up.
 A completed output file survives remove.
 
@@ -871,7 +871,7 @@ Tests confirm that a mismatched block leaves neither a block row nor a body.
 import rejects a block size over 1 MiB, and FileExchanger's frame limit is 1 MiB plus 256 bytes.
 The messages are the enum of [file.rpf](../../daemon/rpfs/file.rpf), and the element counts and the block length are checked at decode.
 
-Connection tasks dial the root hashes of Downloading subscriptions in the order of their priority, then the other provided root hashes, each with its own slots and a limit per root hash.
+Connection tasks dial the root hashes of Downloading subscribed files in the order of their priority, then the other provided root hashes, each with its own slots and a limit per root hash.
 The accepting side rejects a root hash it does not provide, an excluded node, and a root hash at its limit, and the dialing side keeps a rejected pair out of its candidates for a while.
 When both sides dial the same pair, the Session the smaller node ID dialed is kept, and the dialing side checks that the peer proved the key of the NodeProfile it looked up.
 Each Session has a worker that sends the status message every cycle and when a value changes, requests the blocks assigned to it, answers requests one block per frame, and applies the request deadline, the receive deadline, and the violation rules.

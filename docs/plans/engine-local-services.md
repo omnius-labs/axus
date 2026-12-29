@@ -95,7 +95,7 @@ The same configured root retains its ID after restart. Listing and source select
 ### Step 3. Constrain publication and subscription inputs
 
 **Locations to change**
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L598), [create_publication](../../daemon/modules/engine/src/service.rs#L205), [create_library_publication](../../daemon/modules/engine/src/service.rs#L214) and [subscribe](../../daemon/modules/engine/src/service.rs#L262). Update the publication and subscription services.
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L598), [create_published_file](../../daemon/modules/engine/src/service.rs#L205), [create_published_file_from_library](../../daemon/modules/engine/src/service.rs#L214) and [create_subscribed_file](../../daemon/modules/engine/src/service.rs#L262). Update the publication and subscription services.
 
 **What to do**
 Accept upload declarations or a root ID and relative Library path. Derive staging and output locations from configuration. Check the upload limit, including the unlimited setting, and the single-component name constraint. Keep HTTP chunk and header parsing in the interface. Migrate callers and remove raw path entry points. Test both the direct service and the router with a valid Library source, an escaping path and attempts to override the configured directories.

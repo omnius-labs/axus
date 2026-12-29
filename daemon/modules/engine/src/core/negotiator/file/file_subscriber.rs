@@ -9,14 +9,16 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{base::lifecycle::Shutdown, prelude::*};
 
-use super::*;
+use self::{output_publication::OutputPublication, store::FileSubscriberStore, task_decoder::TaskDecoder};
+
+use super::model::{subscribed_file_record::SubscribedFileRecord, write_block_result::WriteBlockResult};
+
 mod output_locks;
 mod output_publication;
 mod repo;
 mod store;
 mod task_decoder;
 mod util;
-use self::{output_publication::OutputPublication, store::FileSubscriberStore, task_decoder::TaskDecoder};
 
 pub struct FileSubscriber {
     store: Arc<FileSubscriberStore>,
@@ -64,11 +66,11 @@ impl FileSubscriber {
         }
         Ok(written.result)
     }
-    pub async fn find_file(&self, id: &str) -> Result<Option<SubscribedFile>> {
+    pub async fn find_file(&self, id: &str) -> Result<Option<SubscribedFileRecord>> {
         self.store.find_file(id).await
     }
 
-    pub async fn list_files(&self) -> Result<Vec<SubscribedFile>> {
+    pub async fn list_files(&self) -> Result<Vec<SubscribedFileRecord>> {
         self.store.list_files().await
     }
     pub async fn get_provided_root_hashes(&self) -> Result<Vec<OmniHash>> {
@@ -108,9 +110,17 @@ mod tests {
         tsid::{TsidProvider, TsidProviderImpl},
     };
 
-    use crate::{base::lifecycle::Shutdown as _, core::negotiator::file::FilePublisher, prelude::*, test_support::TEST_WATCHDOG};
+    use crate::{
+        base::lifecycle::Shutdown as _,
+        core::negotiator::file::{
+            file_publisher::FilePublisher,
+            model::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus},
+        },
+        prelude::*,
+        test_support::TEST_WATCHDOG,
+    };
 
-    use super::{FileSubscriber, SubscribedFile, SubscribedFileStatus};
+    use super::FileSubscriber;
 
     const BLOCK_SIZE: u32 = 256;
 
@@ -130,20 +140,20 @@ mod tests {
         Ok(())
     }
 
-    // Data corruption: subscriptions of one root hash share its blocks, and each output has to be whole. The store is read as above.
+    // Data corruption: subscribed files of one root hash share its blocks, and each output has to be whole. The store is read as above.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn duplicate_subscriptions_round_trip() -> TestResult {
+    async fn duplicate_subscribed_files_round_trip() -> TestResult {
         let content: Vec<u8> = (0..16 * 1024).map(|i| (i % 251) as u8).collect();
-        round_trip_with_subscriptions(&content, true).await?;
+        round_trip_with_subscribed_files(&content, true).await?;
         Ok(())
     }
 
     /// Publishes the content, restores it through the subscriber, and returns the highest rank seen on the way.
     async fn round_trip(content: &[u8]) -> TestResult<u32> {
-        round_trip_with_subscriptions(content, false).await
+        round_trip_with_subscribed_files(content, false).await
     }
 
-    async fn round_trip_with_subscriptions(content: &[u8], duplicate: bool) -> TestResult<u32> {
+    async fn round_trip_with_subscribed_files(content: &[u8], duplicate: bool) -> TestResult<u32> {
         let dir = tempfile::tempdir()?;
         let source_path = dir.path().join("source.bin");
         let output_path = dir.path().join("output.bin");
@@ -181,12 +191,12 @@ mod tests {
         tokio::time::timeout(TEST_WATCHDOG, async {
             loop {
                 let file = subscriber.store.find_file(&id).await?.unwrap();
-                if file.rank != SubscribedFile::UNKNOWN_ROOT_RANK {
+                if file.rank != SubscribedFileRecord::UNKNOWN_ROOT_RANK {
                     max_rank = max_rank.max(file.rank);
                 }
                 match file.status {
-                    SubscribedFileStatus::Completed => return Result::Ok(()),
-                    SubscribedFileStatus::Downloading => {
+                    SubscribedFileRecordStatus::Completed => return Result::Ok(()),
+                    SubscribedFileRecordStatus::Downloading => {
                         for block in subscriber.store.blocks(&root_hash, file.rank).await? {
                             if block.downloaded {
                                 continue;
@@ -195,7 +205,7 @@ mod tests {
                             subscriber.write_block(&root_hash, &block.block_hash, value).await?;
                         }
                     }
-                    SubscribedFileStatus::Decoding | SubscribedFileStatus::Finalizing => {}
+                    SubscribedFileRecordStatus::Decoding | SubscribedFileRecordStatus::Finalizing => {}
                     _ => return Err(Error::new(ErrorKind::UnexpectedError).with_message(format!("decode failed: {:?}", file.failed_reason))),
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -208,7 +218,7 @@ mod tests {
         if let Some(second_id) = second_id {
             wait_completed(&subscriber, &second_id).await?;
             assert_eq!(tokio::fs::read(&second_output).await?, content);
-            // All ranks are already cached: a later subscription needs no received blocks.
+            // All ranks are already cached: a later subscribed file needs no received blocks.
             let third_output = dir.path().join("third.bin");
             let third_id = subscriber.subscribe(&root_hash, third_output.to_str().unwrap(), None, 0).await?;
             wait_completed(&subscriber, &third_id).await?;
@@ -232,8 +242,8 @@ mod tests {
             loop {
                 let file = subscriber.store.find_file(id).await?.unwrap();
                 match file.status {
-                    SubscribedFileStatus::Completed => return Result::Ok(()),
-                    SubscribedFileStatus::Failed | SubscribedFileStatus::Canceled => {
+                    SubscribedFileRecordStatus::Completed => return Result::Ok(()),
+                    SubscribedFileRecordStatus::Failed | SubscribedFileRecordStatus::Canceled => {
                         return Err(Error::new(ErrorKind::UnexpectedError).with_message(format!("decode failed: {:?}", file.failed_reason)));
                     }
                     _ => tokio::time::sleep(Duration::from_millis(5)).await,

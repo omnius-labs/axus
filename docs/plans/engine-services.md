@@ -36,7 +36,7 @@ Keep the exchange algorithms, wire representations and storage implementations i
 
 [service.rs](../../daemon/modules/engine/src/service.rs#L43) owns both exchangers, the finder and the Profile store.
 Its [constructor](../../daemon/modules/engine/src/service.rs#L70) creates shared dependencies and workers, and its [operations](../../daemon/modules/engine/src/service.rs#L205) span unrelated features.
-[model.rs](../../daemon/modules/engine/src/model.rs#L7) exports an internal publication view. A caller must depend on a combined API even when using just one feature.
+[model.rs](../../daemon/modules/engine/src/model.rs#L7) defines the public file values, and stored records are converted at the service boundary. A caller must depend on a combined API even when using just one feature.
 
 ## 4. Change Approach
 
@@ -60,7 +60,7 @@ The Rust API changes for direct engine consumers. Migrate in-tree callers togeth
 
 | No. | Content | Depends on | Status |
 | --- | --- | --- | --- |
-| [1](#s-1) | Separate feature values from store views |  | not started |
+| [1](#s-1) | Separate feature values from store views |  | in progress |
 | [2](#s-2) | Extract engine construction and teardown |  | not started |
 | [3](#s-3) | Expose feature services | 1, 2 | not started |
 | [4](#s-4) | Migrate daemon and test callers | 3 | not started |
@@ -71,10 +71,10 @@ Run `cargo make test` in `daemon/` after each step. Keep the build green and upd
 ### Step 1. Separate feature values from store views
 
 **Locations to change**
-[model.rs](../../daemon/modules/engine/src/model.rs#L7), [service.rs](../../daemon/modules/engine/src/service.rs#L253) and [subscribed_file.rs](../../daemon/modules/engine/src/core/negotiator/file/model/subscribed_file.rs#L6).
+[model.rs](../../daemon/modules/engine/src/model.rs#L7), [service.rs](../../daemon/modules/engine/src/service.rs#L253) and [subscribed_file_record.rs](../../daemon/modules/engine/src/core/negotiator/file/model/subscribed_file_record.rs#L8).
 
 **What to do**
-Define public transfer values and outcomes in `model/`. Keep store projections private, convert at the service boundary and preserve direct use of FileRef and Profile message types. Extend the boundary lint with a failing re-export fixture.
+The public transfer values and outcomes are defined in `model/`, and the stored `*Record` types are converted at the service boundary. FileRef and Profile message types stay in direct use. What remains is to extend the boundary lint with a failing re-export fixture.
 
 **Completion criterion**
 Public callers can inspect status and byte counts without importing a store view. Model and codec tests pass.

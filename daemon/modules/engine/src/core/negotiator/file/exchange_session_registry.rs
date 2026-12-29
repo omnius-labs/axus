@@ -6,7 +6,7 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::core::session::model::SessionHandshakeType;
 
-use super::ExchangeSession;
+use super::exchange_session::ExchangeSession;
 
 /// The result of registering a Session.
 #[derive(Debug, PartialEq, Eq)]
@@ -96,11 +96,14 @@ mod tests {
     };
 
     use crate::{
-        base::connection::FramedStream,
-        core::session::model::{Session, SessionHandshakeType, SessionType},
+        base::connection::stream::framed::FramedStream,
+        core::{
+            negotiator::file::exchange_session::ExchangeSession,
+            session::model::{Session, SessionHandshakeType, SessionType},
+        },
     };
 
-    use super::{ExchangeSession, ExchangeSessionRegistry, Registration};
+    use super::{ExchangeSessionRegistry, Registration};
 
     const SMALL: &[u8] = &[1];
     const LARGE: &[u8] = &[2];

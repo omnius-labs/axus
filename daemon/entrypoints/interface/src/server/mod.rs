@@ -24,8 +24,8 @@ where
     A: apis::authentication::Authentication<E>
         + apis::health::Health<E>
         + apis::library::Library<E>
-        + apis::publications::Publications<E>
-        + apis::subscriptions::Subscriptions<E>
+        + apis::published_files::PublishedFiles<E>
+        + apis::subscribed_files::SubscribedFiles<E>
         + Send
         + Sync
         + 'static,
@@ -37,22 +37,22 @@ where
         .route("/api/v1/health", get(get_health::<I, A, E>))
         .route("/api/v1/library/roots", get(list_library_roots::<I, A, E>))
         .route("/api/v1/library/roots/{root_id}/entries", get(list_library_entries::<I, A, E>))
-        .route("/api/v1/publications", get(list_publications::<I, A, E>).post(create_publication::<I, A, E>))
+        .route("/api/v1/published-files", get(list_published_files::<I, A, E>).post(create_published_file::<I, A, E>))
         .route(
-            "/api/v1/publications/{publication_id}",
-            delete(delete_publication::<I, A, E>).get(get_publication::<I, A, E>),
+            "/api/v1/published-files/{published_file_id}",
+            delete(delete_published_file::<I, A, E>).get(get_published_file::<I, A, E>),
         )
-        .route("/api/v1/publications/{publication_id}/cancel", post(cancel_publication::<I, A, E>))
-        .route("/api/v1/publications/{publication_id}/content", put(write_publication_content::<I, A, E>))
+        .route("/api/v1/published-files/{published_file_id}/cancel", post(cancel_published_file::<I, A, E>))
+        .route("/api/v1/published-files/{published_file_id}/content", put(write_published_file_content::<I, A, E>))
         .route("/api/v1/setup", post(create_owner::<I, A, E>))
         .route("/api/v1/setup/status", get(get_setup_status::<I, A, E>))
-        .route("/api/v1/subscriptions", get(list_subscriptions::<I, A, E>).post(create_subscription::<I, A, E>))
+        .route("/api/v1/subscribed-files", get(list_subscribed_files::<I, A, E>).post(create_subscribed_file::<I, A, E>))
         .route(
-            "/api/v1/subscriptions/{subscription_id}",
-            delete(delete_subscription::<I, A, E>).get(get_subscription::<I, A, E>),
+            "/api/v1/subscribed-files/{subscribed_file_id}",
+            delete(delete_subscribed_file::<I, A, E>).get(get_subscribed_file::<I, A, E>),
         )
-        .route("/api/v1/subscriptions/{subscription_id}/cancel", post(cancel_subscription::<I, A, E>))
-        .route("/api/v1/subscriptions/{subscription_id}/content", get(get_subscription_content::<I, A, E>))
+        .route("/api/v1/subscribed-files/{subscribed_file_id}/cancel", post(cancel_subscribed_file::<I, A, E>))
+        .route("/api/v1/subscribed-files/{subscribed_file_id}/content", get(get_subscribed_file_content::<I, A, E>))
         .with_state(api_impl)
 }
 
@@ -746,27 +746,27 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn cancel_publication_validation(path_params: models::CancelPublicationPathParams) -> std::result::Result<(models::CancelPublicationPathParams,), ValidationErrors> {
+fn cancel_published_file_validation(path_params: models::CancelPublishedFilePathParams) -> std::result::Result<(models::CancelPublishedFilePathParams,), ValidationErrors> {
     path_params.validate()?;
 
     Ok((path_params,))
 }
-/// CancelPublication - POST /api/v1/publications/{publicationId}/cancel
+/// CancelPublishedFile - POST /api/v1/published-files/{publishedFileId}/cancel
 #[tracing::instrument(skip_all)]
-async fn cancel_publication<I, A, E>(
+async fn cancel_published_file<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
-    Path(path_params): Path<models::CancelPublicationPathParams>,
+    Path(path_params): Path<models::CancelPublishedFilePathParams>,
     State(api_impl): State<I>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::publications::Publications<E> + Send + Sync,
+    A: apis::published_files::PublishedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || cancel_publication_validation(path_params)).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || cancel_published_file_validation(path_params)).await.unwrap();
 
     let Ok((path_params,)) = validation else {
         return Response::builder()
@@ -775,13 +775,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().cancel_publication(&method, &host, &cookies, &path_params).await;
+    let result = api_impl.as_ref().cancel_published_file(&method, &host, &cookies, &path_params).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::publications::CancelPublicationResponse::Status200_ThePublicationStateAfterTheRequest(body) => {
+            apis::published_files::CancelPublishedFileResponse::Status200_ThePublishedFileStateAfterTheRequest(body) => {
                 let mut response = response.status(200);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -798,7 +798,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::CancelPublicationResponse::Status404_TheResourceDoesNotExist(body) => {
+            apis::published_files::CancelPublishedFileResponse::Status404_TheResourceDoesNotExist(body) => {
                 let mut response = response.status(404);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -815,7 +815,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::CancelPublicationResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
+            apis::published_files::CancelPublishedFileResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
                 let mut response = response.status(409);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -832,7 +832,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::CancelPublicationResponse::Status500_InternalServerError(body) => {
+            apis::published_files::CancelPublishedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -865,34 +865,34 @@ where
 
 #[derive(validator::Validate)]
 #[allow(dead_code)]
-struct CreatePublicationBodyValidator<'a> {
+struct CreatePublishedFileBodyValidator<'a> {
     #[validate(nested)]
-    body: &'a models::CreatePublicationRequest,
+    body: &'a models::CreatePublishedFileRequest,
 }
 
 #[tracing::instrument(skip_all)]
-fn create_publication_validation(body: models::CreatePublicationRequest) -> std::result::Result<(models::CreatePublicationRequest,), ValidationErrors> {
-    let b = CreatePublicationBodyValidator { body: &body };
+fn create_published_file_validation(body: models::CreatePublishedFileRequest) -> std::result::Result<(models::CreatePublishedFileRequest,), ValidationErrors> {
+    let b = CreatePublishedFileBodyValidator { body: &body };
     b.validate()?;
 
     Ok((body,))
 }
-/// CreatePublication - POST /api/v1/publications
+/// CreatePublishedFile - POST /api/v1/published-files
 #[tracing::instrument(skip_all)]
-async fn create_publication<I, A, E>(
+async fn create_published_file<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
     State(api_impl): State<I>,
-    Json(body): Json<models::CreatePublicationRequest>,
+    Json(body): Json<models::CreatePublishedFileRequest>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::publications::Publications<E> + Send + Sync,
+    A: apis::published_files::PublishedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || create_publication_validation(body)).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || create_published_file_validation(body)).await.unwrap();
 
     let Ok((body,)) = validation else {
         return Response::builder()
@@ -901,13 +901,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().create_publication(&method, &host, &cookies, &body).await;
+    let result = api_impl.as_ref().create_published_file(&method, &host, &cookies, &body).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::publications::CreatePublicationResponse::Status202_ThePublicationIsReadyToReceiveContent(body) => {
+            apis::published_files::CreatePublishedFileResponse::Status202_ThePublishedFileIsReadyToReceiveContent(body) => {
                 let mut response = response.status(202);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -924,7 +924,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::CreatePublicationResponse::Status400_TheRequestIsMalformed(body) => {
+            apis::published_files::CreatePublishedFileResponse::Status400_TheRequestIsMalformed(body) => {
                 let mut response = response.status(400);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -941,7 +941,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::CreatePublicationResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
+            apis::published_files::CreatePublishedFileResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
                 let mut response = response.status(409);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -958,7 +958,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::CreatePublicationResponse::Status413_TheContentIsOverTheDeclaredOrConfiguredSize(body) => {
+            apis::published_files::CreatePublishedFileResponse::Status413_TheContentIsOverTheDeclaredOrConfiguredSize(body) => {
                 let mut response = response.status(413);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -975,7 +975,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::CreatePublicationResponse::Status507_TheDestinationHasInsufficientSpace(body) => {
+            apis::published_files::CreatePublishedFileResponse::Status507_TheDestinationHasInsufficientSpace(body) => {
                 let mut response = response.status(507);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -992,7 +992,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::CreatePublicationResponse::Status500_InternalServerError(body) => {
+            apis::published_files::CreatePublishedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1024,27 +1024,27 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn delete_publication_validation(path_params: models::DeletePublicationPathParams) -> std::result::Result<(models::DeletePublicationPathParams,), ValidationErrors> {
+fn delete_published_file_validation(path_params: models::DeletePublishedFilePathParams) -> std::result::Result<(models::DeletePublishedFilePathParams,), ValidationErrors> {
     path_params.validate()?;
 
     Ok((path_params,))
 }
-/// DeletePublication - DELETE /api/v1/publications/{publicationId}
+/// DeletePublishedFile - DELETE /api/v1/published-files/{publishedFileId}
 #[tracing::instrument(skip_all)]
-async fn delete_publication<I, A, E>(
+async fn delete_published_file<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
-    Path(path_params): Path<models::DeletePublicationPathParams>,
+    Path(path_params): Path<models::DeletePublishedFilePathParams>,
     State(api_impl): State<I>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::publications::Publications<E> + Send + Sync,
+    A: apis::published_files::PublishedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || delete_publication_validation(path_params)).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || delete_published_file_validation(path_params)).await.unwrap();
 
     let Ok((path_params,)) = validation else {
         return Response::builder()
@@ -1053,17 +1053,17 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().delete_publication(&method, &host, &cookies, &path_params).await;
+    let result = api_impl.as_ref().delete_published_file(&method, &host, &cookies, &path_params).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::publications::DeletePublicationResponse::Status204_ThePublicationIsGone => {
+            apis::published_files::DeletePublishedFileResponse::Status204_ThePublishedFileIsGone => {
                 let mut response = response.status(204);
                 response.body(Body::empty())
             }
-            apis::publications::DeletePublicationResponse::Status404_TheResourceDoesNotExist(body) => {
+            apis::published_files::DeletePublishedFileResponse::Status404_TheResourceDoesNotExist(body) => {
                 let mut response = response.status(404);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1080,7 +1080,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::DeletePublicationResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
+            apis::published_files::DeletePublishedFileResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
                 let mut response = response.status(409);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1097,7 +1097,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::DeletePublicationResponse::Status500_InternalServerError(body) => {
+            apis::published_files::DeletePublishedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1129,27 +1129,27 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn get_publication_validation(path_params: models::GetPublicationPathParams) -> std::result::Result<(models::GetPublicationPathParams,), ValidationErrors> {
+fn get_published_file_validation(path_params: models::GetPublishedFilePathParams) -> std::result::Result<(models::GetPublishedFilePathParams,), ValidationErrors> {
     path_params.validate()?;
 
     Ok((path_params,))
 }
-/// GetPublication - GET /api/v1/publications/{publicationId}
+/// GetPublishedFile - GET /api/v1/published-files/{publishedFileId}
 #[tracing::instrument(skip_all)]
-async fn get_publication<I, A, E>(
+async fn get_published_file<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
-    Path(path_params): Path<models::GetPublicationPathParams>,
+    Path(path_params): Path<models::GetPublishedFilePathParams>,
     State(api_impl): State<I>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::publications::Publications<E> + Send + Sync,
+    A: apis::published_files::PublishedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || get_publication_validation(path_params)).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || get_published_file_validation(path_params)).await.unwrap();
 
     let Ok((path_params,)) = validation else {
         return Response::builder()
@@ -1158,13 +1158,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().get_publication(&method, &host, &cookies, &path_params).await;
+    let result = api_impl.as_ref().get_published_file(&method, &host, &cookies, &path_params).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::publications::GetPublicationResponse::Status200_PublicationState(body) => {
+            apis::published_files::GetPublishedFileResponse::Status200_PublishedFileState(body) => {
                 let mut response = response.status(200);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1181,7 +1181,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::GetPublicationResponse::Status404_TheResourceDoesNotExist(body) => {
+            apis::published_files::GetPublishedFileResponse::Status404_TheResourceDoesNotExist(body) => {
                 let mut response = response.status(404);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1198,7 +1198,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::GetPublicationResponse::Status500_InternalServerError(body) => {
+            apis::published_files::GetPublishedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1230,19 +1230,19 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn list_publications_validation() -> std::result::Result<(), ValidationErrors> {
+fn list_published_files_validation() -> std::result::Result<(), ValidationErrors> {
     Ok(())
 }
-/// ListPublications - GET /api/v1/publications
+/// ListPublishedFiles - GET /api/v1/published-files
 #[tracing::instrument(skip_all)]
-async fn list_publications<I, A, E>(method: Method, TypedHeader(host): TypedHeader<Host>, cookies: CookieJar, State(api_impl): State<I>) -> Result<Response, StatusCode>
+async fn list_published_files<I, A, E>(method: Method, TypedHeader(host): TypedHeader<Host>, cookies: CookieJar, State(api_impl): State<I>) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::publications::Publications<E> + Send + Sync,
+    A: apis::published_files::PublishedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || list_publications_validation()).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || list_published_files_validation()).await.unwrap();
 
     let Ok(()) = validation else {
         return Response::builder()
@@ -1251,13 +1251,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().list_publications(&method, &host, &cookies).await;
+    let result = api_impl.as_ref().list_published_files(&method, &host, &cookies).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::publications::ListPublicationsResponse::Status200_KnownPublications(body) => {
+            apis::published_files::ListPublishedFilesResponse::Status200_KnownPublishedFiles(body) => {
                 let mut response = response.status(200);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1274,7 +1274,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::ListPublicationsResponse::Status500_InternalServerError(body) => {
+            apis::published_files::ListPublishedFilesResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1307,35 +1307,35 @@ where
 
 #[derive(validator::Validate)]
 #[allow(dead_code)]
-struct WritePublicationContentBodyValidator<'a> {
+struct WritePublishedFileContentBodyValidator<'a> {
     body: &'a [u8],
 }
 
 #[tracing::instrument(skip_all)]
-fn write_publication_content_validation(
-    header_params: models::WritePublicationContentHeaderParams,
-    path_params: models::WritePublicationContentPathParams,
+fn write_published_file_content_validation(
+    header_params: models::WritePublishedFileContentHeaderParams,
+    path_params: models::WritePublishedFileContentPathParams,
     body: Bytes,
-) -> std::result::Result<(models::WritePublicationContentHeaderParams, models::WritePublicationContentPathParams, Bytes), ValidationErrors> {
+) -> std::result::Result<(models::WritePublishedFileContentHeaderParams, models::WritePublishedFileContentPathParams, Bytes), ValidationErrors> {
     header_params.validate()?;
     path_params.validate()?;
 
     Ok((header_params, path_params, body))
 }
-/// WritePublicationContent - PUT /api/v1/publications/{publicationId}/content
+/// WritePublishedFileContent - PUT /api/v1/published-files/{publishedFileId}/content
 #[tracing::instrument(skip_all)]
-async fn write_publication_content<I, A, E>(
+async fn write_published_file_content<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
     headers: HeaderMap,
-    Path(path_params): Path<models::WritePublicationContentPathParams>,
+    Path(path_params): Path<models::WritePublishedFileContentPathParams>,
     State(api_impl): State<I>,
     body: Bytes,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::publications::Publications<E> + Send + Sync,
+    A: apis::published_files::PublishedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     // Header parameters
@@ -1366,13 +1366,13 @@ where
             }
         };
 
-        models::WritePublicationContentHeaderParams {
+        models::WritePublishedFileContentHeaderParams {
             content_range: header_content_range,
         }
     };
 
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || write_publication_content_validation(header_params, path_params, body))
+    let validation = tokio::task::spawn_blocking(move || write_published_file_content_validation(header_params, path_params, body))
         .await
         .unwrap();
 
@@ -1385,14 +1385,14 @@ where
 
     let result = api_impl
         .as_ref()
-        .write_publication_content(&method, &host, &cookies, &header_params, &path_params, &body)
+        .write_published_file_content(&method, &host, &cookies, &header_params, &path_params, &body)
         .await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::publications::WritePublicationContentResponse::Status200_TheContentWasAccepted(body) => {
+            apis::published_files::WritePublishedFileContentResponse::Status200_TheContentWasAccepted(body) => {
                 let mut response = response.status(200);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1409,7 +1409,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::WritePublicationContentResponse::Status400_TheRequestIsMalformed(body) => {
+            apis::published_files::WritePublishedFileContentResponse::Status400_TheRequestIsMalformed(body) => {
                 let mut response = response.status(400);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1426,7 +1426,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::WritePublicationContentResponse::Status404_TheResourceDoesNotExist(body) => {
+            apis::published_files::WritePublishedFileContentResponse::Status404_TheResourceDoesNotExist(body) => {
                 let mut response = response.status(404);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1443,7 +1443,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::WritePublicationContentResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
+            apis::published_files::WritePublishedFileContentResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
                 let mut response = response.status(409);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1460,7 +1460,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::WritePublicationContentResponse::Status413_TheContentIsOverTheDeclaredOrConfiguredSize(body) => {
+            apis::published_files::WritePublishedFileContentResponse::Status413_TheContentIsOverTheDeclaredOrConfiguredSize(body) => {
                 let mut response = response.status(413);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1477,7 +1477,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::WritePublicationContentResponse::Status507_TheDestinationHasInsufficientSpace(body) => {
+            apis::published_files::WritePublishedFileContentResponse::Status507_TheDestinationHasInsufficientSpace(body) => {
                 let mut response = response.status(507);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1494,7 +1494,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::publications::WritePublicationContentResponse::Status500_InternalServerError(body) => {
+            apis::published_files::WritePublishedFileContentResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1526,27 +1526,27 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn cancel_subscription_validation(path_params: models::CancelSubscriptionPathParams) -> std::result::Result<(models::CancelSubscriptionPathParams,), ValidationErrors> {
+fn cancel_subscribed_file_validation(path_params: models::CancelSubscribedFilePathParams) -> std::result::Result<(models::CancelSubscribedFilePathParams,), ValidationErrors> {
     path_params.validate()?;
 
     Ok((path_params,))
 }
-/// CancelSubscription - POST /api/v1/subscriptions/{subscriptionId}/cancel
+/// CancelSubscribedFile - POST /api/v1/subscribed-files/{subscribedFileId}/cancel
 #[tracing::instrument(skip_all)]
-async fn cancel_subscription<I, A, E>(
+async fn cancel_subscribed_file<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
-    Path(path_params): Path<models::CancelSubscriptionPathParams>,
+    Path(path_params): Path<models::CancelSubscribedFilePathParams>,
     State(api_impl): State<I>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::subscriptions::Subscriptions<E> + Send + Sync,
+    A: apis::subscribed_files::SubscribedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || cancel_subscription_validation(path_params)).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || cancel_subscribed_file_validation(path_params)).await.unwrap();
 
     let Ok((path_params,)) = validation else {
         return Response::builder()
@@ -1555,13 +1555,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().cancel_subscription(&method, &host, &cookies, &path_params).await;
+    let result = api_impl.as_ref().cancel_subscribed_file(&method, &host, &cookies, &path_params).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::subscriptions::CancelSubscriptionResponse::Status200_TheSubscriptionStateAfterTheRequest(body) => {
+            apis::subscribed_files::CancelSubscribedFileResponse::Status200_TheSubscribedFileStateAfterTheRequest(body) => {
                 let mut response = response.status(200);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1578,7 +1578,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::CancelSubscriptionResponse::Status404_TheResourceDoesNotExist(body) => {
+            apis::subscribed_files::CancelSubscribedFileResponse::Status404_TheResourceDoesNotExist(body) => {
                 let mut response = response.status(404);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1595,7 +1595,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::CancelSubscriptionResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
+            apis::subscribed_files::CancelSubscribedFileResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
                 let mut response = response.status(409);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1612,7 +1612,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::CancelSubscriptionResponse::Status500_InternalServerError(body) => {
+            apis::subscribed_files::CancelSubscribedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1645,34 +1645,34 @@ where
 
 #[derive(validator::Validate)]
 #[allow(dead_code)]
-struct CreateSubscriptionBodyValidator<'a> {
+struct CreateSubscribedFileBodyValidator<'a> {
     #[validate(nested)]
-    body: &'a models::CreateSubscriptionRequest,
+    body: &'a models::CreateSubscribedFileRequest,
 }
 
 #[tracing::instrument(skip_all)]
-fn create_subscription_validation(body: models::CreateSubscriptionRequest) -> std::result::Result<(models::CreateSubscriptionRequest,), ValidationErrors> {
-    let b = CreateSubscriptionBodyValidator { body: &body };
+fn create_subscribed_file_validation(body: models::CreateSubscribedFileRequest) -> std::result::Result<(models::CreateSubscribedFileRequest,), ValidationErrors> {
+    let b = CreateSubscribedFileBodyValidator { body: &body };
     b.validate()?;
 
     Ok((body,))
 }
-/// CreateSubscription - POST /api/v1/subscriptions
+/// CreateSubscribedFile - POST /api/v1/subscribed-files
 #[tracing::instrument(skip_all)]
-async fn create_subscription<I, A, E>(
+async fn create_subscribed_file<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
     State(api_impl): State<I>,
-    Json(body): Json<models::CreateSubscriptionRequest>,
+    Json(body): Json<models::CreateSubscribedFileRequest>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::subscriptions::Subscriptions<E> + Send + Sync,
+    A: apis::subscribed_files::SubscribedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || create_subscription_validation(body)).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || create_subscribed_file_validation(body)).await.unwrap();
 
     let Ok((body,)) = validation else {
         return Response::builder()
@@ -1681,13 +1681,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().create_subscription(&method, &host, &cookies, &body).await;
+    let result = api_impl.as_ref().create_subscribed_file(&method, &host, &cookies, &body).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::subscriptions::CreateSubscriptionResponse::Status202_TheSubscriptionIsFetching(body) => {
+            apis::subscribed_files::CreateSubscribedFileResponse::Status202_TheSubscribedFileIsFetching(body) => {
                 let mut response = response.status(202);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1704,7 +1704,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::CreateSubscriptionResponse::Status400_TheRequestIsMalformed(body) => {
+            apis::subscribed_files::CreateSubscribedFileResponse::Status400_TheRequestIsMalformed(body) => {
                 let mut response = response.status(400);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1721,7 +1721,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::CreateSubscriptionResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
+            apis::subscribed_files::CreateSubscribedFileResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
                 let mut response = response.status(409);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1738,7 +1738,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::CreateSubscriptionResponse::Status500_InternalServerError(body) => {
+            apis::subscribed_files::CreateSubscribedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1770,32 +1770,32 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn delete_subscription_validation(
-    path_params: models::DeleteSubscriptionPathParams,
-    query_params: models::DeleteSubscriptionQueryParams,
-) -> std::result::Result<(models::DeleteSubscriptionPathParams, models::DeleteSubscriptionQueryParams), ValidationErrors> {
+fn delete_subscribed_file_validation(
+    path_params: models::DeleteSubscribedFilePathParams,
+    query_params: models::DeleteSubscribedFileQueryParams,
+) -> std::result::Result<(models::DeleteSubscribedFilePathParams, models::DeleteSubscribedFileQueryParams), ValidationErrors> {
     path_params.validate()?;
     query_params.validate()?;
 
     Ok((path_params, query_params))
 }
-/// DeleteSubscription - DELETE /api/v1/subscriptions/{subscriptionId}
+/// DeleteSubscribedFile - DELETE /api/v1/subscribed-files/{subscribedFileId}
 #[tracing::instrument(skip_all)]
-async fn delete_subscription<I, A, E>(
+async fn delete_subscribed_file<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
-    Path(path_params): Path<models::DeleteSubscriptionPathParams>,
-    QueryExtra(query_params): QueryExtra<models::DeleteSubscriptionQueryParams>,
+    Path(path_params): Path<models::DeleteSubscribedFilePathParams>,
+    QueryExtra(query_params): QueryExtra<models::DeleteSubscribedFileQueryParams>,
     State(api_impl): State<I>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::subscriptions::Subscriptions<E> + Send + Sync,
+    A: apis::subscribed_files::SubscribedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || delete_subscription_validation(path_params, query_params))
+    let validation = tokio::task::spawn_blocking(move || delete_subscribed_file_validation(path_params, query_params))
         .await
         .unwrap();
 
@@ -1806,17 +1806,17 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().delete_subscription(&method, &host, &cookies, &path_params, &query_params).await;
+    let result = api_impl.as_ref().delete_subscribed_file(&method, &host, &cookies, &path_params, &query_params).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::subscriptions::DeleteSubscriptionResponse::Status204_TheSubscriptionIsGone => {
+            apis::subscribed_files::DeleteSubscribedFileResponse::Status204_TheSubscribedFileIsGone => {
                 let mut response = response.status(204);
                 response.body(Body::empty())
             }
-            apis::subscriptions::DeleteSubscriptionResponse::Status404_TheResourceDoesNotExist(body) => {
+            apis::subscribed_files::DeleteSubscribedFileResponse::Status404_TheResourceDoesNotExist(body) => {
                 let mut response = response.status(404);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1833,7 +1833,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::DeleteSubscriptionResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
+            apis::subscribed_files::DeleteSubscribedFileResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
                 let mut response = response.status(409);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1850,7 +1850,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::DeleteSubscriptionResponse::Status500_InternalServerError(body) => {
+            apis::subscribed_files::DeleteSubscribedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1882,27 +1882,27 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn get_subscription_validation(path_params: models::GetSubscriptionPathParams) -> std::result::Result<(models::GetSubscriptionPathParams,), ValidationErrors> {
+fn get_subscribed_file_validation(path_params: models::GetSubscribedFilePathParams) -> std::result::Result<(models::GetSubscribedFilePathParams,), ValidationErrors> {
     path_params.validate()?;
 
     Ok((path_params,))
 }
-/// GetSubscription - GET /api/v1/subscriptions/{subscriptionId}
+/// GetSubscribedFile - GET /api/v1/subscribed-files/{subscribedFileId}
 #[tracing::instrument(skip_all)]
-async fn get_subscription<I, A, E>(
+async fn get_subscribed_file<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
-    Path(path_params): Path<models::GetSubscriptionPathParams>,
+    Path(path_params): Path<models::GetSubscribedFilePathParams>,
     State(api_impl): State<I>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::subscriptions::Subscriptions<E> + Send + Sync,
+    A: apis::subscribed_files::SubscribedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || get_subscription_validation(path_params)).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || get_subscribed_file_validation(path_params)).await.unwrap();
 
     let Ok((path_params,)) = validation else {
         return Response::builder()
@@ -1911,13 +1911,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().get_subscription(&method, &host, &cookies, &path_params).await;
+    let result = api_impl.as_ref().get_subscribed_file(&method, &host, &cookies, &path_params).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::subscriptions::GetSubscriptionResponse::Status200_SubscriptionState(body) => {
+            apis::subscribed_files::GetSubscribedFileResponse::Status200_SubscribedFileState(body) => {
                 let mut response = response.status(200);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1934,7 +1934,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::GetSubscriptionResponse::Status404_TheResourceDoesNotExist(body) => {
+            apis::subscribed_files::GetSubscribedFileResponse::Status404_TheResourceDoesNotExist(body) => {
                 let mut response = response.status(404);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1951,7 +1951,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::GetSubscriptionResponse::Status500_InternalServerError(body) => {
+            apis::subscribed_files::GetSubscribedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -1983,28 +1983,28 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn get_subscription_content_validation(
-    header_params: models::GetSubscriptionContentHeaderParams,
-    path_params: models::GetSubscriptionContentPathParams,
-) -> std::result::Result<(models::GetSubscriptionContentHeaderParams, models::GetSubscriptionContentPathParams), ValidationErrors> {
+fn get_subscribed_file_content_validation(
+    header_params: models::GetSubscribedFileContentHeaderParams,
+    path_params: models::GetSubscribedFileContentPathParams,
+) -> std::result::Result<(models::GetSubscribedFileContentHeaderParams, models::GetSubscribedFileContentPathParams), ValidationErrors> {
     header_params.validate()?;
     path_params.validate()?;
 
     Ok((header_params, path_params))
 }
-/// GetSubscriptionContent - GET /api/v1/subscriptions/{subscriptionId}/content
+/// GetSubscribedFileContent - GET /api/v1/subscribed-files/{subscribedFileId}/content
 #[tracing::instrument(skip_all)]
-async fn get_subscription_content<I, A, E>(
+async fn get_subscribed_file_content<I, A, E>(
     method: Method,
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
     headers: HeaderMap,
-    Path(path_params): Path<models::GetSubscriptionContentPathParams>,
+    Path(path_params): Path<models::GetSubscribedFileContentPathParams>,
     State(api_impl): State<I>,
 ) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::subscriptions::Subscriptions<E> + Send + Sync,
+    A: apis::subscribed_files::SubscribedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     // Header parameters
@@ -2027,11 +2027,11 @@ where
             None => None,
         };
 
-        models::GetSubscriptionContentHeaderParams { range: header_range }
+        models::GetSubscribedFileContentHeaderParams { range: header_range }
     };
 
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || get_subscription_content_validation(header_params, path_params))
+    let validation = tokio::task::spawn_blocking(move || get_subscribed_file_content_validation(header_params, path_params))
         .await
         .unwrap();
 
@@ -2042,13 +2042,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().get_subscription_content(&method, &host, &cookies, &header_params, &path_params).await;
+    let result = api_impl.as_ref().get_subscribed_file_content(&method, &host, &cookies, &header_params, &path_params).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::subscriptions::GetSubscriptionContentResponse::Status200_TheWholeOutput(body) => {
+            apis::subscribed_files::GetSubscribedFileContentResponse::Status200_TheWholeOutput(body) => {
                 let mut response = response.status(200);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -2058,7 +2058,7 @@ where
                 let body_content = body.0;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::GetSubscriptionContentResponse::Status206_ARangeOfTheOutput(body) => {
+            apis::subscribed_files::GetSubscribedFileContentResponse::Status206_ARangeOfTheOutput(body) => {
                 let mut response = response.status(206);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -2068,11 +2068,11 @@ where
                 let body_content = body.0;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::GetSubscriptionContentResponse::Status304_TheOutputMatchesTheRequest => {
+            apis::subscribed_files::GetSubscribedFileContentResponse::Status304_TheOutputMatchesTheRequest => {
                 let mut response = response.status(304);
                 response.body(Body::empty())
             }
-            apis::subscriptions::GetSubscriptionContentResponse::Status404_TheResourceDoesNotExist(body) => {
+            apis::subscribed_files::GetSubscribedFileContentResponse::Status404_TheResourceDoesNotExist(body) => {
                 let mut response = response.status(404);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -2089,7 +2089,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::GetSubscriptionContentResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
+            apis::subscribed_files::GetSubscribedFileContentResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
                 let mut response = response.status(409);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -2106,7 +2106,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::GetSubscriptionContentResponse::Status416_TheRequestedRangeIsOutsideTheOutput(body) => {
+            apis::subscribed_files::GetSubscribedFileContentResponse::Status416_TheRequestedRangeIsOutsideTheOutput(body) => {
                 let mut response = response.status(416);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -2123,7 +2123,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::GetSubscriptionContentResponse::Status500_InternalServerError(body) => {
+            apis::subscribed_files::GetSubscribedFileContentResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -2155,19 +2155,19 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn list_subscriptions_validation() -> std::result::Result<(), ValidationErrors> {
+fn list_subscribed_files_validation() -> std::result::Result<(), ValidationErrors> {
     Ok(())
 }
-/// ListSubscriptions - GET /api/v1/subscriptions
+/// ListSubscribedFiles - GET /api/v1/subscribed-files
 #[tracing::instrument(skip_all)]
-async fn list_subscriptions<I, A, E>(method: Method, TypedHeader(host): TypedHeader<Host>, cookies: CookieJar, State(api_impl): State<I>) -> Result<Response, StatusCode>
+async fn list_subscribed_files<I, A, E>(method: Method, TypedHeader(host): TypedHeader<Host>, cookies: CookieJar, State(api_impl): State<I>) -> Result<Response, StatusCode>
 where
     I: AsRef<A> + Send + Sync,
-    A: apis::subscriptions::Subscriptions<E> + Send + Sync,
+    A: apis::subscribed_files::SubscribedFiles<E> + Send + Sync,
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || list_subscriptions_validation()).await.unwrap();
+    let validation = tokio::task::spawn_blocking(move || list_subscribed_files_validation()).await.unwrap();
 
     let Ok(()) = validation else {
         return Response::builder()
@@ -2176,13 +2176,13 @@ where
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().list_subscriptions(&method, &host, &cookies).await;
+    let result = api_impl.as_ref().list_subscribed_files(&method, &host, &cookies).await;
 
     let mut response = Response::builder();
 
     let resp = match result {
         Ok(rsp) => match rsp {
-            apis::subscriptions::ListSubscriptionsResponse::Status200_KnownSubscriptions(body) => {
+            apis::subscribed_files::ListSubscribedFilesResponse::Status200_KnownSubscribedFiles(body) => {
                 let mut response = response.status(200);
                 {
                     let mut response_headers = response.headers_mut().unwrap();
@@ -2199,7 +2199,7 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::subscriptions::ListSubscriptionsResponse::Status500_InternalServerError(body) => {
+            apis::subscribed_files::ListSubscribedFilesResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {
                     let mut response_headers = response.headers_mut().unwrap();

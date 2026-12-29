@@ -16,10 +16,16 @@ use tokio_util::{bytes::Bytes, sync::CancellationToken};
 
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
+use omnius_core_rocketpack::RocketPackStruct as _;
 
-use crate::base::lifecycle::{Shutdown, TaskGroup};
+use crate::{
+    base::lifecycle::{Shutdown, task_group::TaskGroup},
+    core::negotiator::file::model::published_uncommitted_file_record::PublishedUncommittedBlockRecord,
+    generated::axus::file::MerkleLayer,
+    prelude::*,
+};
 
-use super::{store::FilePublisherStore, *};
+use super::store::FilePublisherStore;
 
 pub struct TaskEncoder {
     store: Arc<FilePublisherStore>,
@@ -180,11 +186,18 @@ impl TaskEncoder {
         Ok(Some(()))
     }
 
-    async fn encode_bytes<R>(&self, reader: &mut R, file_id: &str, max_block_size: u32, rank: u32, token: &CancellationToken) -> Result<Option<Vec<PublishedUncommittedBlock>>>
+    async fn encode_bytes<R>(
+        &self,
+        reader: &mut R,
+        file_id: &str,
+        max_block_size: u32,
+        rank: u32,
+        token: &CancellationToken,
+    ) -> Result<Option<Vec<PublishedUncommittedBlockRecord>>>
     where
         R: AsyncRead + Unpin,
     {
-        let mut uncommitted_blocks: Vec<PublishedUncommittedBlock> = Vec::new();
+        let mut uncommitted_blocks: Vec<PublishedUncommittedBlockRecord> = Vec::new();
         let mut index = 0;
 
         loop {
@@ -204,7 +217,7 @@ impl TaskEncoder {
 
             let block_hash = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, &block);
 
-            let uncommitted_block = PublishedUncommittedBlock {
+            let uncommitted_block = PublishedUncommittedBlockRecord {
                 file_id: file_id.to_string(),
                 block_hash: block_hash.clone(),
                 rank,

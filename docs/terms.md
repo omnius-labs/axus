@@ -19,15 +19,15 @@ The map of the document family is held by [design.md](./design.md#11-division-of
 
 | Term | Scope | Identifier | External form | Refers to | Deprecated aliases |
 | --- | --- | --- | --- | --- | --- |
-| Library root | daemon-api | `LibraryRoot` | `storage.library_roots` | Directory configured as readable by a publication, identified in the API by an ID | - |
+| Library root | daemon-api | `LibraryRoot` | `storage.library_roots` | Directory from which files can be published, identified in the API by an ID | - |
 | Owner | daemon-api | `Owner` | - | The single person account that operates the daemon | `admin`, `user` |
 | Owner session | daemon-api | `OwnerSession` | `__Host-axus_session`, `axus_session`, `Authorization: Bearer` | Server-side row that proves the owner is logged in | `login state` |
-| Publication | daemon-api | `Publication` | `/publications/{id}` | The API's view of one import, from the declaration of its size and source to the committed file its ID resolves to | - |
-| Received offset | daemon-api | `Publication.received_bytes` | `receivedBytes` | Number of content bytes accepted for a publication; the staged file's length is reconciled at startup | - |
-| Source | daemon-api | `PublicationSource` | `source` | Where a publication reads its content: a staged upload or a library file | - |
+| Published file | daemon-api | `PublishedFile` | `/published-files/{id}` | The API's view of one import, from the declaration of its size and source to the committed file its ID resolves to | `Publication` |
+| Received offset | daemon-api | `PublishedFile.received_bytes` | `receivedBytes` | Number of content bytes accepted for a published file; the staged file's length is reconciled at startup | - |
+| Source | daemon-api | `PublishedFileSource` | `source` | Where a published file reads its content: a staged upload or a library file | - |
 | Staged file | daemon-api | - | - | Copy of uploaded content under `state_dir/uploads` that the encoder reads and the daemon deletes | - |
-| Download directory | daemon-api | `storage.download_dir` | `storage.download_dir` | Directory in which the daemon places subscription outputs | - |
-| Subscription | daemon-api | `Subscription` | `/subscriptions/{id}` | The API's view of the work that fetches a root hash and places its output under the download directory | - |
+| Download directory | daemon-api | `storage.download_dir` | `storage.download_dir` | Directory in which the daemon places subscribed file outputs | - |
+| Subscribed file | daemon-api | `SubscribedFile` | `/subscribed-files/{id}` | The API's view of the work that fetches a root hash and places its output under the download directory | `Subscription` |
 | cancel message | file-transfer | `Cancel` | - | FileExchanger message that retracts requested hashes whose blocks are no longer needed | - |
 | choke | file-transfer | - | - | State of not responding to a peer's block requests; judged per node, and lifting it is called unchoke | - |
 | fetch throughput | file-transfer | - | - | Received bytes per period of the blocks whose content hash matched, recorded per node ID and used to order the dialing candidates and to set the requests awaiting responses | - |
@@ -41,14 +41,14 @@ The map of the document family is held by [design.md](./design.md#11-division-of
 | MerkleLayer | file-transfer | `MerkleLayer` | - | Block content that stores the hash list of child blocks and the rank of those blocks | - |
 | rank | file-transfer | `MerkleLayer.rank` | - | Level of a block in the Merkle structure; the file body blocks are rank 0 | - |
 | root hash | file-transfer | `OmniHash` | - | Content identifier that is the hash of the topmost block | - |
-| output reservation | file-transfer | - | - | Unique constraint on the subscription row that prevents other in-progress subscriptions from using the same output destination | - |
-| committed file | file-transfer | `PublishedCommittedFile` | - | Publisher-side file whose root hash is finalized and which can be advertised to the network; identified by the pair of root hash and file name | - |
-| uncommitted file | file-transfer | `PublishedUncommittedFile` | - | Publisher-side file from import until its root hash is finalized; identified by a temporary ID | - |
+| output reservation | file-transfer | - | - | Unique constraint on the subscribed file row that prevents other in-progress subscribed files from using the same output destination | - |
+| committed file | file-transfer | `PublishedCommittedFileRecord` | - | Publisher-side file whose root hash is finalized and which can be advertised to the network; identified by the pair of root hash and file name | - |
+| uncommitted file | file-transfer | `PublishedUncommittedFileRecord` | - | Publisher-side file from import until its root hash is finalized; identified by a temporary ID | - |
 | status message | file-transfer | - | - | FileExchanger message that tells whether the remote's blocks are wanted and whether the remote is choked | - |
-| Finalizing | file-transfer | `SubscribedFileStatus::Finalizing` | - | Subscription state from persisting the temporary output to begin finalization until reaching Completed or Failed | - |
+| Finalizing | file-transfer | `SubscribedFileStatus::Finalizing` | - | Subscribed file state from persisting the temporary output to begin finalization until reaching Completed or Failed | - |
 | tail duplication | file-transfer | - | - | Assignment of the same block to two Sessions when few blocks remain, where the first block stored completes it | endgame |
 | Task | file-transfer | `TaskDecoder`, `TaskEncoder` | - | Component that controls encoding/decoding, cancellation before finalization, and retries of sweep and output placement; distinct from the FileExchanger connection task | - |
-| temporary output | file-transfer | - | `.<entry name>.axus-<subscription ID>.part` | File created in the same directory as the output destination with a conventional name per subscription, into which the decoded result is written | - |
+| temporary output | file-transfer | - | `.<entry name>.axus-<subscribed file ID>.part` | File created in the same directory as the output destination with a conventional name per subscribed file, into which the decoded result is written | - |
 | location info | node-finder | `AnnounceLocations` | - | Mapping of an AssetKey to the NodeProfiles of the nodes that advertise it | - |
 | AssetKey | node-finder | `AssetKey` | - | Identifier whose location NodeFinder looks up | file reference |
 | bootstrap node | node-finder | `bootstrap_node_profiles` | `p2p.bootstrap_nodes` | NodeProfile given by configuration and added to the known nodes at startup | - |
@@ -76,15 +76,15 @@ The map of the document family is held by [design.md](./design.md#11-division-of
 
 ## 3. Boundaries between adjacent terms
 
-<a id="t-publication-vs-committed-file"></a>
-#### Publication and committed file
+<a id="t-published-file-vs-committed-file"></a>
+#### Published file and committed file
 
 **Boundary**
-A publication is the API's identity of one import; it exists before any byte is received, and its ID resolves to the committed file after the commit.
-A committed file is the network's unit, identified by the pair of root hash and file name, and it is what a subscription names.
+A published file is the API's identity of one import; it exists before any byte is received, and its ID resolves to the committed file after the commit.
+A committed file is the network's unit, identified by the pair of root hash and file name, and it is what a subscribed file names.
 
 **What goes wrong if misread**
-Using a publication ID as share text gives the recipient an identifier that their node cannot look up, because the network addresses content by root hash and name.
+Using a published file ID as share text gives the recipient an identifier that their node cannot look up, because the network addresses content by root hash and name.
 
 <a id="t-session-vs-owner-session"></a>
 #### Session and owner session
@@ -101,7 +101,7 @@ Using the word session for both makes a client's login token look like something
 
 **Boundary**
 The publish commit turns blocks and a root hash into a committed file that can be advertised.
-The output finalization places and persists the decoded result of a subscription at the filesystem output destination, and only then records Completed.
+The output finalization places and persists the decoded result of a subscribed file at the filesystem output destination, and only then records Completed.
 The DB commit is one step that makes up each of the two operations.
 
 **What goes wrong if misread**
@@ -111,7 +111,7 @@ Treating the output finalization as only the DB commit of Completed returns succ
 #### root hash and output reservation
 
 **Boundary**
-The root hash identifies content and is used to share blocks between subscriptions.
+The root hash identifies content and is used to share blocks between subscribed files.
 The output reservation prevents conflicts over the same filesystem entry.
 
 **What goes wrong if misread**

@@ -2,8 +2,7 @@ use std::cmp::Ordering;
 
 use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
-pub use crate::generated::axus::model::AssetKey;
-use crate::model::ProfileId;
+use crate::{generated::axus::model::AssetKey, model::ProfileId};
 impl Ord for AssetKey {
     fn cmp(&self, other: &Self) -> Ordering {
         self.typ
@@ -51,9 +50,7 @@ mod tests {
     use testresult::TestResult;
 
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
-    use omnius_core_rocketpack::RocketPackBytesEncoder;
-
-    use crate::prelude::*;
+    use omnius_core_rocketpack::{RocketPackBytesEncoder, RocketPackEncoder as _, RocketPackStruct as _};
 
     use super::AssetKey;
 

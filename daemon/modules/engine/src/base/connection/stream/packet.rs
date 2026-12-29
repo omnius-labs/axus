@@ -3,8 +3,7 @@ use tokio_util::bytes::Bytes;
 
 use omnius_core_omnikit::service::connection::codec::{FramedRecv, FramedSend};
 
-use crate::prelude::*;
-use crate::protocol::MessageCodec;
+use crate::{prelude::*, protocol::MessageCodec};
 
 #[async_trait]
 pub trait FramedRecvExt: FramedRecv {

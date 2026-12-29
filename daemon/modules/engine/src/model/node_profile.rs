@@ -10,11 +10,11 @@ use omnius_core_omnikit::{
     },
     model::omni_addr::OmniAddr,
 };
+use omnius_core_rocketpack::RocketPackStruct as _;
 
 use crate::{
     error::{Error, ErrorKind},
     generated::axus::model as wire,
-    prelude::*,
     result::Result,
 };
 
@@ -153,11 +153,10 @@ mod tests {
         generated::omni_hash::{OmniHash, OmniHashAlgorithmType},
         model::omni_addr::OmniAddr,
     };
-    use omnius_core_rocketpack::RocketPackBytesEncoder;
+    use omnius_core_rocketpack::{RocketPackBytesEncoder, RocketPackDecoderError, RocketPackEncoder as _, RocketPackStruct as _};
 
     use crate::{
-        prelude::*,
-        protocol::{MessageCodec, NodeProfileCodec},
+        protocol::{MessageCodec, node_profile::NodeProfileCodec},
         test_support::TestNodeProfile,
     };
 

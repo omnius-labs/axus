@@ -8,9 +8,9 @@ mod protocol;
 mod result;
 pub mod service;
 
-pub use base::storage::StoredTimestamp;
-pub use error::*;
-pub use result::*;
+pub use base::storage::timestamp::StoredTimestamp;
+pub use error::{Error, ErrorKind};
+pub use result::Result;
 
 #[cfg(test)]
 mod test_support;

@@ -17,11 +17,11 @@ export function AppLayout() {
         <main className="mx-auto flex max-w-4xl flex-col gap-6 p-8">
             <header className="flex items-center gap-4 border-b pb-3">
                 <h1 className="text-lg font-semibold">{messages.appName}</h1>
-                <Link to="/publications" className={linkClass}>
-                    {messages.nav.publications}
+                <Link to="/published-files" className={linkClass}>
+                    {messages.nav.publishedFiles}
                 </Link>
-                <Link to="/subscriptions" className={linkClass}>
-                    {messages.nav.subscriptions}
+                <Link to="/subscribed-files" className={linkClass}>
+                    {messages.nav.subscribedFiles}
                 </Link>
                 <button type="button" className="ml-auto" onClick={logout}>
                     {messages.nav.logout}
@@ -36,8 +36,8 @@ export function NotFound() {
     return (
         <div className="mx-auto mt-24 flex w-80 flex-col gap-3">
             <p>{messages.errors.pageNotFound}</p>
-            <Link to="/publications" className="underline">
-                {messages.nav.publications}
+            <Link to="/published-files" className="underline">
+                {messages.nav.publishedFiles}
             </Link>
         </div>
     );

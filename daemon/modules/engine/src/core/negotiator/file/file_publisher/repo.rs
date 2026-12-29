@@ -6,9 +6,14 @@ use omnius_core_base::clock::Clock;
 use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{base::storage::StoredTimestamp, core::negotiator::file::model::PublishedUncommittedFileStatus};
-
-use super::*;
+use crate::{
+    base::storage::timestamp::StoredTimestamp,
+    core::negotiator::file::model::{
+        published_committed_file_record::{PublishedCommittedBlockRecord, PublishedCommittedFileRecord},
+        published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus},
+    },
+    prelude::*,
+};
 
 #[allow(unused)]
 pub struct FilePublisherRepo {
@@ -99,7 +104,7 @@ CREATE INDEX IF NOT EXISTS index_file_id_rank_index_for_uncommitted_blocks ON un
         Ok(())
     }
 
-    pub async fn replace_failed_file(&self, old_id: &str, file: &PublishedUncommittedFile) -> Result<bool> {
+    pub async fn replace_failed_file(&self, old_id: &str, file: &PublishedUncommittedFileRecord) -> Result<bool> {
         let mut tx = self.db.begin().await?;
         let deleted = sqlx::query("DELETE FROM uncommitted_files WHERE id = ? AND status = 'Failed'")
             .bind(old_id)
@@ -159,11 +164,11 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
         Ok(())
     }
 
-    pub async fn reconcile_receiving(&self) -> Result<Vec<PublishedUncommittedFile>> {
+    pub async fn reconcile_receiving(&self) -> Result<Vec<PublishedUncommittedFileRecord>> {
         let files = self.get_uncommitted_files().await?;
         let mut receiving = Vec::new();
         for mut file in files {
-            if file.status != PublishedUncommittedFileStatus::Receiving {
+            if file.status != PublishedUncommittedFileRecordStatus::Receiving {
                 continue;
             }
             match tokio::fs::metadata(&file.file_path).await {
@@ -226,7 +231,7 @@ SELECT COUNT(1)
         Ok(res > 0)
     }
 
-    pub async fn get_committed_files(&self) -> Result<Vec<PublishedCommittedFile>> {
+    pub async fn get_committed_files(&self) -> Result<Vec<PublishedCommittedFileRecord>> {
         let res: Vec<PublishedCommittedFileRow> = sqlx::query_as(
             r#"
 SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
@@ -237,11 +242,11 @@ SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
         .fetch_all(self.db.as_ref())
         .await?;
 
-        let res: Vec<PublishedCommittedFile> = res.into_iter().filter_map(|r| r.into().ok()).collect();
+        let res: Vec<PublishedCommittedFileRecord> = res.into_iter().filter_map(|r| r.into().ok()).collect();
         Ok(res)
     }
 
-    pub async fn find_committed_file(&self, root_hash: &OmniHash, file_name: &str) -> Result<Option<PublishedCommittedFile>> {
+    pub async fn find_committed_file(&self, root_hash: &OmniHash, file_name: &str) -> Result<Option<PublishedCommittedFileRecord>> {
         let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
             r#"
 SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
@@ -257,7 +262,7 @@ SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
         res.map(|r| r.into()).transpose()
     }
 
-    pub async fn find_committed_file_by_id(&self, id: &str) -> Result<Option<PublishedCommittedFile>> {
+    pub async fn find_committed_file_by_id(&self, id: &str) -> Result<Option<PublishedCommittedFileRecord>> {
         let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
             r#"
 SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
@@ -292,7 +297,7 @@ SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
         Ok(block_hashes.iter().map(|block_hash| found.contains(&block_hash.to_string())).collect())
     }
 
-    async fn ensure_committed_file_available(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, file: &PublishedCommittedFile) -> Result<()> {
+    async fn ensure_committed_file_available(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, file: &PublishedCommittedFileRecord) -> Result<()> {
         let exists: Option<(i64,)> = sqlx::query_as(
             r#"
 SELECT 1
@@ -312,7 +317,7 @@ SELECT 1
         Ok(())
     }
 
-    pub async fn commit_file_with_blocks(&self, file: &PublishedCommittedFile, blocks: &[PublishedCommittedBlock]) -> Result<()> {
+    pub async fn commit_file_with_blocks(&self, file: &PublishedCommittedFileRecord, blocks: &[PublishedCommittedBlockRecord]) -> Result<()> {
         let mut tx = self.db.begin().await?;
 
         Self::ensure_committed_file_available(&mut tx, file).await?;
@@ -380,7 +385,7 @@ DELETE FROM uncommitted_blocks
         Ok(())
     }
 
-    pub async fn commit_file_without_blocks(&self, file: &PublishedCommittedFile) -> Result<()> {
+    pub async fn commit_file_without_blocks(&self, file: &PublishedCommittedFileRecord) -> Result<()> {
         let mut tx = self.db.begin().await?;
 
         Self::ensure_committed_file_available(&mut tx, file).await?;
@@ -443,7 +448,7 @@ SELECT COUNT(1)
         Ok(res > 0)
     }
 
-    pub async fn get_uncommitted_files(&self) -> Result<Vec<PublishedUncommittedFile>> {
+    pub async fn get_uncommitted_files(&self) -> Result<Vec<PublishedUncommittedFileRecord>> {
         let res: Vec<PublishedUncommittedFileRow> = sqlx::query_as(
             r#"
 SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source_owned, source_modified_at, priority, status, failed_reason, created_at, updated_at
@@ -453,11 +458,11 @@ SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source
         .fetch_all(self.db.as_ref())
         .await?;
 
-        let res: Vec<PublishedUncommittedFile> = res.into_iter().filter_map(|r| r.into().ok()).collect();
+        let res: Vec<PublishedUncommittedFileRecord> = res.into_iter().filter_map(|r| r.into().ok()).collect();
         Ok(res)
     }
 
-    pub async fn find_uncommitted_file_by_encoding_next(&self) -> Result<Option<PublishedUncommittedFile>> {
+    pub async fn find_uncommitted_file_by_encoding_next(&self) -> Result<Option<PublishedUncommittedFileRecord>> {
         let res: Option<PublishedUncommittedFileRow> = sqlx::query_as(
             r#"
 SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source_owned, source_modified_at, priority, status, failed_reason, created_at, updated_at
@@ -473,7 +478,7 @@ SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source
         res.map(|r| r.into()).transpose()
     }
 
-    pub async fn find_uncommitted_file_by_id(&self, id: &str) -> Result<Option<PublishedUncommittedFile>> {
+    pub async fn find_uncommitted_file_by_id(&self, id: &str) -> Result<Option<PublishedUncommittedFileRecord>> {
         let res: Option<PublishedUncommittedFileRow> = sqlx::query_as(
             r#"
 SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source_owned, source_modified_at, priority, status, failed_reason, created_at, updated_at
@@ -488,7 +493,7 @@ SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source
         res.map(|r| r.into()).transpose()
     }
 
-    pub async fn insert_uncommitted_file(&self, item: &PublishedUncommittedFile) -> Result<()> {
+    pub async fn insert_uncommitted_file(&self, item: &PublishedUncommittedFileRecord) -> Result<()> {
         let row = PublishedUncommittedFileRow::from(item)?;
         sqlx::query(
             r#"
@@ -516,7 +521,7 @@ INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, b
         Ok(())
     }
 
-    pub async fn update_uncommitted_file_status(&self, id: &str, expected: &PublishedUncommittedFileStatus, status: &PublishedUncommittedFileStatus) -> Result<bool> {
+    pub async fn update_uncommitted_file_status(&self, id: &str, expected: &PublishedUncommittedFileRecordStatus, status: &PublishedUncommittedFileRecordStatus) -> Result<bool> {
         let changed = sqlx::query(
             r#"
 UPDATE uncommitted_files
@@ -544,7 +549,7 @@ UPDATE uncommitted_files
     WHERE id = ? AND status = 'Processing'
 "#,
         )
-        .bind(PublishedUncommittedFileStatus::Failed)
+        .bind(PublishedUncommittedFileRecordStatus::Failed)
         .bind(reason)
         .bind(StoredTimestamp::from(self.clock.now()))
         .bind(id)
@@ -635,7 +640,7 @@ UPDATE uncommitted_files
         Ok(changed)
     }
 
-    pub async fn find_uncommitted_blocks_by_file_id(&self, file_id: &str) -> Result<Vec<PublishedUncommittedBlock>> {
+    pub async fn find_uncommitted_blocks_by_file_id(&self, file_id: &str) -> Result<Vec<PublishedUncommittedBlockRecord>> {
         let res: Vec<PublishedUncommittedBlockRow> = sqlx::query_as(
             r#"
 SELECT file_id, block_hash, rank, `index`
@@ -647,11 +652,11 @@ SELECT file_id, block_hash, rank, `index`
         .fetch_all(self.db.as_ref())
         .await?;
 
-        let res: Vec<PublishedUncommittedBlock> = res.into_iter().filter_map(|r| r.into().ok()).collect();
+        let res: Vec<PublishedUncommittedBlockRecord> = res.into_iter().filter_map(|r| r.into().ok()).collect();
         Ok(res)
     }
 
-    pub async fn insert_or_ignore_uncommitted_block(&self, item: &PublishedUncommittedBlock) -> Result<()> {
+    pub async fn insert_or_ignore_uncommitted_block(&self, item: &PublishedUncommittedBlockRecord) -> Result<()> {
         let row = PublishedUncommittedBlockRow::from(item)?;
         sqlx::query(
             r#"
@@ -669,7 +674,7 @@ INSERT INTO uncommitted_blocks (file_id, block_hash, rank, `index`)
         Ok(())
     }
 
-    pub async fn delete_uncommitted_blocks(&self, blocks: &[PublishedUncommittedBlock]) -> Result<()> {
+    pub async fn delete_uncommitted_blocks(&self, blocks: &[PublishedUncommittedBlockRecord]) -> Result<()> {
         let mut tx = self.db.begin().await?;
 
         let rows: Vec<PublishedUncommittedBlockRow> = blocks.iter().filter_map(|b| PublishedUncommittedBlockRow::from(b).ok()).collect();
@@ -710,8 +715,8 @@ struct PublishedCommittedFileRow {
 }
 
 impl PublishedCommittedFileRow {
-    pub fn into(self) -> Result<PublishedCommittedFile> {
-        Ok(PublishedCommittedFile {
+    pub fn into(self) -> Result<PublishedCommittedFileRecord> {
+        Ok(PublishedCommittedFileRecord {
             id: self.id,
             root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
             file_name: self.file_name,
@@ -724,7 +729,7 @@ impl PublishedCommittedFileRow {
     }
 
     #[allow(unused)]
-    pub fn from(item: &PublishedCommittedFile) -> Result<Self> {
+    pub fn from(item: &PublishedCommittedFileRecord) -> Result<Self> {
         Ok(Self {
             id: item.id.to_string(),
             root_hash: item.root_hash.to_string(),
@@ -748,8 +753,8 @@ pub struct PublishedCommittedBlockRow {
 
 impl PublishedCommittedBlockRow {
     #[allow(unused)]
-    pub fn into(self) -> Result<PublishedCommittedBlock> {
-        Ok(PublishedCommittedBlock {
+    pub fn into(self) -> Result<PublishedCommittedBlockRecord> {
+        Ok(PublishedCommittedBlockRecord {
             root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
             block_hash: OmniHash::from_str(self.block_hash.as_str()).unwrap(),
             rank: self.rank,
@@ -758,7 +763,7 @@ impl PublishedCommittedBlockRow {
     }
 
     #[allow(unused)]
-    pub fn from(item: &PublishedCommittedBlock) -> Result<Self> {
+    pub fn from(item: &PublishedCommittedBlockRecord) -> Result<Self> {
         Ok(Self {
             root_hash: item.root_hash.to_string(),
             block_hash: item.block_hash.to_string(),
@@ -780,15 +785,15 @@ struct PublishedUncommittedFileRow {
     pub source_owned: bool,
     pub source_modified_at: Option<i64>,
     pub priority: i64,
-    pub status: PublishedUncommittedFileStatus,
+    pub status: PublishedUncommittedFileRecordStatus,
     pub failed_reason: Option<String>,
     pub created_at: StoredTimestamp,
     pub updated_at: StoredTimestamp,
 }
 
 impl PublishedUncommittedFileRow {
-    pub fn into(self) -> Result<PublishedUncommittedFile> {
-        Ok(PublishedUncommittedFile {
+    pub fn into(self) -> Result<PublishedUncommittedFileRecord> {
+        Ok(PublishedUncommittedFileRecord {
             id: self.id,
             file_path: self.file_path,
             file_name: self.file_name,
@@ -807,7 +812,7 @@ impl PublishedUncommittedFileRow {
     }
 
     #[allow(unused)]
-    pub fn from(item: &PublishedUncommittedFile) -> Result<Self> {
+    pub fn from(item: &PublishedUncommittedFileRecord) -> Result<Self> {
         Ok(Self {
             id: item.id.to_string(),
             file_path: item.file_path.to_string(),
@@ -836,8 +841,8 @@ pub struct PublishedUncommittedBlockRow {
 }
 
 impl PublishedUncommittedBlockRow {
-    pub fn into(self) -> Result<PublishedUncommittedBlock> {
-        Ok(PublishedUncommittedBlock {
+    pub fn into(self) -> Result<PublishedUncommittedBlockRecord> {
+        Ok(PublishedUncommittedBlockRecord {
             file_id: self.file_id,
             block_hash: OmniHash::from_str(self.block_hash.as_str()).unwrap(),
             rank: self.rank,
@@ -846,7 +851,7 @@ impl PublishedUncommittedBlockRow {
     }
 
     #[allow(unused)]
-    pub fn from(item: &PublishedUncommittedBlock) -> Result<Self> {
+    pub fn from(item: &PublishedUncommittedBlockRecord) -> Result<Self> {
         Ok(Self {
             file_id: item.file_id.to_string(),
             block_hash: item.block_hash.to_string(),
@@ -866,7 +871,9 @@ mod tests {
     use omnius_core_base::clock::{Clock, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
-    use crate::core::negotiator::file::model::{PublishedUncommittedBlock, PublishedUncommittedFile, PublishedUncommittedFileStatus};
+    use crate::core::negotiator::file::model::published_uncommitted_file_record::{
+        PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus,
+    };
 
     use super::FilePublisherRepo;
 
@@ -879,10 +886,10 @@ mod tests {
         assert!(!repo.replace_failed_file("old", &replacement).await?);
         assert!(repo.contains_uncommitted_file("old").await?);
         assert!(!repo.contains_uncommitted_file("new").await?);
-        repo.update_uncommitted_file_status("old", &PublishedUncommittedFileStatus::Pending, &PublishedUncommittedFileStatus::Processing)
+        repo.update_uncommitted_file_status("old", &PublishedUncommittedFileRecordStatus::Pending, &PublishedUncommittedFileRecordStatus::Processing)
             .await?;
         repo.update_uncommitted_file_as_failed("old", "failure").await?;
-        let block = PublishedUncommittedBlock {
+        let block = PublishedUncommittedBlockRecord {
             file_id: "old".to_string(),
             block_hash: hash(b"block"),
             rank: 0,
@@ -897,7 +904,7 @@ mod tests {
         assert!(repo.replace_failed_file("old", &replacement).await?);
         assert!(!repo.contains_uncommitted_file("old").await?);
         assert!(repo.find_uncommitted_blocks_by_file_id("old").await?.is_empty());
-        assert!(repo.find_uncommitted_file_by_id("new").await?.unwrap().status == PublishedUncommittedFileStatus::Pending);
+        assert!(repo.find_uncommitted_file_by_id("new").await?.unwrap().status == PublishedUncommittedFileRecordStatus::Pending);
         Ok(())
     }
 
@@ -931,8 +938,8 @@ mod tests {
         Ok((FilePublisherRepo::new(dir, clock).await?, now))
     }
 
-    fn uncommitted_file(id: &str, file_name: &str, now: Timestamp) -> PublishedUncommittedFile {
-        PublishedUncommittedFile {
+    fn uncommitted_file(id: &str, file_name: &str, now: Timestamp) -> PublishedUncommittedFileRecord {
+        PublishedUncommittedFileRecord {
             id: id.to_string(),
             file_path: format!("/tmp/{file_name}"),
             file_name: file_name.to_string(),
@@ -943,7 +950,7 @@ mod tests {
             source_owned: false,
             source_modified_at: None,
             priority: 0,
-            status: PublishedUncommittedFileStatus::Pending,
+            status: PublishedUncommittedFileRecordStatus::Pending,
             failed_reason: None,
             created_at: now,
             updated_at: now,

@@ -157,7 +157,7 @@ The engine adds a FileRef to the selected Profile when publication commits and r
 Each change produces a new signed snapshot. Removing an alias must not trigger additional updates for the same removal.
 If signing or saving fails, the engine must be able to reconcile the change after restart against the original author, even if the active Profile changes.
 A retry must preserve unrelated edits and must not sign an extra version for a change already reflected in the list.
-The FileExchanger advertises the committed files it stores and the root hashes of the subscriptions that provide blocks ([file-transfer.md §5.1](./file-transfer.md#51-participating-nodes-and-advertisement)).
+The FileExchanger advertises the committed files it stores and the root hashes of the subscribed files that provide blocks ([file-transfer.md §5.1](./file-transfer.md#51-participating-nodes-and-advertisement)).
 Advertisement is availability, not authorship: a relay can be found without claiming the FileRef, and the FileRef list decides who claims the file.
 
 A Profile may list a FileRef for a file its node does not hold.
@@ -262,15 +262,15 @@ The owner can switch, but the switch is explicit.
 #### Advertisement is separate from authorship
 
 **Decision**
-A node advertises the committed files it stores and the root hashes of the subscriptions that provide blocks.
+A node advertises the committed files it stores and the root hashes of the subscribed files that provide blocks.
 A FileRef decides who claims a file, not who may serve it.
 
 **Rationale**
-A publisher that holds a committed file and a relay that holds its blocks are both useful providers, and FileExchanger already advertises both ([file-transfer.md §5.1](./file-transfer.md#51-participating-nodes-and-advertisement) and [§6.1](./file-transfer.md#subscriptions-are-advertised-as-locations-from-the-start)).
+A publisher that holds a committed file and a relay that holds its blocks are both useful providers, and FileExchanger already advertises both ([file-transfer.md §5.1](./file-transfer.md#51-participating-nodes-and-advertisement) and [§6.1](./file-transfer.md#subscribed-files-are-advertised-as-locations-from-the-start)).
 The trust display attributes a file through FileRefs, so a relay's advertisement does not make it an author.
 
 **Rejected**
-Advertising only the root hashes named by local Profiles was considered and rejected because a node that already holds the blocks of a subscription would become invisible until it re-shared the file.
+Advertising only the root hashes named by local Profiles was considered and rejected because a node that already holds the blocks of a subscribed file would become invisible until it re-shared the file.
 
 #### Tie authorship to committed changes
 

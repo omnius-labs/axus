@@ -3,50 +3,50 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, isNotFound, unwrap } from "./api";
 import { messages } from "./messages";
-import { isActiveSubscription, isTerminalSubscription, itemRefetchInterval, POLL_LIST_MS } from "./status";
+import { isActiveSubscribedFile, isTerminalSubscribedFile, itemRefetchInterval, POLL_LIST_MS } from "./status";
 import { buttonClass, dangerClass, ErrorText, Field, formatTime, ProgressBar } from "./ui";
 
-const subscriptionsKey = ["subscriptions"] as const;
+const subscribedFilesKey = ["subscribedFiles"] as const;
 
-function useSubscription(id: string) {
+function useSubscribedFile(id: string) {
     return useQuery({
-        queryKey: ["subscription", id],
+        queryKey: ["subscribedFile", id],
         queryFn: async () =>
             unwrap(
-                await api.GET("/subscriptions/{subscriptionId}", { params: { path: { subscriptionId: id } } }),
+                await api.GET("/subscribed-files/{subscribedFileId}", { params: { path: { subscribedFileId: id } } }),
                 messages.errors.generic,
             ),
         refetchInterval: (query) =>
             isNotFound(query.state.error)
                 ? false
-                : itemRefetchInterval(!!query.state.data && isTerminalSubscription(query.state.data.status)),
+                : itemRefetchInterval(!!query.state.data && isTerminalSubscribedFile(query.state.data.status)),
     });
 }
 
-export function SubscriptionsScreen() {
+export function SubscribedFilesScreen() {
     const queryClient = useQueryClient();
     const navigate = useNavigate();
     const [rootHash, setRootHash] = useState("");
     const [fileName, setFileName] = useState("");
     const { data, error } = useQuery({
-        queryKey: subscriptionsKey,
-        queryFn: async () => unwrap(await api.GET("/subscriptions"), messages.errors.generic).subscriptions,
+        queryKey: subscribedFilesKey,
+        queryFn: async () => unwrap(await api.GET("/subscribed-files"), messages.errors.generic).subscribedFiles,
         refetchInterval: POLL_LIST_MS,
     });
     const create = useMutation({
         mutationFn: async () =>
             unwrap(
-                await api.POST("/subscriptions", { body: { rootHash: rootHash.trim(), fileName: fileName.trim() } }),
-                messages.subscriptions.createFailed,
+                await api.POST("/subscribed-files", { body: { rootHash: rootHash.trim(), fileName: fileName.trim() } }),
+                messages.subscribedFiles.createFailed,
             ),
         onSuccess: async (created) => {
-            await queryClient.invalidateQueries({ queryKey: subscriptionsKey });
-            await navigate({ to: "/subscriptions/$subscriptionId", params: { subscriptionId: created.id } });
+            await queryClient.invalidateQueries({ queryKey: subscribedFilesKey });
+            await navigate({ to: "/subscribed-files/$subscribedFileId", params: { subscribedFileId: created.id } });
         },
     });
     return (
         <section className="flex flex-col gap-4">
-            <h2 className="text-lg font-semibold">{messages.subscriptions.title}</h2>
+            <h2 className="text-lg font-semibold">{messages.subscribedFiles.title}</h2>
             <form
                 className="flex gap-2"
                 onSubmit={(event) => {
@@ -58,33 +58,33 @@ export function SubscriptionsScreen() {
                     className="flex-1 border p-2 font-mono"
                     value={rootHash}
                     onChange={(event) => setRootHash(event.target.value)}
-                    placeholder={messages.subscriptions.rootHash}
-                    aria-label={messages.subscriptions.rootHash}
+                    placeholder={messages.subscribedFiles.rootHash}
+                    aria-label={messages.subscribedFiles.rootHash}
                 />
                 <input
                     className="border p-2"
                     value={fileName}
                     onChange={(event) => setFileName(event.target.value)}
-                    placeholder={messages.subscriptions.fileName}
-                    aria-label={messages.subscriptions.fileName}
+                    placeholder={messages.subscribedFiles.fileName}
+                    aria-label={messages.subscribedFiles.fileName}
                 />
                 <button
                     className={buttonClass}
                     type="submit"
                     disabled={create.isPending || !rootHash.trim() || !fileName.trim()}
                 >
-                    {messages.subscriptions.subscribe}
+                    {messages.subscribedFiles.subscribe}
                 </button>
             </form>
             <ErrorText error={create.error ?? error} />
-            {data?.length === 0 && <p>{messages.subscriptions.empty}</p>}
+            {data?.length === 0 && <p>{messages.subscribedFiles.empty}</p>}
             <table className="w-full border-collapse text-left">
                 <thead>
                     <tr className="border-b">
                         <th>{messages.common.name}</th>
                         <th>{messages.common.rootHash}</th>
                         <th>{messages.common.status}</th>
-                        <th>{messages.subscriptions.blocks}</th>
+                        <th>{messages.subscribedFiles.blocks}</th>
                         <th>{messages.common.createdAt}</th>
                     </tr>
                 </thead>
@@ -93,8 +93,8 @@ export function SubscriptionsScreen() {
                         <tr key={item.id} className="border-b">
                             <td>
                                 <Link
-                                    to="/subscriptions/$subscriptionId"
-                                    params={{ subscriptionId: item.id }}
+                                    to="/subscribed-files/$subscribedFileId"
+                                    params={{ subscribedFileId: item.id }}
                                     className="underline"
                                 >
                                     {item.fileName}
@@ -114,32 +114,34 @@ export function SubscriptionsScreen() {
     );
 }
 
-export function SubscriptionDetailScreen({ id }: { id: string }) {
+export function SubscribedFileDetailScreen({ id }: { id: string }) {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
-    const { data, error } = useSubscription(id);
+    const { data, error } = useSubscribedFile(id);
     const cancel = useMutation({
         mutationFn: async () =>
             unwrap(
-                await api.POST("/subscriptions/{subscriptionId}/cancel", { params: { path: { subscriptionId: id } } }),
-                messages.subscriptions.cancelFailed,
+                await api.POST("/subscribed-files/{subscribedFileId}/cancel", {
+                    params: { path: { subscribedFileId: id } },
+                }),
+                messages.subscribedFiles.cancelFailed,
             ),
         onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: subscriptionsKey });
-            await queryClient.invalidateQueries({ queryKey: ["subscription", id] });
+            await queryClient.invalidateQueries({ queryKey: subscribedFilesKey });
+            await queryClient.invalidateQueries({ queryKey: ["subscribedFile", id] });
         },
     });
     const remove = useMutation({
         mutationFn: async () => {
-            const { response, error } = await api.DELETE("/subscriptions/{subscriptionId}", {
-                params: { path: { subscriptionId: id } },
+            const { response, error } = await api.DELETE("/subscribed-files/{subscribedFileId}", {
+                params: { path: { subscribedFileId: id } },
             });
-            if (!response.ok) throw new Error(error?.message ?? messages.subscriptions.deleteFailed);
+            if (!response.ok) throw new Error(error?.message ?? messages.subscribedFiles.deleteFailed);
         },
         onSuccess: async () => {
-            queryClient.removeQueries({ queryKey: ["subscription", id] });
-            await queryClient.invalidateQueries({ queryKey: subscriptionsKey });
-            await navigate({ to: "/subscriptions" });
+            queryClient.removeQueries({ queryKey: ["subscribedFile", id] });
+            await queryClient.invalidateQueries({ queryKey: subscribedFilesKey });
+            await navigate({ to: "/subscribed-files" });
         },
     });
 
@@ -147,7 +149,7 @@ export function SubscriptionDetailScreen({ id }: { id: string }) {
         return (
             <section className="flex flex-col gap-3">
                 <ErrorText error={error} />
-                <Link to="/subscriptions" className="underline">
+                <Link to="/subscribed-files" className="underline">
                     {messages.common.back}
                 </Link>
             </section>
@@ -164,14 +166,14 @@ export function SubscriptionDetailScreen({ id }: { id: string }) {
     return (
         <section className="flex flex-col gap-4">
             <div className="flex items-center gap-3">
-                <Link to="/subscriptions" className="underline">
+                <Link to="/subscribed-files" className="underline">
                     {messages.common.back}
                 </Link>
                 <h2 className="text-lg font-semibold">{data.fileName}</h2>
             </div>
             <dl>
                 <Field label={messages.common.status}>{data.status}</Field>
-                <Field label={messages.subscriptions.blocks}>
+                <Field label={messages.subscribedFiles.blocks}>
                     <div className="flex items-center gap-3">
                         <ProgressBar done={data.blockCountDownloaded} total={data.blockCountTotal} />
                         <span>
@@ -183,7 +185,7 @@ export function SubscriptionDetailScreen({ id }: { id: string }) {
                     <span className="font-mono text-xs">{data.rootHash}</span>
                 </Field>
                 {data.failedReason && (
-                    <Field label={messages.subscriptions.failedReason}>
+                    <Field label={messages.subscribedFiles.failedReason}>
                         <span className="text-red-600">{data.failedReason}</span>
                     </Field>
                 )}
@@ -192,11 +194,11 @@ export function SubscriptionDetailScreen({ id }: { id: string }) {
             </dl>
             <div className="flex gap-2">
                 {data.status === "Completed" && (
-                    <a className={buttonClass} href={`/api/v1/subscriptions/${data.id}/content`}>
-                        {messages.subscriptions.download}
+                    <a className={buttonClass} href={`/api/v1/subscribed-files/${data.id}/content`}>
+                        {messages.subscribedFiles.download}
                     </a>
                 )}
-                {isActiveSubscription(data.status) && (
+                {isActiveSubscribedFile(data.status) && (
                     <button
                         type="button"
                         className={dangerClass}
@@ -206,12 +208,12 @@ export function SubscriptionDetailScreen({ id }: { id: string }) {
                         {messages.common.cancel}
                     </button>
                 )}
-                {isTerminalSubscription(data.status) && (
+                {isTerminalSubscribedFile(data.status) && (
                     <button
                         type="button"
                         className={dangerClass}
                         disabled={remove.isPending}
-                        onClick={() => window.confirm(messages.subscriptions.deleteConfirm) && remove.mutate()}
+                        onClick={() => window.confirm(messages.subscribedFiles.deleteConfirm) && remove.mutate()}
                     >
                         {messages.common.delete}
                     </button>

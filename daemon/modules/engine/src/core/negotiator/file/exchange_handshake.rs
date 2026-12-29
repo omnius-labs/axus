@@ -3,7 +3,7 @@ use std::time::Duration;
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
-    base::connection::{FramedRecvExt as _, FramedSendExt as _},
+    base::connection::stream::packet::{FramedRecvExt as _, FramedSendExt as _},
     core::session::model::Session,
     generated::axus::file::ExchangeMessage,
     prelude::*,
@@ -82,7 +82,10 @@ mod tests {
     };
 
     use crate::{
-        base::connection::{FramedRecvExt as _, FramedSendExt as _, FramedStream},
+        base::connection::stream::{
+            framed::FramedStream,
+            packet::{FramedRecvExt as _, FramedSendExt as _},
+        },
         core::session::model::{Session, SessionHandshakeType, SessionType},
         generated::axus::file::ExchangeMessage,
         prelude::*,

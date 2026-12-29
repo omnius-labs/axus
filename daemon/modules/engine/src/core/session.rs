@@ -1,10 +1,7 @@
-mod accepter;
-mod connector;
+pub(crate) mod accepter;
+pub(crate) mod connector;
 pub mod message;
 pub mod model;
-
-pub use accepter::*;
-pub use connector::*;
 
 #[cfg(test)]
 mod tests {
@@ -40,22 +37,32 @@ mod tests {
         model::omni_secure::{CipherAlgorithmType, HashAlgorithmType, KeyDerivationAlgorithmType, KeyExchangeAlgorithmType},
         service::connection::secure::{OmniSecureStream, OmniSecureStreamType},
     };
+    use omnius_core_rocketpack::{RocketPackDecoder, RocketPackDecoderError, RocketPackEncoder, RocketPackEncoderError, RocketPackStruct};
 
-    use crate::protocol::session::*;
     use crate::{
         base::{
             connection::{
-                ConnectionTcpAccepter, ConnectionTcpConnector, ConnectionTcpConnectorImpl, FramedRecvExt as _, FramedSendExt as _, FramedStream, TcpProxyOption, TcpProxyType,
+                stream::{
+                    framed::FramedStream,
+                    packet::{FramedRecvExt as _, FramedSendExt as _},
+                },
+                tcp::{
+                    accepter::ConnectionTcpAccepter,
+                    connector::{ConnectionTcpConnector, ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
+                },
             },
             lifecycle::Shutdown,
         },
-        core::session::{
-            SessionAccepter, SessionConnector,
-            message::{HelloMessage, SessionVersion, V1RequestMessage, V1RequestType, V1ResultMessage, V1ResultType},
-            model::{SessionOption, SessionType},
-        },
         prelude::*,
+        protocol::session::*,
         test_support::TEST_WATCHDOG,
+    };
+
+    use super::{
+        accepter::SessionAccepter,
+        connector::SessionConnector,
+        message::{HelloMessage, SessionVersion, V1RequestMessage, V1RequestType, V1ResultMessage, V1ResultType},
+        model::{SessionOption, SessionType},
     };
 
     /// The handshake deadline of the tests that answer one step late, and how late that answer is.

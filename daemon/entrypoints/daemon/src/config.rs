@@ -81,7 +81,7 @@ pub struct CoreConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiConfig {
     pub listen_addr: String,
-    /// Largest declared publication size in bytes. Zero means no limit.
+    /// Largest declared size of a published file in bytes. Zero means no limit.
     pub max_upload_size: i64,
 }
 

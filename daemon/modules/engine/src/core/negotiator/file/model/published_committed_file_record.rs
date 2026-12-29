@@ -2,7 +2,7 @@ use jiff::Timestamp;
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-pub struct PublishedCommittedFile {
+pub struct PublishedCommittedFileRecord {
     pub id: String,
     pub root_hash: OmniHash,
     pub file_name: String,
@@ -14,7 +14,7 @@ pub struct PublishedCommittedFile {
 }
 
 #[derive(Clone)]
-pub struct PublishedCommittedBlock {
+pub struct PublishedCommittedBlockRecord {
     pub root_hash: OmniHash,
     pub block_hash: OmniHash,
     pub rank: u32,

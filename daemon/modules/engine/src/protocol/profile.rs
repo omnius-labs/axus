@@ -1,4 +1,6 @@
-use crate::{generated::axus::profile as wire, model::Profile, prelude::*};
+use omnius_core_rocketpack::{RocketPackDecoderError, RocketPackEncoderError, RocketPackStruct as _};
+
+use crate::{generated::axus::profile as wire, model::Profile};
 
 use super::MessageCodec;
 
@@ -31,12 +33,11 @@ mod tests {
     use testresult::TestResult;
 
     use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
-    use omnius_core_rocketpack::RocketPackBytesEncoder;
+    use omnius_core_rocketpack::{RocketPackBytesEncoder, RocketPackDecoderError, RocketPackEncoder as _};
 
     use crate::{
         generated::axus::profile::{ExchangeMessage, MAX_PROFILE_ID_LENGTH},
         model::{Profile, ProfileDraft},
-        prelude::*,
         protocol::MessageCodec as _,
     };
 

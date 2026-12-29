@@ -2,15 +2,15 @@ use std::{collections::HashMap, sync::Arc};
 
 use enumflags2::BitFlags;
 
+use omnius_core_rocketpack::{RocketPackDecoder, RocketPackDecoderError, RocketPackEncoderError, RocketPackStruct as _};
+
 use crate::{
-    core::negotiator::node::{AnnounceLocation, MAX_HOPS, NodeFinderVersion, NodeMessage},
-    generated::axus::model::NodeProfile as WireNodeProfile,
-    generated::axus::node as wire,
+    core::negotiator::node::message::{AnnounceLocation, MAX_HOPS, NodeFinderVersion, NodeMessage},
+    generated::axus::{model::NodeProfile as WireNodeProfile, node as wire},
     model::NodeProfile,
-    prelude::*,
 };
 
-use super::{EncodedSize, MessageCodec, NodeProfileCodec};
+use super::{MessageCodec, encoded_size::EncodedSize, node_profile::NodeProfileCodec};
 
 /// The largest frame a NodeFinder message may be.
 pub const MAX_FRAME_LENGTH: usize = wire::MAX_MESSAGE_LENGTH as usize;
@@ -134,10 +134,9 @@ mod tests {
         generated::omni_hash::{OmniHash, OmniHashAlgorithmType},
         model::omni_addr::OmniAddr,
     };
-    use omnius_core_rocketpack::RocketPackBytesEncoder;
+    use omnius_core_rocketpack::{RocketPackBytesEncoder, RocketPackEncoder as _};
 
-    use crate::model::AssetKey;
-    use crate::test_support::TestNodeProfile;
+    use crate::{model::AssetKey, test_support::TestNodeProfile};
 
     use super::*;
 

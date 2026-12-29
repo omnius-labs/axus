@@ -1,4 +1,5 @@
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
+use omnius_core_rocketpack::RocketPackDecoderError;
 
 use crate::{generated::axus::model as wire, model::NodeProfile, prelude::*};
 

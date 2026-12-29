@@ -6,9 +6,9 @@ use tracing::warn;
 
 use omnius_core_base::sleeper::Sleeper;
 
-use crate::base::lifecycle::{Shutdown, TaskGroup};
+use crate::base::lifecycle::{Shutdown, task_group::TaskGroup};
 
-use super::*;
+use super::exchange_context::ExchangeContext;
 
 /// Keeps what the Session workers read up to date: the root hashes that are provided and fetched, and the nodes to unchoke.
 pub struct TaskUpkeep {

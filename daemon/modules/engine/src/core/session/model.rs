@@ -7,7 +7,7 @@ use omnius_core_omnikit::generated::{
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
 use crate::{
-    base::connection::FramedStream,
+    base::connection::stream::framed::FramedStream,
     model::NodeProfile,
     protocol::{file, node, profile},
 };

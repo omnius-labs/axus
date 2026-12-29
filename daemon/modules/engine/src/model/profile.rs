@@ -3,6 +3,7 @@ use std::{collections::HashSet, time::Duration};
 use jiff::Timestamp;
 
 use omnius_core_omnikit::generated::omni_sign::{OmniCert, OmniSignType, OmniSigner};
+use omnius_core_rocketpack::RocketPackStruct as _;
 
 use crate::{generated::axus::model as wire, model::ProfileId, prelude::*, result::Result};
 
@@ -261,8 +262,9 @@ mod tests {
         omni_hash::{OmniHash, OmniHashAlgorithmType},
         omni_sign::{OmniSignType, OmniSigner},
     };
+    use omnius_core_rocketpack::RocketPackStruct as _;
 
-    use crate::{generated::axus::model as wire, model::ProfileId, prelude::*};
+    use crate::{generated::axus::model as wire, model::ProfileId};
 
     use super::{Profile, ProfileDraft};
 

@@ -1,4 +1,4 @@
-import { ApiError, type Publication, reportUnauthorized, throwIfFailed } from "./api";
+import { ApiError, type PublishedFile, reportUnauthorized, throwIfFailed } from "./api";
 import { messages } from "./messages";
 
 export const CHUNK_BYTES = 8 * 1024 * 1024;
@@ -29,14 +29,14 @@ export function sleepWithSignal(ms: number, signal?: AbortSignal) {
     });
 }
 
-const contentPath = (id: string) => `/api/v1/publications/${id}/content`;
+const contentPath = (id: string) => `/api/v1/published-files/${id}/content`;
 
 // The daemon's offset comes from the resource itself, never from what the client sent.
 async function storedBytes(id: string) {
-    const response = await fetch(`/api/v1/publications/${id}`);
-    if (response.status === 401) reportUnauthorized(`/api/v1/publications/${id}`);
-    await throwIfFailed(response, messages.publications.uploadFailed);
-    return ((await response.json()) as Publication).receivedBytes;
+    const response = await fetch(`/api/v1/published-files/${id}`);
+    if (response.status === 401) reportUnauthorized(`/api/v1/published-files/${id}`);
+    await throwIfFailed(response, messages.publishedFiles.uploadFailed);
+    return ((await response.json()) as PublishedFile).receivedBytes;
 }
 
 async function offsetAfterBackoff(id: string, offset: number, backoff: number, sleep: Sleep, signal?: AbortSignal) {
@@ -82,16 +82,16 @@ export async function uploadContent({ id, file, signal, onProgress, sleep = slee
         if (response.status === 409) {
             const body = (await response.json().catch(() => undefined)) as { receivedBytes?: number } | undefined;
             const next = body?.receivedBytes ?? (await storedBytes(id));
-            // A conflict that moves nowhere means the publication no longer accepts content.
-            if (next === offset) throw new ApiError(409, messages.publications.uploadFailed, next);
+            // A conflict that moves nowhere means the published file no longer accepts content.
+            if (next === offset) throw new ApiError(409, messages.publishedFiles.uploadFailed, next);
             offset = next;
         } else if (response.status === 413) {
             throw new ApiError(413, messages.errors.tooLarge(file.size));
         } else if (response.status === 507) {
             throw new ApiError(507, messages.errors.insufficientStorage);
         } else {
-            await throwIfFailed(response, messages.publications.uploadFailed);
-            offset = ((await response.json()) as Publication).receivedBytes;
+            await throwIfFailed(response, messages.publishedFiles.uploadFailed);
+            offset = ((await response.json()) as PublishedFile).receivedBytes;
         }
         onProgress?.(offset);
     }

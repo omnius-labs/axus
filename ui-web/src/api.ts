@@ -2,8 +2,8 @@ import createClient, { type Middleware } from "openapi-fetch";
 import type { components, paths } from "./api/schema";
 import { messages } from "./messages";
 
-export type Publication = components["schemas"]["Publication"];
-export type Subscription = components["schemas"]["Subscription"];
+export type PublishedFile = components["schemas"]["PublishedFile"];
+export type SubscribedFile = components["schemas"]["SubscribedFile"];
 export type ErrorResponse = components["schemas"]["ErrorResponse"];
 
 export const api = createClient<paths>({ baseUrl: "/api/v1" });

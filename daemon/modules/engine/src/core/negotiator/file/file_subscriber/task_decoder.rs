@@ -15,10 +15,16 @@ use tokio_util::{bytes::Bytes, sync::CancellationToken};
 
 use omnius_core_base::{clock::Clock, sleeper::Sleeper};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
+use omnius_core_rocketpack::RocketPackStruct as _;
 
-use crate::base::lifecycle::{Shutdown, TaskGroup};
+use crate::{
+    base::lifecycle::{Shutdown, task_group::TaskGroup},
+    core::negotiator::file::model::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus},
+    generated::axus::file::MerkleLayer,
+    prelude::*,
+};
 
-use super::{store::FileSubscriberStore, *};
+use super::store::FileSubscriberStore;
 
 pub struct TaskDecoder {
     store: Arc<FileSubscriberStore>,
@@ -194,7 +200,7 @@ impl TaskDecoder {
         let Some(file) = self.store.find_file(id).await? else {
             return Ok(None);
         };
-        if file.status != SubscribedFileStatus::Decoding {
+        if file.status != SubscribedFileRecordStatus::Decoding {
             return Ok(None);
         }
         let blocks = self.store.blocks(&file.root_hash, file.rank).await?;
@@ -256,7 +262,7 @@ impl TaskDecoder {
                 return Ok(None);
             }
             let layer = MerkleLayer::import(&Bytes::from(output.into_inner()))?;
-            if file.rank != SubscribedFile::UNKNOWN_ROOT_RANK && Some(layer.rank) != file.rank.checked_sub(1) {
+            if file.rank != SubscribedFileRecord::UNKNOWN_ROOT_RANK && Some(layer.rank) != file.rank.checked_sub(1) {
                 return Err(Error::new(ErrorKind::InvalidFormat).with_message("unexpected merkle layer rank"));
             }
             if token.is_cancelled() || !self.store.advance_layer(&file, layer).await? {

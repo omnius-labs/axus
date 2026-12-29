@@ -1,8 +1,8 @@
 pub mod authentication;
 pub mod health;
 pub mod library;
-pub mod publications;
-pub mod subscriptions;
+pub mod published_files;
+pub mod subscribed_files;
 
 // Error handler for unhandled errors.
 #[async_trait::async_trait]

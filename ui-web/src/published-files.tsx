@@ -1,44 +1,44 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { api, isNotFound, type Publication, unwrap } from "./api";
+import { api, isNotFound, type PublishedFile, unwrap } from "./api";
 import { LibraryPicker } from "./library";
 import { messages } from "./messages";
-import { isActivePublication, isTerminalPublication, itemRefetchInterval, POLL_LIST_MS } from "./status";
+import { isActivePublishedFile, isTerminalPublishedFile, itemRefetchInterval, POLL_LIST_MS } from "./status";
 import { buttonClass, CopyBox, dangerClass, ErrorText, Field, formatTime, ProgressBar } from "./ui";
 import { uploadContent } from "./upload";
 
-const publicationsKey = ["publications"] as const;
+const publishedFilesKey = ["publishedFiles"] as const;
 
-export function usePublicationList() {
+export function usePublishedFileList() {
     return useQuery({
-        queryKey: publicationsKey,
-        queryFn: async () => unwrap(await api.GET("/publications"), messages.errors.generic).publications,
+        queryKey: publishedFilesKey,
+        queryFn: async () => unwrap(await api.GET("/published-files"), messages.errors.generic).publishedFiles,
         refetchInterval: POLL_LIST_MS,
     });
 }
 
-function usePublication(id: string) {
+function usePublishedFile(id: string) {
     return useQuery({
-        queryKey: ["publication", id],
+        queryKey: ["publishedFile", id],
         queryFn: async () =>
             unwrap(
-                await api.GET("/publications/{publicationId}", { params: { path: { publicationId: id } } }),
+                await api.GET("/published-files/{publishedFileId}", { params: { path: { publishedFileId: id } } }),
                 messages.errors.generic,
             ),
         refetchInterval: (query) =>
             isNotFound(query.state.error)
                 ? false
-                : itemRefetchInterval(!!query.state.data && isTerminalPublication(query.state.data.status)),
+                : itemRefetchInterval(!!query.state.data && isTerminalPublishedFile(query.state.data.status)),
     });
 }
 
-function shareText(item: Publication) {
+function shareText(item: PublishedFile) {
     return `${messages.common.rootHash}: ${item.rootHash}\n${messages.common.name}: ${item.fileName}`;
 }
 
 // Sends a file from the stored offset while the page is open. A page unload warns the user,
-// and the publication stays `Receiving` so a later visit resumes it.
+// and the published file stays `Receiving` so a later visit resumes it.
 function useUploader() {
     const queryClient = useQueryClient();
     const controller = useRef<AbortController | null>(null);
@@ -50,7 +50,7 @@ function useUploader() {
         if (!uploading) return;
         const warn = (event: BeforeUnloadEvent) => {
             event.preventDefault();
-            event.returnValue = messages.publications.leaveWarning;
+            event.returnValue = messages.publishedFiles.leaveWarning;
         };
         window.addEventListener("beforeunload", warn);
         return () => window.removeEventListener("beforeunload", warn);
@@ -72,24 +72,24 @@ function useUploader() {
             return false;
         } finally {
             setUploading(false);
-            await queryClient.invalidateQueries({ queryKey: publicationsKey });
+            await queryClient.invalidateQueries({ queryKey: publishedFilesKey });
         }
     };
     return { upload, uploading, error, received };
 }
 
-export function PublicationsScreen() {
-    const { data, error } = usePublicationList();
+export function PublishedFilesScreen() {
+    const { data, error } = usePublishedFileList();
     return (
         <section className="flex flex-col gap-4">
             <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold">{messages.publications.title}</h2>
-                <Link to="/publications/new" className={buttonClass}>
-                    {messages.publications.new}
+                <h2 className="text-lg font-semibold">{messages.publishedFiles.title}</h2>
+                <Link to="/published-files/new" className={buttonClass}>
+                    {messages.publishedFiles.new}
                 </Link>
             </div>
             <ErrorText error={error} />
-            {data?.length === 0 && <p>{messages.publications.empty}</p>}
+            {data?.length === 0 && <p>{messages.publishedFiles.empty}</p>}
             <table className="w-full border-collapse text-left">
                 <thead>
                     <tr className="border-b">
@@ -105,8 +105,8 @@ export function PublicationsScreen() {
                         <tr key={item.id} className="border-b">
                             <td>
                                 <Link
-                                    to="/publications/$publicationId"
-                                    params={{ publicationId: item.id }}
+                                    to="/published-files/$publishedFileId"
+                                    params={{ publishedFileId: item.id }}
                                     className="underline"
                                 >
                                     {item.fileName}
@@ -128,7 +128,7 @@ export function PublicationsScreen() {
     );
 }
 
-export function NewPublicationScreen() {
+export function NewPublishedFileScreen() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const [file, setFile] = useState<File | null>(null);
@@ -136,24 +136,24 @@ export function NewPublicationScreen() {
     const create = useMutation({
         mutationFn: async (chosen: File) => {
             const created = unwrap(
-                await api.POST("/publications", { body: { fileName: chosen.name, size: chosen.size } }),
-                messages.publications.createFailed,
+                await api.POST("/published-files", { body: { fileName: chosen.name, size: chosen.size } }),
+                messages.publishedFiles.createFailed,
             );
-            await queryClient.invalidateQueries({ queryKey: publicationsKey });
+            await queryClient.invalidateQueries({ queryKey: publishedFilesKey });
             if (await uploader.upload(created.id, chosen))
-                await navigate({ to: "/publications/$publicationId", params: { publicationId: created.id } });
+                await navigate({ to: "/published-files/$publishedFileId", params: { publishedFileId: created.id } });
         },
     });
     const busy = create.isPending || uploader.uploading;
     return (
         <section className="flex flex-col gap-6">
-            <h2 className="text-lg font-semibold">{messages.publications.new}</h2>
+            <h2 className="text-lg font-semibold">{messages.publishedFiles.new}</h2>
             <div className="flex flex-col gap-2 border p-3">
-                <h3 className="font-medium">{messages.publications.upload}</h3>
+                <h3 className="font-medium">{messages.publishedFiles.upload}</h3>
                 <div className="flex gap-2">
                     <input
                         type="file"
-                        aria-label={messages.publications.upload}
+                        aria-label={messages.publishedFiles.upload}
                         onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                     />
                     <button
@@ -162,49 +162,51 @@ export function NewPublicationScreen() {
                         disabled={!file || busy}
                         onClick={() => file && create.mutate(file)}
                     >
-                        {busy ? messages.publications.uploading : messages.publications.publish}
+                        {busy ? messages.publishedFiles.uploading : messages.publishedFiles.publish}
                     </button>
                 </div>
                 {file && uploader.uploading && <ProgressBar done={uploader.received} total={file.size} />}
                 <ErrorText error={create.error ?? uploader.error} />
             </div>
             <div className="flex flex-col gap-2">
-                <h3 className="font-medium">{messages.publications.library}</h3>
+                <h3 className="font-medium">{messages.publishedFiles.library}</h3>
                 <LibraryPicker />
             </div>
         </section>
     );
 }
 
-export function PublicationDetailScreen({ id }: { id: string }) {
+export function PublishedFileDetailScreen({ id }: { id: string }) {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
-    const { data, error } = usePublication(id);
+    const { data, error } = usePublishedFile(id);
     const uploader = useUploader();
     const [resumeError, setResumeError] = useState("");
     const done = async () => {
-        await queryClient.invalidateQueries({ queryKey: publicationsKey });
-        await queryClient.invalidateQueries({ queryKey: ["publication", id] });
+        await queryClient.invalidateQueries({ queryKey: publishedFilesKey });
+        await queryClient.invalidateQueries({ queryKey: ["publishedFile", id] });
     };
     const cancel = useMutation({
         mutationFn: async () =>
             unwrap(
-                await api.POST("/publications/{publicationId}/cancel", { params: { path: { publicationId: id } } }),
-                messages.publications.cancelFailed,
+                await api.POST("/published-files/{publishedFileId}/cancel", {
+                    params: { path: { publishedFileId: id } },
+                }),
+                messages.publishedFiles.cancelFailed,
             ),
         onSuccess: done,
     });
     const remove = useMutation({
         mutationFn: async () => {
-            const { response, error } = await api.DELETE("/publications/{publicationId}", {
-                params: { path: { publicationId: id } },
+            const { response, error } = await api.DELETE("/published-files/{publishedFileId}", {
+                params: { path: { publishedFileId: id } },
             });
-            if (!response.ok) throw new Error(error?.message ?? messages.publications.deleteFailed);
+            if (!response.ok) throw new Error(error?.message ?? messages.publishedFiles.deleteFailed);
         },
         onSuccess: async () => {
-            queryClient.removeQueries({ queryKey: ["publication", id] });
-            await queryClient.invalidateQueries({ queryKey: publicationsKey });
-            await navigate({ to: "/publications" });
+            queryClient.removeQueries({ queryKey: ["publishedFile", id] });
+            await queryClient.invalidateQueries({ queryKey: publishedFilesKey });
+            await navigate({ to: "/published-files" });
         },
     });
 
@@ -212,7 +214,7 @@ export function PublicationDetailScreen({ id }: { id: string }) {
         return (
             <section className="flex flex-col gap-3">
                 <ErrorText error={error} />
-                <Link to="/publications" className="underline">
+                <Link to="/published-files" className="underline">
                     {messages.common.back}
                 </Link>
             </section>
@@ -230,18 +232,18 @@ export function PublicationDetailScreen({ id }: { id: string }) {
         setResumeError("");
         if (!chosen) return;
         if (chosen.name !== data.fileName || chosen.size !== data.size) {
-            setResumeError(messages.publications.resumeMismatch);
+            setResumeError(messages.publishedFiles.resumeMismatch);
             return;
         }
         void uploader.upload(id, chosen);
     };
     const confirmDelete = () => {
-        if (data.status !== "Committed" || window.confirm(messages.publications.deleteCommitted)) remove.mutate();
+        if (data.status !== "Committed" || window.confirm(messages.publishedFiles.deleteCommitted)) remove.mutate();
     };
     return (
         <section className="flex flex-col gap-4">
             <div className="flex items-center gap-3">
-                <Link to="/publications" className="underline">
+                <Link to="/published-files" className="underline">
                     {messages.common.back}
                 </Link>
                 <h2 className="text-lg font-semibold">{data.fileName}</h2>
@@ -257,7 +259,7 @@ export function PublicationDetailScreen({ id }: { id: string }) {
                     </Field>
                 )}
                 {data.failedReason && (
-                    <Field label={messages.publications.failedReason}>
+                    <Field label={messages.publishedFiles.failedReason}>
                         <span className="text-red-600">{data.failedReason}</span>
                     </Field>
                 )}
@@ -266,16 +268,16 @@ export function PublicationDetailScreen({ id }: { id: string }) {
             </dl>
             {data.rootHash && (
                 <div className="flex flex-col gap-1">
-                    <h3 className="font-medium">{messages.publications.shareText}</h3>
+                    <h3 className="font-medium">{messages.publishedFiles.shareText}</h3>
                     <CopyBox text={shareText(data)} />
                 </div>
             )}
             {data.status === "Receiving" && (
                 <div className="flex flex-col gap-1">
-                    <p>{messages.publications.resumeHint}</p>
+                    <p>{messages.publishedFiles.resumeHint}</p>
                     <input
                         type="file"
-                        aria-label={messages.publications.resume}
+                        aria-label={messages.publishedFiles.resume}
                         disabled={uploader.uploading}
                         onChange={(event) => resume(event.target.files?.[0])}
                     />
@@ -288,7 +290,7 @@ export function PublicationDetailScreen({ id }: { id: string }) {
                 </div>
             )}
             <div className="flex gap-2">
-                {isActivePublication(data.status) && (
+                {isActivePublishedFile(data.status) && (
                     <button
                         type="button"
                         className={dangerClass}
@@ -298,7 +300,7 @@ export function PublicationDetailScreen({ id }: { id: string }) {
                         {messages.common.cancel}
                     </button>
                 )}
-                {isTerminalPublication(data.status) && (
+                {isTerminalPublishedFile(data.status) && (
                     <button type="button" className={dangerClass} disabled={remove.isPending} onClick={confirmDelete}>
                         {messages.common.delete}
                     </button>

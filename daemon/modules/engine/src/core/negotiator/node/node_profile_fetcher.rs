@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use async_trait::async_trait;
 
-use crate::{Result, model::NodeProfile};
+use crate::{model::NodeProfile, result::Result};
 
 #[async_trait]
 pub trait NodeProfileFetcher {

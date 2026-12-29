@@ -22,7 +22,7 @@ pub struct LibraryRoot {
     pub path: PathBuf,
 }
 
-/// The configured roots a publication may read, and the containment rules over them.
+/// The configured roots files may be published from, and the containment rules over them.
 pub struct LibraryRoots {
     roots: Vec<LibraryRoot>,
 }

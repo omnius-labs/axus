@@ -125,7 +125,8 @@ jobs:
       - name: Setup cargo make
         uses: davidB/rust-cargo-make@v1
         with:
-          version: latest
+          # The action downloads the Linux musl archive, which 0.38.0 does not publish.
+          version: "0.37.24"
 
       - name: Setup rust cache
         uses: Swatinem/rust-cache@v2.9.3

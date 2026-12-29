@@ -34,7 +34,7 @@ use super::{
 #[derive(Default)]
 pub struct ProvidedRootHashes {
     provided: HashSet<OmniHash>,
-    /// The root hashes of Downloading subscriptions, in the order of their priority.
+    /// The root hashes of Downloading subscribed files, in the order of their priority.
     fetching: Vec<OmniHash>,
 }
 
@@ -250,7 +250,7 @@ impl ExchangeContext {
         Ok(())
     }
 
-    /// Reads a block this node provides, from the publisher or from a subscription.
+    /// Reads a block this node provides, from the publisher or from a subscribed file.
     pub async fn read_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Option<Vec<u8>>> {
         if let Some(bytes) = self.file_publisher.read_block(root_hash, block_hash).await? {
             return Ok(Some(bytes.to_vec()));

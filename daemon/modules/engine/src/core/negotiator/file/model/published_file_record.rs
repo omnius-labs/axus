@@ -5,7 +5,7 @@ use super::{
     published_uncommitted_file_record::{PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus},
 };
 
-/// The stored state a publication ID resolves to.
+/// The stored state a published file ID resolves to.
 pub enum PublishedFileRecord {
     Uncommitted(PublishedUncommittedFileRecord),
     Committed(PublishedCommittedFileRecord),

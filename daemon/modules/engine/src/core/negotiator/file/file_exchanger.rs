@@ -19,7 +19,7 @@ use super::{
 #[derive(Debug, Clone)]
 pub struct FileExchangerOption {
     pub state_dir: PathBuf,
-    /// Sessions dialed for the root hashes of Downloading subscriptions.
+    /// Sessions dialed for the root hashes of Downloading subscribed files.
     pub max_connected_session_for_fetch_count: usize,
     /// Sessions dialed for the other provided root hashes.
     pub max_connected_session_for_serve_count: usize,
@@ -440,7 +440,7 @@ mod tests {
         async fn wait_completed(&self, id: &str) -> TestResult {
             let ctx = self.ctx().clone();
             Watchdog::wait_for_with_snapshot(
-                "the subscription completes",
+                "the subscribed file completes",
                 || {
                     let subscriber = ctx.file_subscriber.clone();
                     let id = id.to_string();
@@ -450,7 +450,7 @@ mod tests {
                         };
                         assert!(
                             !matches!(file.status, SubscribedFileRecordStatus::Failed | SubscribedFileRecordStatus::Canceled),
-                            "the subscription ended without completing: {:?}",
+                            "the subscribed file ended without completing: {:?}",
                             file.failed_reason
                         );
                         file.status == SubscribedFileRecordStatus::Completed
@@ -772,7 +772,7 @@ mod tests {
         assert_eq!(subscriber.ctx().file_subscriber.read_provided_block(&root_hash, &root_hash).await?, None, "{case}");
 
         if violation {
-            // Another node still provides the file, and the subscription completes without the excluded one.
+            // Another node still provides the file, and the subscribed file completes without the excluded one.
             subscriber.knows(&[&peer.endpoint.profile, &publisher.endpoint.profile]);
             subscriber.wait_completed(&id).await?;
             assert_eq!(tokio::fs::read(&output).await?, content, "{case}");
@@ -788,7 +788,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_peer_that_breaks_the_protocol_or_stops_answering_is_excluded() -> TestResult {
-        // The last value is whether the peer violates the protocol. The subscription then completes from another node.
+        // The last value is whether the peer violates the protocol. The subscribed file then completes from another node.
         for (name, behavior, violation) in [
             ("a block that does not match its hash", Behavior::BadBlock, true),
             ("a block nobody requested", Behavior::UnrequestedBlock, true),

@@ -11,9 +11,9 @@ use crate::{models, types::*};
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum CancelPublicationResponse {
-    /// The publication state after the request.
-    Status200_ThePublicationStateAfterTheRequest(models::Publication),
+pub enum CancelPublishedFileResponse {
+    /// The published file state after the request.
+    Status200_ThePublishedFileStateAfterTheRequest(models::PublishedFile),
     /// The resource does not exist.
     Status404_TheResourceDoesNotExist(models::ErrorResponse),
     /// The request conflicts with the current state.
@@ -25,9 +25,9 @@ pub enum CancelPublicationResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum CreatePublicationResponse {
-    /// The publication is ready to receive content.
-    Status202_ThePublicationIsReadyToReceiveContent(models::Publication),
+pub enum CreatePublishedFileResponse {
+    /// The published file is ready to receive content.
+    Status202_ThePublishedFileIsReadyToReceiveContent(models::PublishedFile),
     /// The request is malformed.
     Status400_TheRequestIsMalformed(models::ErrorResponse),
     /// The request conflicts with the current state.
@@ -43,9 +43,9 @@ pub enum CreatePublicationResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum DeletePublicationResponse {
-    /// The publication is gone.
-    Status204_ThePublicationIsGone,
+pub enum DeletePublishedFileResponse {
+    /// The published file is gone.
+    Status204_ThePublishedFileIsGone,
     /// The resource does not exist.
     Status404_TheResourceDoesNotExist(models::ErrorResponse),
     /// The request conflicts with the current state.
@@ -57,9 +57,9 @@ pub enum DeletePublicationResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum GetPublicationResponse {
-    /// Publication state.
-    Status200_PublicationState(models::Publication),
+pub enum GetPublishedFileResponse {
+    /// Published file state.
+    Status200_PublishedFileState(models::PublishedFile),
     /// The resource does not exist.
     Status404_TheResourceDoesNotExist(models::ErrorResponse),
     /// Internal server error.
@@ -69,9 +69,9 @@ pub enum GetPublicationResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum ListPublicationsResponse {
-    /// Known publications.
-    Status200_KnownPublications(models::PublicationList),
+pub enum ListPublishedFilesResponse {
+    /// Known published files.
+    Status200_KnownPublishedFiles(models::PublishedFileList),
     /// Internal server error.
     Status500_InternalServerError(models::ErrorResponse),
 }
@@ -79,9 +79,9 @@ pub enum ListPublicationsResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum WritePublicationContentResponse {
+pub enum WritePublishedFileContentResponse {
     /// The content was accepted.
-    Status200_TheContentWasAccepted(models::Publication),
+    Status200_TheContentWasAccepted(models::PublishedFile),
     /// The request is malformed.
     Status400_TheRequestIsMalformed(models::ErrorResponse),
     /// The resource does not exist.
@@ -96,60 +96,60 @@ pub enum WritePublicationContentResponse {
     Status500_InternalServerError(models::ErrorResponse),
 }
 
-/// Publications
+/// PublishedFiles
 #[async_trait]
 #[allow(clippy::ptr_arg)]
-pub trait Publications<E: std::fmt::Debug + Send + Sync + 'static = ()>: super::ErrorHandler<E> {
-    /// Cancel a publication.
+pub trait PublishedFiles<E: std::fmt::Debug + Send + Sync + 'static = ()>: super::ErrorHandler<E> {
+    /// Cancel a published file.
     ///
-    /// CancelPublication - POST /api/v1/publications/{publicationId}/cancel
-    async fn cancel_publication(
+    /// CancelPublishedFile - POST /api/v1/published-files/{publishedFileId}/cancel
+    async fn cancel_published_file(
         &self,
 
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::CancelPublicationPathParams,
-    ) -> Result<CancelPublicationResponse, E>;
+        path_params: &models::CancelPublishedFilePathParams,
+    ) -> Result<CancelPublishedFileResponse, E>;
 
-    /// Declare a publication and start receiving its content.
+    /// Declare a file to publish and start receiving its content.
     ///
-    /// CreatePublication - POST /api/v1/publications
-    async fn create_publication(&self, method: &Method, host: &Host, cookies: &CookieJar, body: &models::CreatePublicationRequest) -> Result<CreatePublicationResponse, E>;
+    /// CreatePublishedFile - POST /api/v1/published-files
+    async fn create_published_file(&self, method: &Method, host: &Host, cookies: &CookieJar, body: &models::CreatePublishedFileRequest) -> Result<CreatePublishedFileResponse, E>;
 
-    /// Remove a publication.
+    /// Remove a published file.
     ///
-    /// DeletePublication - DELETE /api/v1/publications/{publicationId}
-    async fn delete_publication(
+    /// DeletePublishedFile - DELETE /api/v1/published-files/{publishedFileId}
+    async fn delete_published_file(
         &self,
 
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::DeletePublicationPathParams,
-    ) -> Result<DeletePublicationResponse, E>;
+        path_params: &models::DeletePublishedFilePathParams,
+    ) -> Result<DeletePublishedFileResponse, E>;
 
-    /// Get a publication.
+    /// Get a published file.
     ///
-    /// GetPublication - GET /api/v1/publications/{publicationId}
-    async fn get_publication(&self, method: &Method, host: &Host, cookies: &CookieJar, path_params: &models::GetPublicationPathParams) -> Result<GetPublicationResponse, E>;
+    /// GetPublishedFile - GET /api/v1/published-files/{publishedFileId}
+    async fn get_published_file(&self, method: &Method, host: &Host, cookies: &CookieJar, path_params: &models::GetPublishedFilePathParams) -> Result<GetPublishedFileResponse, E>;
 
-    /// List publications.
+    /// List published files.
     ///
-    /// ListPublications - GET /api/v1/publications
-    async fn list_publications(&self, method: &Method, host: &Host, cookies: &CookieJar) -> Result<ListPublicationsResponse, E>;
+    /// ListPublishedFiles - GET /api/v1/published-files
+    async fn list_published_files(&self, method: &Method, host: &Host, cookies: &CookieJar) -> Result<ListPublishedFilesResponse, E>;
 
     /// Append content at the received offset.
     ///
-    /// WritePublicationContent - PUT /api/v1/publications/{publicationId}/content
-    async fn write_publication_content(
+    /// WritePublishedFileContent - PUT /api/v1/published-files/{publishedFileId}/content
+    async fn write_published_file_content(
         &self,
 
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        header_params: &models::WritePublicationContentHeaderParams,
-        path_params: &models::WritePublicationContentPathParams,
+        header_params: &models::WritePublishedFileContentHeaderParams,
+        path_params: &models::WritePublishedFileContentPathParams,
         body: &Bytes,
-    ) -> Result<WritePublicationContentResponse, E>;
+    ) -> Result<WritePublishedFileContentResponse, E>;
 }

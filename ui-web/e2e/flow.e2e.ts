@@ -39,7 +39,7 @@ async function createOwner(page: Page, url: string, password: string) {
     await page.getByLabel(messages.auth.password, { exact: true }).fill(password);
     await page.getByLabel(messages.auth.passwordAgain).fill(password);
     await page.getByRole("button", { name: messages.auth.createOwner }).click();
-    await expect(page).toHaveURL(/\/publications$/);
+    await expect(page).toHaveURL(/\/published-files$/);
 }
 
 test.describe
@@ -73,23 +73,23 @@ test.describe
 
             await first.getByLabel(messages.auth.passwordAgain).fill(FIRST_PASSWORD);
             await first.getByRole("button", { name: messages.auth.createOwner }).click();
-            await expect(first).toHaveURL(/\/publications$/);
-            await expect(first.getByText(messages.publications.empty)).toBeVisible();
+            await expect(first).toHaveURL(/\/published-files$/);
+            await expect(first.getByText(messages.publishedFiles.empty)).toBeVisible();
         });
 
         test("a wrong password is refused and a login returns to the requested route", async () => {
             await first.getByRole("button", { name: messages.nav.logout }).click();
             await expect(first).toHaveURL(/\/login$/);
 
-            await first.goto(`${firstUrl}/subscriptions`);
-            await expect(first).toHaveURL(/\/login\?redirect=%2Fsubscriptions$/);
+            await first.goto(`${firstUrl}/subscribed-files`);
+            await expect(first).toHaveURL(/\/login\?redirect=%2Fsubscribed-files$/);
             await first.getByLabel(messages.auth.password, { exact: true }).fill("wrong");
             await first.getByRole("button", { name: messages.auth.login }).click();
             await expect(first.getByRole("alert")).toHaveText(messages.auth.loginFailed);
 
             await first.getByLabel(messages.auth.password, { exact: true }).fill(FIRST_PASSWORD);
             await first.getByRole("button", { name: messages.auth.login }).click();
-            await expect(first).toHaveURL(/\/subscriptions$/);
+            await expect(first).toHaveURL(/\/subscribed-files$/);
         });
 
         test("an upload is sent in 8 MiB chunks and commits", async () => {
@@ -98,12 +98,12 @@ test.describe
                 if (request.method() === "PUT" && request.url().endsWith("/content"))
                     chunks.push(request.headers()["content-range"] ?? "");
             });
-            await first.goto(`${firstUrl}/publications/new`);
+            await first.goto(`${firstUrl}/published-files/new`);
             await first
-                .getByLabel(messages.publications.upload)
+                .getByLabel(messages.publishedFiles.upload)
                 .setInputFiles({ name: UPLOAD_NAME, mimeType: "application/octet-stream", buffer: UPLOAD });
-            await first.getByRole("button", { name: messages.publications.publish }).click();
-            await expect(first).toHaveURL(/\/publications\/[^/]+$/);
+            await first.getByRole("button", { name: messages.publishedFiles.publish }).click();
+            await expect(first).toHaveURL(/\/published-files\/[^/]+$/);
             await expect(first.getByRole("heading", { name: UPLOAD_NAME })).toBeVisible();
             await expect(first.getByText("Committed", { exact: true })).toBeVisible();
 
@@ -117,54 +117,54 @@ test.describe
         });
 
         test("a library file is published from the root without an upload", async () => {
-            await first.goto(`${firstUrl}/publications/new`);
+            await first.goto(`${firstUrl}/published-files/new`);
             await first.getByLabel(messages.library.chooseRoot).selectOption({ index: 1 });
             await first.getByRole("button", { name: new RegExp(LIBRARY_FILE_NAME) }).click();
-            await expect(first).toHaveURL(/\/publications\/[^/]+$/);
+            await expect(first).toHaveURL(/\/published-files\/[^/]+$/);
             await expect(first.getByRole("heading", { name: LIBRARY_FILE_NAME })).toBeVisible();
             await expect(first.getByText("Committed", { exact: true })).toBeVisible();
         });
 
-        test("the list shows both committed publications", async () => {
-            await first.goto(`${firstUrl}/publications`);
+        test("the list shows both committed published files", async () => {
+            await first.goto(`${firstUrl}/published-files`);
             await expect(first.getByRole("link", { name: UPLOAD_NAME })).toBeVisible();
             await expect(first.getByRole("link", { name: LIBRARY_FILE_NAME })).toBeVisible();
         });
 
         test("the second daemon subscribes by root hash and downloads the same bytes", async () => {
-            // The first block arrives about a minute after the subscription, once the daemons have found each other.
+            // The first block arrives about a minute after subscribing, once the daemons have found each other.
             test.setTimeout(300_000);
             await createOwner(second, secondUrl, SECOND_PASSWORD);
-            await second.goto(`${secondUrl}/subscriptions`);
-            await second.getByLabel(messages.subscriptions.rootHash).fill(rootHash);
-            await second.getByLabel(messages.subscriptions.fileName).fill(UPLOAD_NAME);
-            await second.getByRole("button", { name: messages.subscriptions.subscribe }).click();
-            await expect(second).toHaveURL(/\/subscriptions\/[^/]+$/);
+            await second.goto(`${secondUrl}/subscribed-files`);
+            await second.getByLabel(messages.subscribedFiles.rootHash).fill(rootHash);
+            await second.getByLabel(messages.subscribedFiles.fileName).fill(UPLOAD_NAME);
+            await second.getByRole("button", { name: messages.subscribedFiles.subscribe }).click();
+            await expect(second).toHaveURL(/\/subscribed-files\/[^/]+$/);
 
             // The daemons must find each other before the first block arrives.
             await expect(second.getByText("Completed", { exact: true })).toBeVisible({ timeout: 240_000 });
             const [download] = await Promise.all([
                 second.waitForEvent("download"),
-                second.getByRole("link", { name: messages.subscriptions.download }).click(),
+                second.getByRole("link", { name: messages.subscribedFiles.download }).click(),
             ]);
             expect(download.suggestedFilename()).toBe(UPLOAD_NAME);
             const saved = await download.path();
             expect(sha256(await readFile(saved))).toBe(sha256(UPLOAD));
         });
 
-        test("a terminal subscription and a committed publication are deleted after a confirmation", async () => {
-            const subscriptionConfirm = acceptNextDialog(second);
+        test("a terminal subscribed file and a committed published file are deleted after a confirmation", async () => {
+            const subscribedFileConfirm = acceptNextDialog(second);
             await second.getByRole("button", { name: messages.common.delete }).click();
-            expect(await subscriptionConfirm).toBe(messages.subscriptions.deleteConfirm);
-            await expect(second).toHaveURL(/\/subscriptions$/);
-            await expect(second.getByText(messages.subscriptions.empty)).toBeVisible();
+            expect(await subscribedFileConfirm).toBe(messages.subscribedFiles.deleteConfirm);
+            await expect(second).toHaveURL(/\/subscribed-files$/);
+            await expect(second.getByText(messages.subscribedFiles.empty)).toBeVisible();
 
-            await first.goto(`${firstUrl}/publications`);
+            await first.goto(`${firstUrl}/published-files`);
             await first.getByRole("link", { name: UPLOAD_NAME }).click();
-            const publicationConfirm = acceptNextDialog(first);
+            const publishedFileConfirm = acceptNextDialog(first);
             await first.getByRole("button", { name: messages.common.delete }).click();
-            expect(await publicationConfirm).toBe(messages.publications.deleteCommitted);
-            await expect(first).toHaveURL(/\/publications$/);
+            expect(await publishedFileConfirm).toBe(messages.publishedFiles.deleteCommitted);
+            await expect(first).toHaveURL(/\/published-files$/);
             await expect(first.getByRole("link", { name: UPLOAD_NAME })).toHaveCount(0);
             await expect(first.getByRole("link", { name: LIBRARY_FILE_NAME })).toBeVisible();
         });

@@ -7,7 +7,7 @@ use std::{
 use parking_lot::Mutex;
 use tokio::sync::Mutex as TokioMutex;
 
-/// One lock per output destination, so a long write of one subscription delays only the operations on that destination.
+/// One lock per output destination, so a long write of one subscribed file delays only the operations on that destination.
 #[derive(Default)]
 pub struct OutputLocks {
     locks: Mutex<HashMap<PathBuf, Arc<TokioMutex<()>>>>,

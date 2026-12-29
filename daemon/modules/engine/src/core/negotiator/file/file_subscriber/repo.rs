@@ -94,7 +94,7 @@ CREATE INDEX IF NOT EXISTS index_root_hash_rank_index_for_blocks ON blocks (root
         rows.into_iter().map(|(hash,)| OmniHash::from_str(&hash).map_err(Into::into)).collect()
     }
 
-    /// Which of the hashes this node provides, in one query. The rows and the subscriptions are checked the same
+    /// Which of the hashes this node provides, in one query. The rows and the subscribed files are checked the same
     /// way as `contains_provided_block`, so that answering a request and reading a block agree.
     pub async fn contains_provided_blocks(&self, root_hash: &OmniHash, block_hashes: &[OmniHash]) -> Result<Vec<bool>> {
         if block_hashes.is_empty() {
@@ -136,7 +136,7 @@ SELECT 1
         Ok(found.is_some())
     }
 
-    /// The blocks each Downloading subscription of the root hash is waiting for that are not saved yet, with their rank.
+    /// The blocks each Downloading subscribed file of the root hash is waiting for that are not saved yet, with their rank.
     pub async fn find_missing_blocks(&self, root_hash: &OmniHash) -> Result<Vec<(OmniHash, u32)>> {
         let rows: Vec<(String, i64)> = sqlx::query_as(
             r#"
@@ -175,7 +175,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
             .await?;
         let status: Option<SubscribedFileRecordStatus> = sqlx::query_scalar("SELECT status FROM files WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
         if status == Some(SubscribedFileRecordStatus::Finalizing) {
-            return Err(Error::new(ErrorKind::Reject).with_message("subscription is finalizing"));
+            return Err(Error::new(ErrorKind::Reject).with_message("subscribed file is finalizing"));
         }
         tx.commit().await?;
         Ok(())
@@ -228,7 +228,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
             return Ok(false);
         }
         for block in blocks {
-            // Another subscription may have received this hash after Store checked the key.
+            // Another subscribed file may have received this hash after Store checked the key.
             sqlx::query("INSERT INTO blocks (root_hash, block_hash, rank, `index`, downloaded) VALUES (?, ?, ?, ?, (? OR EXISTS (SELECT 1 FROM blocks WHERE root_hash = ? AND block_hash = ? AND downloaded = 1))) ON CONFLICT DO NOTHING")
                 .bind(block.root_hash.to_string())
                 .bind(block.block_hash.to_string())
@@ -324,7 +324,7 @@ SELECT *
 
         let file = res.into()?;
         if file.status == SubscribedFileRecordStatus::Finalizing {
-            return Err(Error::new(ErrorKind::Reject).with_message("subscription is finalizing"));
+            return Err(Error::new(ErrorKind::Reject).with_message("subscribed file is finalizing"));
         }
 
         sqlx::query(

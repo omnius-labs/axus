@@ -117,7 +117,7 @@ impl FilePublisherStore {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn create_publication(
+    pub async fn create_published_file(
         &self,
         staging_dir: &Path,
         file_name: &str,
@@ -139,7 +139,7 @@ impl FilePublisherStore {
         let _guard = self.lock.lock().await;
         let id = self.tsid_provider.lock().create().to_string();
         if self.repo.contains_uncommitted_file(&id).await? || self.repo.find_committed_file_by_id(&id).await?.is_some() {
-            return Err(Error::new(ErrorKind::AlreadyExists).with_message("publication id already exists"));
+            return Err(Error::new(ErrorKind::AlreadyExists).with_message("published file id already exists"));
         }
         tokio::fs::create_dir_all(staging_dir).await?;
         let file_path = staging_dir.join(&id);
@@ -252,7 +252,7 @@ impl FilePublisherStore {
         Ok(AppendContentResult::Accepted { received_bytes: end })
     }
 
-    pub async fn cancel_publication(&self, id: &str) -> Result<bool> {
+    pub async fn cancel_published_file(&self, id: &str) -> Result<bool> {
         let _guard = self.lock.lock().await;
         let Some(file) = self.repo.find_uncommitted_file_by_id(id).await? else {
             return Ok(false);
@@ -262,13 +262,13 @@ impl FilePublisherStore {
         }
         self.delete_source(&file).await;
         if let Err(error) = self.cleanup_blocks_locked(id).await {
-            warn!(?error, "canceled publication block cleanup failed");
+            warn!(?error, "canceled published file block cleanup failed");
             self.sweep_after_failure_locked().await;
         }
         Ok(true)
     }
 
-    pub async fn get_publication(&self, id: &str) -> Result<Option<PublishedFileRecord>> {
+    pub async fn get_published_file(&self, id: &str) -> Result<Option<PublishedFileRecord>> {
         if let Some(file) = self.repo.find_uncommitted_file_by_id(id).await? {
             return Ok(Some(PublishedFileRecord::Uncommitted(file)));
         }
@@ -278,7 +278,7 @@ impl FilePublisherStore {
         Ok(Some(PublishedFileRecord::Committed(file)))
     }
 
-    pub async fn list_publications(&self) -> Result<Vec<PublishedFileRecord>> {
+    pub async fn list_published_files(&self) -> Result<Vec<PublishedFileRecord>> {
         let mut views: Vec<PublishedFileRecord> = self.repo.get_uncommitted_files().await?.into_iter().map(PublishedFileRecord::Uncommitted).collect();
         for file in self.repo.get_committed_files().await? {
             views.push(PublishedFileRecord::Committed(file));
@@ -286,7 +286,7 @@ impl FilePublisherStore {
         Ok(views)
     }
 
-    pub async fn remove_publication(&self, id: &str) -> Result<PublishedFileRemoveResult> {
+    pub async fn remove_published_file(&self, id: &str) -> Result<PublishedFileRemoveResult> {
         let _guard = self.lock.lock().await;
         if let Some(file) = self.repo.find_uncommitted_file_by_id(id).await? {
             if matches!(
@@ -298,7 +298,7 @@ impl FilePublisherStore {
             self.repo.delete_uncommitted_file(id).await?;
             self.delete_source(&file).await;
             if let Err(error) = self.cleanup_blocks_locked(id).await {
-                warn!(?error, "removed publication block cleanup failed");
+                warn!(?error, "removed published file block cleanup failed");
                 self.sweep_after_failure_locked().await;
             }
             return Ok(PublishedFileRemoveResult::Removed);
@@ -325,7 +325,7 @@ impl FilePublisherStore {
         match tokio::fs::remove_file(&file.file_path).await {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => warn!(?error, path = file.file_path, "staged publication file deletion failed"),
+            Err(error) => warn!(?error, path = file.file_path, "staged file deletion failed"),
         }
     }
 
@@ -845,7 +845,7 @@ mod tests {
 
             let store = fixture.open().await?;
             if interrupted == Interrupted::AfterTheCommit {
-                assert!(matches!(store.get_publication(&id).await?, Some(PublishedFileRecord::Committed(file)) if file.id == id && file.root_hash == root));
+                assert!(matches!(store.get_published_file(&id).await?, Some(PublishedFileRecord::Committed(file)) if file.id == id && file.root_hash == root));
             } else {
                 assert!(stored_keys(&store)?.is_empty(), "{interrupted:?}");
                 assert!(store.get_published_root_hashes().await?.is_empty(), "{interrupted:?}");
@@ -1079,24 +1079,24 @@ mod tests {
 
     // Data loss: two names share the blocks of one root hash, and removing one must not delete them.
     #[tokio::test]
-    async fn remove_publication_by_id_preserves_shared_root_until_last_name() -> TestResult {
+    async fn remove_published_file_by_id_preserves_shared_root_until_last_name() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
         let first = store.import("source", "a", 256, None, 0).await?;
         let root = commit_dummy(&store, &first).await?;
-        match store.get_publication(&first).await? {
+        match store.get_published_file(&first).await? {
             Some(PublishedFileRecord::Committed(file)) => {
                 assert_eq!(file.id, first);
                 assert_eq!(file.root_hash, root);
                 assert_eq!(file.file_name, "a");
                 assert_eq!(file.size, 0);
             }
-            _ => panic!("committed publication is not readable"),
+            _ => panic!("committed published file is not readable"),
         }
         let second = store.import("source", "b", 512, None, 0).await?;
         assert_eq!(commit_dummy(&store, &second).await?, root);
         let ids: HashSet<String> = store
-            .list_publications()
+            .list_published_files()
             .await?
             .into_iter()
             .map(|view| match view {
@@ -1105,15 +1105,15 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, HashSet::from([first.clone(), second.clone()]));
-        assert_eq!(store.remove_publication(&first).await?, PublishedFileRemoveResult::Removed);
-        assert!(store.get_publication(&first).await?.is_none());
-        match store.get_publication(&second).await? {
+        assert_eq!(store.remove_published_file(&first).await?, PublishedFileRemoveResult::Removed);
+        assert!(store.get_published_file(&first).await?.is_none());
+        match store.get_published_file(&second).await? {
             Some(PublishedFileRecord::Committed(file)) => assert_eq!(file.id, second),
-            _ => panic!("remaining publication is not readable"),
+            _ => panic!("remaining published file is not readable"),
         }
         assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"block")));
-        assert_eq!(store.remove_publication(&second).await?, PublishedFileRemoveResult::Removed);
-        assert!(store.get_publication(&second).await?.is_none());
+        assert_eq!(store.remove_published_file(&second).await?, PublishedFileRemoveResult::Removed);
+        assert!(store.get_published_file(&second).await?.is_none());
         assert!(store.read_block(&root, &root).await?.is_none());
         assert_eq!(store.repo.contains_committed_blocks(&root, std::slice::from_ref(&root)).await?, [false]);
         assert!(store.repo.get_committed_files().await?.is_empty());
@@ -1217,11 +1217,11 @@ mod tests {
 
     // Data corruption: an upload that resumes at a wrong offset would publish damaged content.
     #[tokio::test]
-    async fn a_publication_is_created_before_its_content_and_follows_the_offsets() -> TestResult {
+    async fn a_published_file_is_created_before_its_content_and_follows_the_offsets() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
         let staging = fixture.path().join("uploads");
-        let file = store.create_publication(&staging, "a.bin", 4, 256, None, 0).await?;
+        let file = store.create_published_file(&staging, "a.bin", 4, 256, None, 0).await?;
         assert_eq!(file.status, PublishedUncommittedFileRecordStatus::Receiving);
         assert_eq!(
             store.append_content(&file.id, 1, Bytes::from_static(b"abcd")).await?,
@@ -1244,12 +1244,12 @@ mod tests {
             PublishedUncommittedFileRecordStatus::Pending
         );
         assert_eq!(tokio::fs::read(staging.join(&file.id)).await?, b"abcd");
-        assert!(store.cancel_publication(&file.id).await?);
+        assert!(store.cancel_published_file(&file.id).await?);
         assert_eq!(
             store.repo.find_uncommitted_file_by_id(&file.id).await?.unwrap().status,
             PublishedUncommittedFileRecordStatus::Canceled
         );
-        assert_eq!(store.remove_publication(&file.id).await?, PublishedFileRemoveResult::Removed);
+        assert_eq!(store.remove_published_file(&file.id).await?, PublishedFileRemoveResult::Removed);
         assert!(store.repo.find_uncommitted_file_by_id(&file.id).await?.is_none());
         assert!(!staging.join(&file.id).exists());
         Ok(())

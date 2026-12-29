@@ -8,10 +8,10 @@ function fakeDaemon(size: number, plan: Plan = {}) {
     let received = 0;
     let calls = 0;
     const ranges: string[] = [];
-    const publication = () => ({ id: "p1", fileName: "a.bin", size, receivedBytes: received, status: "Receiving" });
+    const publishedFile = () => ({ id: "p1", fileName: "a.bin", size, receivedBytes: received, status: "Receiving" });
     const handler = async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        if (!init?.method || init.method === "GET") return Response.json(publication());
+        if (!init?.method || init.method === "GET") return Response.json(publishedFile());
         calls += 1;
         const injected = plan.fail?.(calls);
         if (injected === "network") throw new TypeError("network down");
@@ -19,11 +19,11 @@ function fakeDaemon(size: number, plan: Plan = {}) {
         const range = new Headers(init.headers).get("content-range") ?? "";
         ranges.push(range);
         const [, start, end] = /bytes (\d+)-(\d+)\//.exec(range) ?? [];
-        expect(url).toBe("/api/v1/publications/p1/content");
+        expect(url).toBe("/api/v1/published-files/p1/content");
         if (Number(start) !== received)
             return Response.json({ kind: "Conflict", receivedBytes: received }, { status: 409 });
         received = Number(end) + 1;
-        return Response.json(publication());
+        return Response.json(publishedFile());
     };
     return { handler, ranges, stored: () => received };
 }

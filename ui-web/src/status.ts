@@ -1,18 +1,18 @@
-import type { Publication, Subscription } from "./api";
+import type { PublishedFile, SubscribedFile } from "./api";
 
-export type PublicationStatus = Publication["status"];
-export type SubscriptionStatus = Subscription["status"];
+export type PublishedFileStatus = PublishedFile["status"];
+export type SubscribedFileStatus = SubscribedFile["status"];
 
-const activePublication: readonly PublicationStatus[] = ["Receiving", "Pending", "Processing"];
-const activeSubscription: readonly SubscriptionStatus[] = ["Downloading", "Decoding"];
+const activePublishedFile: readonly PublishedFileStatus[] = ["Receiving", "Pending", "Processing"];
+const activeSubscribedFile: readonly SubscribedFileStatus[] = ["Downloading", "Decoding"];
 
 // Active rows may be canceled and terminal rows may be deleted. Finalizing is neither:
 // placement is already running, and the daemon answers 409 to both. A row is polled until it is terminal.
-export const isActivePublication = (status: PublicationStatus) => activePublication.includes(status);
-export const isActiveSubscription = (status: SubscriptionStatus) => activeSubscription.includes(status);
-export const isTerminalSubscription = (status: SubscriptionStatus) =>
+export const isActivePublishedFile = (status: PublishedFileStatus) => activePublishedFile.includes(status);
+export const isActiveSubscribedFile = (status: SubscribedFileStatus) => activeSubscribedFile.includes(status);
+export const isTerminalSubscribedFile = (status: SubscribedFileStatus) =>
     status === "Completed" || status === "Failed" || status === "Canceled";
-export const isTerminalPublication = (status: PublicationStatus) =>
+export const isTerminalPublishedFile = (status: PublishedFileStatus) =>
     status === "Committed" || status === "Failed" || status === "Canceled";
 
 export const POLL_ITEM_MS = 1000;
@@ -27,7 +27,7 @@ export function percent(done: number, total: number) {
 }
 
 // Returns a same-origin path or the fallback, so a crafted redirect cannot leave the site.
-export function safeRedirect(value: unknown, fallback = "/publications") {
+export function safeRedirect(value: unknown, fallback = "/published-files") {
     if (typeof value !== "string") return fallback;
     if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
     return value;

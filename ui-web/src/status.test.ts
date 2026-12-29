@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
-    isActivePublication,
-    isActiveSubscription,
-    isTerminalPublication,
-    isTerminalSubscription,
+    isActivePublishedFile,
+    isActiveSubscribedFile,
+    isTerminalPublishedFile,
+    isTerminalSubscribedFile,
     percent,
     safeRedirect,
 } from "./status";
 
 describe("status", () => {
     it("offers cancel for active rows and delete for terminal rows, and neither while finalizing", () => {
-        expect(isActivePublication("Processing")).toBe(true);
-        expect(isTerminalPublication("Committed")).toBe(true);
-        expect(isActiveSubscription("Downloading")).toBe(true);
-        expect(isTerminalSubscription("Completed")).toBe(true);
-        expect(isActiveSubscription("Finalizing") || isTerminalSubscription("Finalizing")).toBe(false);
+        expect(isActivePublishedFile("Processing")).toBe(true);
+        expect(isTerminalPublishedFile("Committed")).toBe(true);
+        expect(isActiveSubscribedFile("Downloading")).toBe(true);
+        expect(isTerminalSubscribedFile("Completed")).toBe(true);
+        expect(isActiveSubscribedFile("Finalizing") || isTerminalSubscribedFile("Finalizing")).toBe(false);
     });
 
     it("computes progress without dividing by zero", () => {
@@ -24,10 +24,10 @@ describe("status", () => {
     });
 
     it("keeps only same-origin redirects", () => {
-        expect(safeRedirect("/publications/abc")).toBe("/publications/abc");
-        expect(safeRedirect("//evil.example")).toBe("/publications");
-        expect(safeRedirect("https://evil.example")).toBe("/publications");
-        expect(safeRedirect("/\\evil.example")).toBe("/publications");
-        expect(safeRedirect(undefined)).toBe("/publications");
+        expect(safeRedirect("/published-files/abc")).toBe("/published-files/abc");
+        expect(safeRedirect("//evil.example")).toBe("/published-files");
+        expect(safeRedirect("https://evil.example")).toBe("/published-files");
+        expect(safeRedirect("/\\evil.example")).toBe("/published-files");
+        expect(safeRedirect(undefined)).toBe("/published-files");
     });
 });

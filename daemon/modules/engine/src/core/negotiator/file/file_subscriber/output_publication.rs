@@ -1,6 +1,6 @@
 use std::{io, path::Path};
 
-/// Moves the temporary output of a subscription to its destination.
+/// Moves the temporary output of a subscribed file to its destination.
 pub trait OutputPlacement: Send + Sync {
     /// Renames `source` to `destination`, and fails without a change when `destination` has an entry.
     fn rename(&self, source: &Path, destination: &Path) -> io::Result<()>;

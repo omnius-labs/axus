@@ -11,9 +11,9 @@ use crate::{models, types::*};
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum CancelSubscriptionResponse {
-    /// The subscription state after the request.
-    Status200_TheSubscriptionStateAfterTheRequest(models::Subscription),
+pub enum CancelSubscribedFileResponse {
+    /// The subscribed file state after the request.
+    Status200_TheSubscribedFileStateAfterTheRequest(models::SubscribedFile),
     /// The resource does not exist.
     Status404_TheResourceDoesNotExist(models::ErrorResponse),
     /// The request conflicts with the current state.
@@ -25,9 +25,9 @@ pub enum CancelSubscriptionResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum CreateSubscriptionResponse {
-    /// The subscription is fetching.
-    Status202_TheSubscriptionIsFetching(models::Subscription),
+pub enum CreateSubscribedFileResponse {
+    /// The subscribed file is fetching.
+    Status202_TheSubscribedFileIsFetching(models::SubscribedFile),
     /// The request is malformed.
     Status400_TheRequestIsMalformed(models::ErrorResponse),
     /// The request conflicts with the current state.
@@ -39,9 +39,9 @@ pub enum CreateSubscriptionResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum DeleteSubscriptionResponse {
-    /// The subscription is gone.
-    Status204_TheSubscriptionIsGone,
+pub enum DeleteSubscribedFileResponse {
+    /// The subscribed file is gone.
+    Status204_TheSubscribedFileIsGone,
     /// The resource does not exist.
     Status404_TheResourceDoesNotExist(models::ErrorResponse),
     /// The request conflicts with the current state.
@@ -53,9 +53,9 @@ pub enum DeleteSubscriptionResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum GetSubscriptionResponse {
-    /// Subscription state.
-    Status200_SubscriptionState(models::Subscription),
+pub enum GetSubscribedFileResponse {
+    /// Subscribed file state.
+    Status200_SubscribedFileState(models::SubscribedFile),
     /// The resource does not exist.
     Status404_TheResourceDoesNotExist(models::ErrorResponse),
     /// Internal server error.
@@ -65,7 +65,7 @@ pub enum GetSubscriptionResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum GetSubscriptionContentResponse {
+pub enum GetSubscribedFileContentResponse {
     /// The whole output.
     Status200_TheWholeOutput(ByteArray),
     /// A range of the output.
@@ -85,67 +85,81 @@ pub enum GetSubscriptionContentResponse {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[must_use]
 #[allow(clippy::large_enum_variant)]
-pub enum ListSubscriptionsResponse {
-    /// Known subscriptions.
-    Status200_KnownSubscriptions(models::SubscriptionList),
+pub enum ListSubscribedFilesResponse {
+    /// Known subscribed files.
+    Status200_KnownSubscribedFiles(models::SubscribedFileList),
     /// Internal server error.
     Status500_InternalServerError(models::ErrorResponse),
 }
 
-/// Subscriptions
+/// SubscribedFiles
 #[async_trait]
 #[allow(clippy::ptr_arg)]
-pub trait Subscriptions<E: std::fmt::Debug + Send + Sync + 'static = ()>: super::ErrorHandler<E> {
-    /// Cancel a subscription.
+pub trait SubscribedFiles<E: std::fmt::Debug + Send + Sync + 'static = ()>: super::ErrorHandler<E> {
+    /// Cancel a subscribed file.
     ///
-    /// CancelSubscription - POST /api/v1/subscriptions/{subscriptionId}/cancel
-    async fn cancel_subscription(
+    /// CancelSubscribedFile - POST /api/v1/subscribed-files/{subscribedFileId}/cancel
+    async fn cancel_subscribed_file(
         &self,
 
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::CancelSubscriptionPathParams,
-    ) -> Result<CancelSubscriptionResponse, E>;
+        path_params: &models::CancelSubscribedFilePathParams,
+    ) -> Result<CancelSubscribedFileResponse, E>;
 
     /// Start fetching a file.
     ///
-    /// CreateSubscription - POST /api/v1/subscriptions
-    async fn create_subscription(&self, method: &Method, host: &Host, cookies: &CookieJar, body: &models::CreateSubscriptionRequest) -> Result<CreateSubscriptionResponse, E>;
-
-    /// Remove a subscription.
-    ///
-    /// DeleteSubscription - DELETE /api/v1/subscriptions/{subscriptionId}
-    async fn delete_subscription(
+    /// CreateSubscribedFile - POST /api/v1/subscribed-files
+    async fn create_subscribed_file(
         &self,
 
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        path_params: &models::DeleteSubscriptionPathParams,
-        query_params: &models::DeleteSubscriptionQueryParams,
-    ) -> Result<DeleteSubscriptionResponse, E>;
+        body: &models::CreateSubscribedFileRequest,
+    ) -> Result<CreateSubscribedFileResponse, E>;
 
-    /// Get a subscription.
+    /// Remove a subscribed file.
     ///
-    /// GetSubscription - GET /api/v1/subscriptions/{subscriptionId}
-    async fn get_subscription(&self, method: &Method, host: &Host, cookies: &CookieJar, path_params: &models::GetSubscriptionPathParams) -> Result<GetSubscriptionResponse, E>;
+    /// DeleteSubscribedFile - DELETE /api/v1/subscribed-files/{subscribedFileId}
+    async fn delete_subscribed_file(
+        &self,
+
+        method: &Method,
+        host: &Host,
+        cookies: &CookieJar,
+        path_params: &models::DeleteSubscribedFilePathParams,
+        query_params: &models::DeleteSubscribedFileQueryParams,
+    ) -> Result<DeleteSubscribedFileResponse, E>;
+
+    /// Get a subscribed file.
+    ///
+    /// GetSubscribedFile - GET /api/v1/subscribed-files/{subscribedFileId}
+    async fn get_subscribed_file(
+        &self,
+
+        method: &Method,
+        host: &Host,
+        cookies: &CookieJar,
+        path_params: &models::GetSubscribedFilePathParams,
+    ) -> Result<GetSubscribedFileResponse, E>;
 
     /// Download the output.
     ///
-    /// GetSubscriptionContent - GET /api/v1/subscriptions/{subscriptionId}/content
-    async fn get_subscription_content(
+    /// GetSubscribedFileContent - GET /api/v1/subscribed-files/{subscribedFileId}/content
+    async fn get_subscribed_file_content(
         &self,
 
         method: &Method,
         host: &Host,
         cookies: &CookieJar,
-        header_params: &models::GetSubscriptionContentHeaderParams,
-        path_params: &models::GetSubscriptionContentPathParams,
-    ) -> Result<GetSubscriptionContentResponse, E>;
+        header_params: &models::GetSubscribedFileContentHeaderParams,
+        path_params: &models::GetSubscribedFileContentPathParams,
+    ) -> Result<GetSubscribedFileContentResponse, E>;
 
-    /// List subscriptions.
+    /// List subscribed files.
     ///
-    /// ListSubscriptions - GET /api/v1/subscriptions
-    async fn list_subscriptions(&self, method: &Method, host: &Host, cookies: &CookieJar) -> Result<ListSubscriptionsResponse, E>;
+    /// ListSubscribedFiles - GET /api/v1/subscribed-files
+    async fn list_subscribed_files(&self, method: &Method, host: &Host, cookies: &CookieJar) -> Result<ListSubscribedFilesResponse, E>;
 }

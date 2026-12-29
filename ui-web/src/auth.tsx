@@ -35,7 +35,7 @@ export function SetupScreen() {
             setError(messages.auth.loginFailed);
             return;
         }
-        await navigate({ to: "/publications" });
+        await navigate({ to: "/published-files" });
     };
     return (
         <form onSubmit={submit} className="mx-auto mt-24 flex w-80 flex-col gap-3">

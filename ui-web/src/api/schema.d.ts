@@ -21,7 +21,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/publications": {
+    "/published-files": {
         parameters: {
             query?: never;
             header?: never;
@@ -29,51 +29,51 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List publications
-         * @description One entry per committed file and one entry per publication
-         *     that is not committed, including failed and canceled ones.
-         *     Committing a root hash under a file name that already has a
-         *     committed file fails the publication.
+         * List published files
+         * @description One entry per committed file and one entry per file that is not
+         *     committed, including failed and canceled ones. Committing a
+         *     root hash under a file name that already has a committed file
+         *     fails the entry.
          */
-        get: operations["listPublications"];
+        get: operations["listPublishedFiles"];
         put?: never;
         /**
-         * Declare a publication and start receiving its content
-         * @description The daemon answers with a publication in `Receiving` (or in
+         * Declare a file to publish and start receiving its content
+         * @description The daemon answers with a published file in `Receiving` (or in
          *     `Pending` when the declared size is zero), and the client sends
          *     the bytes to the content route.
          */
-        post: operations["createPublication"];
+        post: operations["createPublishedFile"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/publications/{publicationId}": {
+    "/published-files/{publishedFileId}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get a publication */
-        get: operations["getPublication"];
+        /** Get a published file */
+        get: operations["getPublishedFile"];
         put?: never;
         post?: never;
         /**
-         * Remove a publication
-         * @description Removes a terminal publication. Removing a committed
-         *     publication also removes the committed file. An active
-         *     publication must be canceled first.
+         * Remove a published file
+         * @description Removes a terminal published file. Removing a committed
+         *     published file also removes the committed file. An active
+         *     published file must be canceled first.
          */
-        delete: operations["deletePublication"];
+        delete: operations["deletePublishedFile"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/publications/{publicationId}/cancel": {
+    "/published-files/{publishedFileId}/cancel": {
         parameters: {
             query?: never;
             header?: never;
@@ -83,18 +83,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel a publication
-         * @description Stops an active publication and leaves it in `Canceled`. A
-         *     terminal publication is returned unchanged.
+         * Cancel a published file
+         * @description Stops an active published file and leaves it in `Canceled`. A
+         *     terminal published file is returned unchanged.
          */
-        post: operations["cancelPublication"];
+        post: operations["cancelPublishedFile"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/publications/{publicationId}/content": {
+    "/published-files/{publishedFileId}/content": {
         parameters: {
             query?: never;
             header?: never;
@@ -105,10 +105,10 @@ export interface paths {
         /**
          * Append content at the received offset
          * @description Carries the bytes at the offset in `Content-Range` and returns
-         *     the publication with the new `receivedBytes`. A gap or an
+         *     the published file with the new `receivedBytes`. A gap or an
          *     overlap returns `409` with the current `receivedBytes`.
          */
-        put: operations["writePublicationContent"];
+        put: operations["writePublishedFileContent"];
         post?: never;
         delete?: never;
         options?: never;
@@ -116,48 +116,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/subscriptions": {
+    "/subscribed-files": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List subscriptions */
-        get: operations["listSubscriptions"];
+        /** List subscribed files */
+        get: operations["listSubscribedFiles"];
         put?: never;
         /** Start fetching a file */
-        post: operations["createSubscription"];
+        post: operations["createSubscribedFile"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/subscriptions/{subscriptionId}": {
+    "/subscribed-files/{subscribedFileId}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get a subscription */
-        get: operations["getSubscription"];
+        /** Get a subscribed file */
+        get: operations["getSubscribedFile"];
         put?: never;
         post?: never;
         /**
-         * Remove a subscription
-         * @description Removes a terminal subscription and leaves the placed output.
+         * Remove a subscribed file
+         * @description Removes a terminal subscribed file and leaves the placed output.
          *     `deleteOutput=true` also deletes the output file. An active
-         *     subscription must be canceled first.
+         *     subscribed file must be canceled first.
          */
-        delete: operations["deleteSubscription"];
+        delete: operations["deleteSubscribedFile"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/subscriptions/{subscriptionId}/cancel": {
+    "/subscribed-files/{subscribedFileId}/cancel": {
         parameters: {
             query?: never;
             header?: never;
@@ -167,18 +167,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel a subscription
-         * @description Stops an active subscription and leaves it in `Canceled`. A
-         *     subscription in `Finalizing` cannot be canceled.
+         * Cancel a subscribed file
+         * @description Stops an active subscribed file and leaves it in `Canceled`. A
+         *     subscribed file in `Finalizing` cannot be canceled.
          */
-        post: operations["cancelSubscription"];
+        post: operations["cancelSubscribedFile"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/subscriptions/{subscriptionId}/content": {
+    "/subscribed-files/{subscribedFileId}/content": {
         parameters: {
             query?: never;
             header?: never;
@@ -190,7 +190,7 @@ export interface paths {
          * @description Serves the output after `Completed` with `Range` and `ETag`.
          *     The response is always an attachment.
          */
-        get: operations["getSubscriptionContent"];
+        get: operations["getSubscribedFileContent"];
         put?: never;
         post?: never;
         delete?: never;
@@ -310,7 +310,7 @@ export interface components {
         LoginResponse: {
             token: string;
         };
-        CreatePublicationRequest: {
+        CreatePublishedFileRequest: {
             /** @description Required for an upload source. */
             fileName?: string;
             /**
@@ -318,9 +318,9 @@ export interface components {
              * @description The final size in bytes, required for an upload source.
              */
             size?: number;
-            source?: components["schemas"]["PublicationSource"];
+            source?: components["schemas"]["PublishedFileSource"];
         };
-        PublicationSource: {
+        PublishedFileSource: {
             /** @enum {string} */
             kind: "upload" | "library";
             /** @description The library root, required when kind is library. */
@@ -345,14 +345,14 @@ export interface components {
             /** Format: int64 */
             size?: number;
         };
-        Publication: {
+        PublishedFile: {
             id: string;
             fileName: string;
             /** Format: int64 */
             size: number;
             /** Format: int64 */
             receivedBytes: number;
-            status: components["schemas"]["PublicationStatus"];
+            status: components["schemas"]["PublishedFileStatus"];
             /** @description Present when Committed. */
             rootHash?: string;
             /** @description Present when Failed. */
@@ -362,20 +362,20 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        PublicationList: {
-            publications: components["schemas"]["Publication"][];
+        PublishedFileList: {
+            publishedFiles: components["schemas"]["PublishedFile"][];
         };
         /** @enum {string} */
-        PublicationStatus: "Receiving" | "Pending" | "Processing" | "Committed" | "Failed" | "Canceled";
-        CreateSubscriptionRequest: {
+        PublishedFileStatus: "Receiving" | "Pending" | "Processing" | "Committed" | "Failed" | "Canceled";
+        CreateSubscribedFileRequest: {
             rootHash: string;
             fileName: string;
         };
-        Subscription: {
+        SubscribedFile: {
             id: string;
             rootHash: string;
             fileName: string;
-            status: components["schemas"]["SubscriptionStatus"];
+            status: components["schemas"]["SubscribedFileStatus"];
             /**
              * Format: int64
              * @description Absent until the root block is decoded.
@@ -392,11 +392,11 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        SubscriptionList: {
-            subscriptions: components["schemas"]["Subscription"][];
+        SubscribedFileList: {
+            subscribedFiles: components["schemas"]["SubscribedFile"][];
         };
         /** @enum {string} */
-        SubscriptionStatus: "Downloading" | "Decoding" | "Finalizing" | "Completed" | "Failed" | "Canceled";
+        SubscribedFileStatus: "Downloading" | "Decoding" | "Finalizing" | "Completed" | "Failed" | "Canceled";
         ErrorResponse: {
             kind: components["schemas"]["ErrorKind"];
             message?: string;
@@ -536,8 +536,8 @@ export interface components {
     };
     parameters: {
         LibraryRootIdPath: string;
-        PublicationIdPath: string;
-        SubscriptionIdPath: string;
+        PublishedFileIdPath: string;
+        SubscribedFileIdPath: string;
     };
     requestBodies: never;
     headers: never;
@@ -571,7 +571,7 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
-    listPublications: {
+    listPublishedFiles: {
         parameters: {
             query?: never;
             header?: never;
@@ -580,19 +580,19 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Known publications. */
+            /** @description Known published files. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PublicationList"];
+                    "application/json": components["schemas"]["PublishedFileList"];
                 };
             };
             500: components["responses"]["InternalServerError"];
         };
     };
-    createPublication: {
+    createPublishedFile: {
         parameters: {
             query?: never;
             header?: never;
@@ -601,17 +601,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreatePublicationRequest"];
+                "application/json": components["schemas"]["CreatePublishedFileRequest"];
             };
         };
         responses: {
-            /** @description The publication is ready to receive content. */
+            /** @description The published file is ready to receive content. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Publication"];
+                    "application/json": components["schemas"]["PublishedFile"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -621,42 +621,42 @@ export interface operations {
             507: components["responses"]["InsufficientStorage"];
         };
     };
-    getPublication: {
+    getPublishedFile: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                publicationId: components["parameters"]["PublicationIdPath"];
+                publishedFileId: components["parameters"]["PublishedFileIdPath"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Publication state. */
+            /** @description Published file state. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Publication"];
+                    "application/json": components["schemas"]["PublishedFile"];
                 };
             };
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };
-    deletePublication: {
+    deletePublishedFile: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                publicationId: components["parameters"]["PublicationIdPath"];
+                publishedFileId: components["parameters"]["PublishedFileIdPath"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The publication is gone. */
+            /** @description The published file is gone. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -668,24 +668,24 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
-    cancelPublication: {
+    cancelPublishedFile: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                publicationId: components["parameters"]["PublicationIdPath"];
+                publishedFileId: components["parameters"]["PublishedFileIdPath"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The publication state after the request. */
+            /** @description The published file state after the request. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Publication"];
+                    "application/json": components["schemas"]["PublishedFile"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -693,18 +693,18 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
-    writePublicationContent: {
+    writePublishedFileContent: {
         parameters: {
             query?: never;
             header: {
                 /**
                  * @description `bytes <start>-<end>/<size>` with a start equal to the
-                 *     publication's `receivedBytes`.
+                 *     published file's `receivedBytes`.
                  */
                 "Content-Range": string;
             };
             path: {
-                publicationId: components["parameters"]["PublicationIdPath"];
+                publishedFileId: components["parameters"]["PublishedFileIdPath"];
             };
             cookie?: never;
         };
@@ -720,7 +720,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Publication"];
+                    "application/json": components["schemas"]["PublishedFile"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -731,7 +731,7 @@ export interface operations {
             507: components["responses"]["InsufficientStorage"];
         };
     };
-    listSubscriptions: {
+    listSubscribedFiles: {
         parameters: {
             query?: never;
             header?: never;
@@ -740,19 +740,19 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Known subscriptions. */
+            /** @description Known subscribed files. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SubscriptionList"];
+                    "application/json": components["schemas"]["SubscribedFileList"];
                 };
             };
             500: components["responses"]["InternalServerError"];
         };
     };
-    createSubscription: {
+    createSubscribedFile: {
         parameters: {
             query?: never;
             header?: never;
@@ -761,17 +761,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateSubscriptionRequest"];
+                "application/json": components["schemas"]["CreateSubscribedFileRequest"];
             };
         };
         responses: {
-            /** @description The subscription is fetching. */
+            /** @description The subscribed file is fetching. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Subscription"];
+                    "application/json": components["schemas"]["SubscribedFile"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -779,44 +779,44 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
-    getSubscription: {
+    getSubscribedFile: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                subscriptionId: components["parameters"]["SubscriptionIdPath"];
+                subscribedFileId: components["parameters"]["SubscribedFileIdPath"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Subscription state. */
+            /** @description Subscribed file state. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Subscription"];
+                    "application/json": components["schemas"]["SubscribedFile"];
                 };
             };
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };
-    deleteSubscription: {
+    deleteSubscribedFile: {
         parameters: {
             query?: {
                 deleteOutput?: boolean;
             };
             header?: never;
             path: {
-                subscriptionId: components["parameters"]["SubscriptionIdPath"];
+                subscribedFileId: components["parameters"]["SubscribedFileIdPath"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The subscription is gone. */
+            /** @description The subscribed file is gone. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -828,24 +828,24 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
-    cancelSubscription: {
+    cancelSubscribedFile: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                subscriptionId: components["parameters"]["SubscriptionIdPath"];
+                subscribedFileId: components["parameters"]["SubscribedFileIdPath"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The subscription state after the request. */
+            /** @description The subscribed file state after the request. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Subscription"];
+                    "application/json": components["schemas"]["SubscribedFile"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -853,14 +853,14 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
-    getSubscriptionContent: {
+    getSubscribedFileContent: {
         parameters: {
             query?: never;
             header?: {
                 Range?: string;
             };
             path: {
-                subscriptionId: components["parameters"]["SubscriptionIdPath"];
+                subscribedFileId: components["parameters"]["SubscribedFileIdPath"];
             };
             cookie?: never;
         };

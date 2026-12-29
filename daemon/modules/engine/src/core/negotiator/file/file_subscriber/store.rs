@@ -170,7 +170,7 @@ impl FileSubscriberStore {
         self.repo.get_provided_root_hashes().await
     }
 
-    /// Reads a saved block of a root hash this node provides. Blocks kept only by Canceled and Failed subscriptions are not read.
+    /// Reads a saved block of a root hash this node provides. Blocks kept only by Canceled and Failed subscribed files are not read.
     pub async fn read_provided_block(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Option<Vec<u8>>> {
         let _guard = self.lock.read().await;
         if !self.repo.contains_provided_block(root_hash, block_hash).await? {
@@ -606,7 +606,7 @@ mod tests {
         }
     }
 
-    async fn rank_zero_subscription(store: &FileSubscriberStore, output: &Path, content: &'static [u8]) -> TestResult<String> {
+    async fn rank_zero_subscribed_file(store: &FileSubscriberStore, output: &Path, content: &'static [u8]) -> TestResult<String> {
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, output.to_str().unwrap().as_bytes());
         let hash = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, content);
         let id = store.subscribe(&root, output.to_str().unwrap(), None, 0).await?;
@@ -635,15 +635,15 @@ mod tests {
     }
 
     /// Subscribes to `output` and stops right before its placement.
-    async fn finalizing_subscription(store: &FileSubscriberStore, output: &Path, content: &'static [u8]) -> TestResult<String> {
-        let id = rank_zero_subscription(store, output, content).await?;
+    async fn finalizing_subscribed_file(store: &FileSubscriberStore, output: &Path, content: &'static [u8]) -> TestResult<String> {
+        let id = rank_zero_subscribed_file(store, output, content).await?;
         write_temporary(store, &id, content).await?;
         assert!(store.begin_finalizing(&id).await?);
         Ok(id)
     }
 
     async fn status(store: &FileSubscriberStore, id: &str) -> TestResult<SubscribedFileRecordStatus> {
-        Ok(store.find_file(id).await?.ok_or("the subscription is missing")?.status)
+        Ok(store.find_file(id).await?.ok_or("the subscribed file is missing")?.status)
     }
 
     async fn wait_status(store: &FileSubscriberStore, id: &str, status: SubscribedFileRecordStatus) -> TestResult {
@@ -662,7 +662,7 @@ mod tests {
     async fn create_output_replaces_a_stale_temporary() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
-        let id = rank_zero_subscription(&store, &fixture.output(), b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &fixture.output(), b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
         assert_eq!(file.temporary_output_path().file_name().unwrap().to_str().unwrap(), format!(".output.axus-{id}.part"));
         tokio::fs::write(file.temporary_output_path(), b"stale partial").await?;
@@ -700,7 +700,7 @@ mod tests {
         for (name, rename, expected) in cases {
             let fixture = Fixture::new()?;
             let store = fixture.open_with(FakePlacement(rename)).await?;
-            let id = finalizing_subscription(&store, &fixture.output(), b"content").await?;
+            let id = finalizing_subscribed_file(&store, &fixture.output(), b"content").await?;
 
             store.finalize(&id).await?;
 
@@ -718,7 +718,7 @@ mod tests {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
         let output = fixture.output();
-        let id = finalizing_subscription(&store, &output, b"content").await?;
+        let id = finalizing_subscribed_file(&store, &output, b"content").await?;
 
         assert!(!store.fail(&id, "unknown commit outcome").await?);
         store.discard_output(&id).await?;
@@ -775,7 +775,7 @@ mod tests {
     async fn reopen_with_a_partial_temporary_restarts_decoding() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
-        let id = rank_zero_subscription(&store, &fixture.output(), b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &fixture.output(), b"content").await?;
         write_temporary(&store, &id, b"partial").await?;
         drop(store);
 
@@ -802,7 +802,7 @@ mod tests {
         let parent = fixture.path().join("parent");
         tokio::fs::create_dir(&parent).await?;
         let output = parent.join("output");
-        let id = finalizing_subscription(&store, &output, b"content").await?;
+        let id = finalizing_subscribed_file(&store, &output, b"content").await?;
 
         // The rename needs write access, and the sync needs read access to open the directory.
         for (mode, placed) in [(0o500, false), (0o300, true)] {
@@ -828,7 +828,7 @@ mod tests {
         let unavailable = fixture.path().join("unavailable");
         tokio::fs::create_dir(&parent).await?;
         let output = parent.join("output");
-        let id = finalizing_subscription(&store, &output, b"content").await?;
+        let id = finalizing_subscribed_file(&store, &output, b"content").await?;
         tokio::fs::rename(&parent, &unavailable).await?;
 
         let sleeper = Arc::new(RecordingSleeper::new());
@@ -864,7 +864,7 @@ mod tests {
     async fn the_decoder_retries_a_sweep_with_backoff() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
-        let id = rank_zero_subscription(&store, &fixture.output(), b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &fixture.output(), b"content").await?;
         let temporary = store.find_file(&id).await?.unwrap().temporary_output_path();
         tokio::fs::create_dir(&temporary).await?;
         store.cancel(&id).await?;
@@ -895,13 +895,13 @@ mod tests {
     async fn a_writer_of_one_destination_does_not_block_the_finalization_of_another() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
-        let writing = rank_zero_subscription(&store, &fixture.path().join("writing"), b"writing").await?;
+        let writing = rank_zero_subscribed_file(&store, &fixture.path().join("writing"), b"writing").await?;
         let writer = store.create_output(&store.find_file(&writing).await?.unwrap()).await?.unwrap();
         assert!(store.begin_finalizing(&writing).await?);
 
         let mut waiting = std::pin::pin!(store.finalize(&writing));
         let finish_another = async {
-            let finishing = finalizing_subscription(&store, &fixture.path().join("finishing"), b"finishing").await?;
+            let finishing = finalizing_subscribed_file(&store, &fixture.path().join("finishing"), b"finishing").await?;
             store.finalize(&finishing).await?;
             assert!(status(&store, &finishing).await? == SubscribedFileRecordStatus::Completed);
             TestResult::Ok(())
@@ -932,7 +932,7 @@ mod tests {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
         let output = fixture.output();
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &output, b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
         let hash = store.blocks(&file.root_hash, 0).await?[0].block_hash.clone();
         store.blocks_storage.delete(util::gen_block_path(&file.root_hash, &hash)).await?;
@@ -951,7 +951,7 @@ mod tests {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
         let output = fixture.path().join("x".repeat(250));
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &output, b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
         let error = tokio::fs::remove_file(file.temporary_output_path()).await.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidFilename);
@@ -974,12 +974,12 @@ mod tests {
         let store = fixture.open().await?;
         let directory = fixture.path().join("output-directory");
         tokio::fs::create_dir(&directory).await?;
-        let completed = finalizing_subscription(&store, &directory.join("completed"), b"content").await?;
+        let completed = finalizing_subscribed_file(&store, &directory.join("completed"), b"content").await?;
         store.finalize(&completed).await?;
-        let canceled = rank_zero_subscription(&store, &directory.join("canceled"), b"content").await?;
+        let canceled = rank_zero_subscribed_file(&store, &directory.join("canceled"), b"content").await?;
         write_temporary(&store, &canceled, b"content").await?;
         store.cancel(&canceled).await?;
-        let failed = rank_zero_subscription(&store, &directory.join("failed"), b"content").await?;
+        let failed = rank_zero_subscribed_file(&store, &directory.join("failed"), b"content").await?;
         store.fail(&failed, "failure").await?;
         tokio::fs::remove_dir_all(&directory).await?;
 
@@ -1006,7 +1006,7 @@ mod tests {
     async fn sweep_preserves_unowned_temporary_and_active_output() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
-        let id = rank_zero_subscription(&store, &fixture.output(), b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &fixture.output(), b"content").await?;
         write_temporary(&store, &id, b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
         let unowned = fixture.path().join(".output.axus-missing.part");
@@ -1028,7 +1028,7 @@ mod tests {
             let fixture = Fixture::new()?;
             let output = fixture.output();
             let store = fixture.open().await?;
-            let id = rank_zero_subscription(&store, &output, b"content").await?;
+            let id = rank_zero_subscribed_file(&store, &output, b"content").await?;
             let file = store.find_file(&id).await?.unwrap();
             if temporary {
                 write_temporary(&store, &id, b"content").await?;
@@ -1061,13 +1061,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unavailable_parent_defers_only_its_subscription_on_open() -> TestResult {
+    async fn unavailable_parent_defers_only_its_subscribed_file_on_open() -> TestResult {
         let fixture = Fixture::new()?;
         let parent = fixture.path().join("parent");
         tokio::fs::create_dir(&parent).await?;
         let output = parent.join("output");
         let store = fixture.open().await?;
-        let id = rank_zero_subscription(&store, &output, b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &output, b"content").await?;
         write_temporary(&store, &id, b"content").await?;
         store.begin_finalizing(&id).await?;
         tokio::fs::rename(&parent, fixture.path().join("unavailable")).await?;
@@ -1075,7 +1075,7 @@ mod tests {
         let store = fixture.open().await?;
         assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileRecordStatus::Finalizing);
         let other_output = fixture.path().join("other");
-        let other_id = rank_zero_subscription(&store, &other_output, b"other content").await?;
+        let other_id = rank_zero_subscribed_file(&store, &other_output, b"other content").await?;
         write_temporary(&store, &other_id, b"other content").await?;
         store.begin_finalizing(&other_id).await?;
         store.finalize(&other_id).await?;
@@ -1093,7 +1093,7 @@ mod tests {
         let unavailable = fixture.path().join("unavailable");
         tokio::fs::create_dir(&parent).await?;
         let store = fixture.open().await?;
-        let id = rank_zero_subscription(&store, &parent.join("output"), b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &parent.join("output"), b"content").await?;
         write_temporary(&store, &id, b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
         store.cancel(&id).await?;
@@ -1124,7 +1124,7 @@ mod tests {
         let store = fixture.open().await?;
         let parent = fixture.path().join("parent");
         tokio::fs::create_dir(&parent).await?;
-        let id = rank_zero_subscription(&store, &parent.join("file"), b"content").await?;
+        let id = rank_zero_subscribed_file(&store, &parent.join("file"), b"content").await?;
         let file = store.find_file(&id).await?.unwrap();
         let writer = store.create_output(&file).await?.unwrap();
         drop(writer);
@@ -1160,7 +1160,7 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: a subscription must not be given a destination that already holds something.
+    // Data loss: a subscribed file must not be given a destination that already holds something.
     #[tokio::test]
     async fn subscribe_rejects_an_existing_entry() -> TestResult {
         let fixture = Fixture::new()?;
@@ -1221,9 +1221,9 @@ mod tests {
         Ok(())
     }
 
-    // Data loss: subscriptions share the blocks of one root hash, and removing one must not delete them.
+    // Data loss: subscribed files share the blocks of one root hash, and removing one must not delete them.
     #[tokio::test]
-    async fn duplicate_subscriptions_share_progress_and_remove() -> TestResult {
+    async fn duplicate_subscribed_files_share_progress_and_remove() -> TestResult {
         let fixture = Fixture::new()?;
         let store = fixture.open().await?;
         let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");

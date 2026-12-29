@@ -17,7 +17,7 @@ json = false
 
 # [storage]
 # download_dir = "./downloads" # Defaults to <state_dir>/downloads
-# library_roots = ["./library"] # Directories a publication may read
+# library_roots = ["./library"] # Directories files may be published from
 
 # [web]
 # dir = "./web" # The build output of the browser client

@@ -84,49 +84,49 @@ pub struct ListLibraryEntriesQueryParams {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct CancelPublicationPathParams {
-    pub publication_id: String,
+pub struct CancelPublishedFilePathParams {
+    pub published_file_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct DeletePublicationPathParams {
-    pub publication_id: String,
+pub struct DeletePublishedFilePathParams {
+    pub published_file_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct GetPublicationPathParams {
-    pub publication_id: String,
+pub struct GetPublishedFilePathParams {
+    pub published_file_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct WritePublicationContentHeaderParams {
+pub struct WritePublishedFileContentHeaderParams {
     pub content_range: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct WritePublicationContentPathParams {
-    pub publication_id: String,
+pub struct WritePublishedFileContentPathParams {
+    pub published_file_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct CancelSubscriptionPathParams {
-    pub subscription_id: String,
+pub struct CancelSubscribedFilePathParams {
+    pub subscribed_file_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct DeleteSubscriptionPathParams {
-    pub subscription_id: String,
+pub struct DeleteSubscribedFilePathParams {
+    pub subscribed_file_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct DeleteSubscriptionQueryParams {
+pub struct DeleteSubscribedFileQueryParams {
     #[serde(rename = "deleteOutput")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delete_output: Option<bool>,
@@ -134,25 +134,25 @@ pub struct DeleteSubscriptionQueryParams {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct GetSubscriptionPathParams {
-    pub subscription_id: String,
+pub struct GetSubscribedFilePathParams {
+    pub subscribed_file_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct GetSubscriptionContentHeaderParams {
+pub struct GetSubscribedFileContentHeaderParams {
     pub range: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct GetSubscriptionContentPathParams {
-    pub subscription_id: String,
+pub struct GetSubscribedFileContentPathParams {
+    pub subscribed_file_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct CreatePublicationRequest {
+pub struct CreatePublishedFileRequest {
     /// Required for an upload source.
     #[serde(rename = "fileName")]
     #[validate(custom(function = "check_xss_string"))]
@@ -167,13 +167,13 @@ pub struct CreatePublicationRequest {
     #[serde(rename = "source")]
     #[validate(nested)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source: Option<models::PublicationSource>,
+    pub source: Option<models::PublishedFileSource>,
 }
 
-impl CreatePublicationRequest {
+impl CreatePublishedFileRequest {
     #[allow(clippy::new_without_default, clippy::too_many_arguments)]
-    pub fn new() -> CreatePublicationRequest {
-        CreatePublicationRequest {
+    pub fn new() -> CreatePublishedFileRequest {
+        CreatePublishedFileRequest {
             file_name: None,
             size: None,
             source: None,
@@ -181,10 +181,10 @@ impl CreatePublicationRequest {
     }
 }
 
-/// Converts the CreatePublicationRequest value to the Query Parameters representation (style=form, explode=false)
+/// Converts the CreatePublishedFileRequest value to the Query Parameters representation (style=form, explode=false)
 /// specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde serializer
-impl std::fmt::Display for CreatePublicationRequest {
+impl std::fmt::Display for CreatePublishedFileRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let params: Vec<Option<String>> = vec![
             self.file_name.as_ref().map(|file_name| ["fileName".to_string(), file_name.to_string()].join(",")),
@@ -196,10 +196,10 @@ impl std::fmt::Display for CreatePublicationRequest {
     }
 }
 
-/// Converts Query Parameters representation (style=form, explode=false) to a CreatePublicationRequest value
+/// Converts Query Parameters representation (style=form, explode=false) to a CreatePublishedFileRequest value
 /// as specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde deserializer
-impl std::str::FromStr for CreatePublicationRequest {
+impl std::str::FromStr for CreatePublishedFileRequest {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
@@ -209,7 +209,7 @@ impl std::str::FromStr for CreatePublicationRequest {
         struct IntermediateRep {
             pub file_name: Vec<String>,
             pub size: Vec<i64>,
-            pub source: Vec<models::PublicationSource>,
+            pub source: Vec<models::PublishedFileSource>,
         }
 
         let mut intermediate_rep = IntermediateRep::default();
@@ -221,7 +221,7 @@ impl std::str::FromStr for CreatePublicationRequest {
         while key_result.is_some() {
             let val = match string_iter.next() {
                 Some(x) => x,
-                None => return std::result::Result::Err("Missing value while parsing CreatePublicationRequest".to_string()),
+                None => return std::result::Result::Err("Missing value while parsing CreatePublishedFileRequest".to_string()),
             };
 
             if let Some(key) = key_result {
@@ -234,8 +234,8 @@ impl std::str::FromStr for CreatePublicationRequest {
                     #[allow(clippy::redundant_clone)]
                     "source" => intermediate_rep
                         .source
-                        .push(<models::PublicationSource as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
-                    _ => return std::result::Result::Err("Unexpected key while parsing CreatePublicationRequest".to_string()),
+                        .push(<models::PublishedFileSource as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
+                    _ => return std::result::Result::Err("Unexpected key while parsing CreatePublishedFileRequest".to_string()),
                 }
             }
 
@@ -244,7 +244,7 @@ impl std::str::FromStr for CreatePublicationRequest {
         }
 
         // Use the intermediate representation to return the struct
-        std::result::Result::Ok(CreatePublicationRequest {
+        std::result::Result::Ok(CreatePublishedFileRequest {
             file_name: intermediate_rep.file_name.into_iter().next(),
             size: intermediate_rep.size.into_iter().next(),
             source: intermediate_rep.source.into_iter().next(),
@@ -252,30 +252,30 @@ impl std::str::FromStr for CreatePublicationRequest {
     }
 }
 
-// Methods for converting between header::IntoHeaderValue<CreatePublicationRequest> and HeaderValue
+// Methods for converting between header::IntoHeaderValue<CreatePublishedFileRequest> and HeaderValue
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<header::IntoHeaderValue<CreatePublicationRequest>> for HeaderValue {
+impl std::convert::TryFrom<header::IntoHeaderValue<CreatePublishedFileRequest>> for HeaderValue {
     type Error = String;
 
-    fn try_from(hdr_value: header::IntoHeaderValue<CreatePublicationRequest>) -> std::result::Result<Self, Self::Error> {
+    fn try_from(hdr_value: header::IntoHeaderValue<CreatePublishedFileRequest>) -> std::result::Result<Self, Self::Error> {
         let hdr_value = hdr_value.to_string();
         match HeaderValue::from_str(&hdr_value) {
             std::result::Result::Ok(value) => std::result::Result::Ok(value),
-            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for CreatePublicationRequest - value: {hdr_value} is invalid {e}"#)),
+            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for CreatePublishedFileRequest - value: {hdr_value} is invalid {e}"#)),
         }
     }
 }
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<CreatePublicationRequest> {
+impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<CreatePublishedFileRequest> {
     type Error = String;
 
     fn try_from(hdr_value: HeaderValue) -> std::result::Result<Self, Self::Error> {
         match hdr_value.to_str() {
-            std::result::Result::Ok(value) => match <CreatePublicationRequest as std::str::FromStr>::from_str(value) {
+            std::result::Result::Ok(value) => match <CreatePublishedFileRequest as std::str::FromStr>::from_str(value) {
                 std::result::Result::Ok(value) => std::result::Result::Ok(header::IntoHeaderValue(value)),
-                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into CreatePublicationRequest - {err}"#)),
+                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into CreatePublishedFileRequest - {err}"#)),
             },
             std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Unable to convert header: {hdr_value:?} to string: {e}"#)),
         }
@@ -284,7 +284,7 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<CreatePublic
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct CreateSubscriptionRequest {
+pub struct CreateSubscribedFileRequest {
     #[serde(rename = "rootHash")]
     #[validate(custom(function = "check_xss_string"))]
     pub root_hash: String,
@@ -294,17 +294,17 @@ pub struct CreateSubscriptionRequest {
     pub file_name: String,
 }
 
-impl CreateSubscriptionRequest {
+impl CreateSubscribedFileRequest {
     #[allow(clippy::new_without_default, clippy::too_many_arguments)]
-    pub fn new(root_hash: String, file_name: String) -> CreateSubscriptionRequest {
-        CreateSubscriptionRequest { root_hash, file_name }
+    pub fn new(root_hash: String, file_name: String) -> CreateSubscribedFileRequest {
+        CreateSubscribedFileRequest { root_hash, file_name }
     }
 }
 
-/// Converts the CreateSubscriptionRequest value to the Query Parameters representation (style=form, explode=false)
+/// Converts the CreateSubscribedFileRequest value to the Query Parameters representation (style=form, explode=false)
 /// specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde serializer
-impl std::fmt::Display for CreateSubscriptionRequest {
+impl std::fmt::Display for CreateSubscribedFileRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let params: Vec<Option<String>> = vec![
             Some("rootHash".to_string()),
@@ -317,10 +317,10 @@ impl std::fmt::Display for CreateSubscriptionRequest {
     }
 }
 
-/// Converts Query Parameters representation (style=form, explode=false) to a CreateSubscriptionRequest value
+/// Converts Query Parameters representation (style=form, explode=false) to a CreateSubscribedFileRequest value
 /// as specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde deserializer
-impl std::str::FromStr for CreateSubscriptionRequest {
+impl std::str::FromStr for CreateSubscribedFileRequest {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
@@ -341,7 +341,7 @@ impl std::str::FromStr for CreateSubscriptionRequest {
         while key_result.is_some() {
             let val = match string_iter.next() {
                 Some(x) => x,
-                None => return std::result::Result::Err("Missing value while parsing CreateSubscriptionRequest".to_string()),
+                None => return std::result::Result::Err("Missing value while parsing CreateSubscribedFileRequest".to_string()),
             };
 
             if let Some(key) = key_result {
@@ -351,7 +351,7 @@ impl std::str::FromStr for CreateSubscriptionRequest {
                     "rootHash" => intermediate_rep.root_hash.push(<String as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     #[allow(clippy::redundant_clone)]
                     "fileName" => intermediate_rep.file_name.push(<String as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
-                    _ => return std::result::Result::Err("Unexpected key while parsing CreateSubscriptionRequest".to_string()),
+                    _ => return std::result::Result::Err("Unexpected key while parsing CreateSubscribedFileRequest".to_string()),
                 }
             }
 
@@ -360,45 +360,45 @@ impl std::str::FromStr for CreateSubscriptionRequest {
         }
 
         // Use the intermediate representation to return the struct
-        std::result::Result::Ok(CreateSubscriptionRequest {
+        std::result::Result::Ok(CreateSubscribedFileRequest {
             root_hash: intermediate_rep
                 .root_hash
                 .into_iter()
                 .next()
-                .ok_or_else(|| "rootHash missing in CreateSubscriptionRequest".to_string())?,
+                .ok_or_else(|| "rootHash missing in CreateSubscribedFileRequest".to_string())?,
             file_name: intermediate_rep
                 .file_name
                 .into_iter()
                 .next()
-                .ok_or_else(|| "fileName missing in CreateSubscriptionRequest".to_string())?,
+                .ok_or_else(|| "fileName missing in CreateSubscribedFileRequest".to_string())?,
         })
     }
 }
 
-// Methods for converting between header::IntoHeaderValue<CreateSubscriptionRequest> and HeaderValue
+// Methods for converting between header::IntoHeaderValue<CreateSubscribedFileRequest> and HeaderValue
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<header::IntoHeaderValue<CreateSubscriptionRequest>> for HeaderValue {
+impl std::convert::TryFrom<header::IntoHeaderValue<CreateSubscribedFileRequest>> for HeaderValue {
     type Error = String;
 
-    fn try_from(hdr_value: header::IntoHeaderValue<CreateSubscriptionRequest>) -> std::result::Result<Self, Self::Error> {
+    fn try_from(hdr_value: header::IntoHeaderValue<CreateSubscribedFileRequest>) -> std::result::Result<Self, Self::Error> {
         let hdr_value = hdr_value.to_string();
         match HeaderValue::from_str(&hdr_value) {
             std::result::Result::Ok(value) => std::result::Result::Ok(value),
-            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for CreateSubscriptionRequest - value: {hdr_value} is invalid {e}"#)),
+            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for CreateSubscribedFileRequest - value: {hdr_value} is invalid {e}"#)),
         }
     }
 }
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<CreateSubscriptionRequest> {
+impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<CreateSubscribedFileRequest> {
     type Error = String;
 
     fn try_from(hdr_value: HeaderValue) -> std::result::Result<Self, Self::Error> {
         match hdr_value.to_str() {
-            std::result::Result::Ok(value) => match <CreateSubscriptionRequest as std::str::FromStr>::from_str(value) {
+            std::result::Result::Ok(value) => match <CreateSubscribedFileRequest as std::str::FromStr>::from_str(value) {
                 std::result::Result::Ok(value) => std::result::Result::Ok(header::IntoHeaderValue(value)),
-                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into CreateSubscriptionRequest - {err}"#)),
+                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into CreateSubscribedFileRequest - {err}"#)),
             },
             std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Unable to convert header: {hdr_value:?} to string: {e}"#)),
         }
@@ -1385,7 +1385,7 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<LoginRespons
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct Publication {
+pub struct PublishedFile {
     #[serde(rename = "id")]
     #[validate(custom(function = "check_xss_string"))]
     pub id: String,
@@ -1402,7 +1402,7 @@ pub struct Publication {
 
     #[serde(rename = "status")]
     #[validate(nested)]
-    pub status: models::PublicationStatus,
+    pub status: models::PublishedFileStatus,
 
     /// Present when Committed.
     #[serde(rename = "rootHash")]
@@ -1423,18 +1423,18 @@ pub struct Publication {
     pub updated_at: jiff::Timestamp,
 }
 
-impl Publication {
+impl PublishedFile {
     #[allow(clippy::new_without_default, clippy::too_many_arguments)]
     pub fn new(
         id: String,
         file_name: String,
         size: i64,
         received_bytes: i64,
-        status: models::PublicationStatus,
+        status: models::PublishedFileStatus,
         created_at: jiff::Timestamp,
         updated_at: jiff::Timestamp,
-    ) -> Publication {
-        Publication {
+    ) -> PublishedFile {
+        PublishedFile {
             id,
             file_name,
             size,
@@ -1448,10 +1448,10 @@ impl Publication {
     }
 }
 
-/// Converts the Publication value to the Query Parameters representation (style=form, explode=false)
+/// Converts the PublishedFile value to the Query Parameters representation (style=form, explode=false)
 /// specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde serializer
-impl std::fmt::Display for Publication {
+impl std::fmt::Display for PublishedFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let params: Vec<Option<String>> = vec![
             Some("id".to_string()),
@@ -1476,10 +1476,10 @@ impl std::fmt::Display for Publication {
     }
 }
 
-/// Converts Query Parameters representation (style=form, explode=false) to a Publication value
+/// Converts Query Parameters representation (style=form, explode=false) to a PublishedFile value
 /// as specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde deserializer
-impl std::str::FromStr for Publication {
+impl std::str::FromStr for PublishedFile {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
@@ -1491,7 +1491,7 @@ impl std::str::FromStr for Publication {
             pub file_name: Vec<String>,
             pub size: Vec<i64>,
             pub received_bytes: Vec<i64>,
-            pub status: Vec<models::PublicationStatus>,
+            pub status: Vec<models::PublishedFileStatus>,
             pub root_hash: Vec<String>,
             pub failed_reason: Vec<String>,
             pub created_at: Vec<jiff::Timestamp>,
@@ -1507,7 +1507,7 @@ impl std::str::FromStr for Publication {
         while key_result.is_some() {
             let val = match string_iter.next() {
                 Some(x) => x,
-                None => return std::result::Result::Err("Missing value while parsing Publication".to_string()),
+                None => return std::result::Result::Err("Missing value while parsing PublishedFile".to_string()),
             };
 
             if let Some(key) = key_result {
@@ -1524,7 +1524,7 @@ impl std::str::FromStr for Publication {
                     #[allow(clippy::redundant_clone)]
                     "status" => intermediate_rep
                         .status
-                        .push(<models::PublicationStatus as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
+                        .push(<models::PublishedFileStatus as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     #[allow(clippy::redundant_clone)]
                     "rootHash" => intermediate_rep.root_hash.push(<String as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     #[allow(clippy::redundant_clone)]
@@ -1539,7 +1539,7 @@ impl std::str::FromStr for Publication {
                     "updatedAt" => intermediate_rep
                         .updated_at
                         .push(<jiff::Timestamp as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
-                    _ => return std::result::Result::Err("Unexpected key while parsing Publication".to_string()),
+                    _ => return std::result::Result::Err("Unexpected key while parsing PublishedFile".to_string()),
                 }
             }
 
@@ -1548,56 +1548,60 @@ impl std::str::FromStr for Publication {
         }
 
         // Use the intermediate representation to return the struct
-        std::result::Result::Ok(Publication {
-            id: intermediate_rep.id.into_iter().next().ok_or_else(|| "id missing in Publication".to_string())?,
-            file_name: intermediate_rep.file_name.into_iter().next().ok_or_else(|| "fileName missing in Publication".to_string())?,
-            size: intermediate_rep.size.into_iter().next().ok_or_else(|| "size missing in Publication".to_string())?,
+        std::result::Result::Ok(PublishedFile {
+            id: intermediate_rep.id.into_iter().next().ok_or_else(|| "id missing in PublishedFile".to_string())?,
+            file_name: intermediate_rep
+                .file_name
+                .into_iter()
+                .next()
+                .ok_or_else(|| "fileName missing in PublishedFile".to_string())?,
+            size: intermediate_rep.size.into_iter().next().ok_or_else(|| "size missing in PublishedFile".to_string())?,
             received_bytes: intermediate_rep
                 .received_bytes
                 .into_iter()
                 .next()
-                .ok_or_else(|| "receivedBytes missing in Publication".to_string())?,
-            status: intermediate_rep.status.into_iter().next().ok_or_else(|| "status missing in Publication".to_string())?,
+                .ok_or_else(|| "receivedBytes missing in PublishedFile".to_string())?,
+            status: intermediate_rep.status.into_iter().next().ok_or_else(|| "status missing in PublishedFile".to_string())?,
             root_hash: intermediate_rep.root_hash.into_iter().next(),
             failed_reason: intermediate_rep.failed_reason.into_iter().next(),
             created_at: intermediate_rep
                 .created_at
                 .into_iter()
                 .next()
-                .ok_or_else(|| "createdAt missing in Publication".to_string())?,
+                .ok_or_else(|| "createdAt missing in PublishedFile".to_string())?,
             updated_at: intermediate_rep
                 .updated_at
                 .into_iter()
                 .next()
-                .ok_or_else(|| "updatedAt missing in Publication".to_string())?,
+                .ok_or_else(|| "updatedAt missing in PublishedFile".to_string())?,
         })
     }
 }
 
-// Methods for converting between header::IntoHeaderValue<Publication> and HeaderValue
+// Methods for converting between header::IntoHeaderValue<PublishedFile> and HeaderValue
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<header::IntoHeaderValue<Publication>> for HeaderValue {
+impl std::convert::TryFrom<header::IntoHeaderValue<PublishedFile>> for HeaderValue {
     type Error = String;
 
-    fn try_from(hdr_value: header::IntoHeaderValue<Publication>) -> std::result::Result<Self, Self::Error> {
+    fn try_from(hdr_value: header::IntoHeaderValue<PublishedFile>) -> std::result::Result<Self, Self::Error> {
         let hdr_value = hdr_value.to_string();
         match HeaderValue::from_str(&hdr_value) {
             std::result::Result::Ok(value) => std::result::Result::Ok(value),
-            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for Publication - value: {hdr_value} is invalid {e}"#)),
+            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for PublishedFile - value: {hdr_value} is invalid {e}"#)),
         }
     }
 }
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<Publication> {
+impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<PublishedFile> {
     type Error = String;
 
     fn try_from(hdr_value: HeaderValue) -> std::result::Result<Self, Self::Error> {
         match hdr_value.to_str() {
-            std::result::Result::Ok(value) => match <Publication as std::str::FromStr>::from_str(value) {
+            std::result::Result::Ok(value) => match <PublishedFile as std::str::FromStr>::from_str(value) {
                 std::result::Result::Ok(value) => std::result::Result::Ok(header::IntoHeaderValue(value)),
-                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into Publication - {err}"#)),
+                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into PublishedFile - {err}"#)),
             },
             std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Unable to convert header: {hdr_value:?} to string: {e}"#)),
         }
@@ -1606,26 +1610,26 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<Publication>
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct PublicationList {
-    #[serde(rename = "publications")]
+pub struct PublishedFileList {
+    #[serde(rename = "publishedFiles")]
     #[validate(nested)]
-    pub publications: Vec<models::Publication>,
+    pub published_files: Vec<models::PublishedFile>,
 }
 
-impl PublicationList {
+impl PublishedFileList {
     #[allow(clippy::new_without_default, clippy::too_many_arguments)]
-    pub fn new(publications: Vec<models::Publication>) -> PublicationList {
-        PublicationList { publications }
+    pub fn new(published_files: Vec<models::PublishedFile>) -> PublishedFileList {
+        PublishedFileList { published_files }
     }
 }
 
-/// Converts the PublicationList value to the Query Parameters representation (style=form, explode=false)
+/// Converts the PublishedFileList value to the Query Parameters representation (style=form, explode=false)
 /// specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde serializer
-impl std::fmt::Display for PublicationList {
+impl std::fmt::Display for PublishedFileList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let params: Vec<Option<String>> = vec![
-            // Skipping publications in query parameter serialization
+            // Skipping publishedFiles in query parameter serialization
 
         ];
 
@@ -1633,10 +1637,10 @@ impl std::fmt::Display for PublicationList {
     }
 }
 
-/// Converts Query Parameters representation (style=form, explode=false) to a PublicationList value
+/// Converts Query Parameters representation (style=form, explode=false) to a PublishedFileList value
 /// as specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde deserializer
-impl std::str::FromStr for PublicationList {
+impl std::str::FromStr for PublishedFileList {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
@@ -1644,7 +1648,7 @@ impl std::str::FromStr for PublicationList {
         #[derive(Default)]
         #[allow(dead_code)]
         struct IntermediateRep {
-            pub publications: Vec<Vec<models::Publication>>,
+            pub published_files: Vec<Vec<models::PublishedFile>>,
         }
 
         let mut intermediate_rep = IntermediateRep::default();
@@ -1656,14 +1660,14 @@ impl std::str::FromStr for PublicationList {
         while key_result.is_some() {
             let val = match string_iter.next() {
                 Some(x) => x,
-                None => return std::result::Result::Err("Missing value while parsing PublicationList".to_string()),
+                None => return std::result::Result::Err("Missing value while parsing PublishedFileList".to_string()),
             };
 
             if let Some(key) = key_result {
                 #[allow(clippy::match_single_binding)]
                 match key {
-                    "publications" => return std::result::Result::Err("Parsing a container in this style is not supported in PublicationList".to_string()),
-                    _ => return std::result::Result::Err("Unexpected key while parsing PublicationList".to_string()),
+                    "publishedFiles" => return std::result::Result::Err("Parsing a container in this style is not supported in PublishedFileList".to_string()),
+                    _ => return std::result::Result::Err("Unexpected key while parsing PublishedFileList".to_string()),
                 }
             }
 
@@ -1672,40 +1676,40 @@ impl std::str::FromStr for PublicationList {
         }
 
         // Use the intermediate representation to return the struct
-        std::result::Result::Ok(PublicationList {
-            publications: intermediate_rep
-                .publications
+        std::result::Result::Ok(PublishedFileList {
+            published_files: intermediate_rep
+                .published_files
                 .into_iter()
                 .next()
-                .ok_or_else(|| "publications missing in PublicationList".to_string())?,
+                .ok_or_else(|| "publishedFiles missing in PublishedFileList".to_string())?,
         })
     }
 }
 
-// Methods for converting between header::IntoHeaderValue<PublicationList> and HeaderValue
+// Methods for converting between header::IntoHeaderValue<PublishedFileList> and HeaderValue
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<header::IntoHeaderValue<PublicationList>> for HeaderValue {
+impl std::convert::TryFrom<header::IntoHeaderValue<PublishedFileList>> for HeaderValue {
     type Error = String;
 
-    fn try_from(hdr_value: header::IntoHeaderValue<PublicationList>) -> std::result::Result<Self, Self::Error> {
+    fn try_from(hdr_value: header::IntoHeaderValue<PublishedFileList>) -> std::result::Result<Self, Self::Error> {
         let hdr_value = hdr_value.to_string();
         match HeaderValue::from_str(&hdr_value) {
             std::result::Result::Ok(value) => std::result::Result::Ok(value),
-            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for PublicationList - value: {hdr_value} is invalid {e}"#)),
+            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for PublishedFileList - value: {hdr_value} is invalid {e}"#)),
         }
     }
 }
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<PublicationList> {
+impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<PublishedFileList> {
     type Error = String;
 
     fn try_from(hdr_value: HeaderValue) -> std::result::Result<Self, Self::Error> {
         match hdr_value.to_str() {
-            std::result::Result::Ok(value) => match <PublicationList as std::str::FromStr>::from_str(value) {
+            std::result::Result::Ok(value) => match <PublishedFileList as std::str::FromStr>::from_str(value) {
                 std::result::Result::Ok(value) => std::result::Result::Ok(header::IntoHeaderValue(value)),
-                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into PublicationList - {err}"#)),
+                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into PublishedFileList - {err}"#)),
             },
             std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Unable to convert header: {hdr_value:?} to string: {e}"#)),
         }
@@ -1714,7 +1718,7 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<PublicationL
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct PublicationSource {
+pub struct PublishedFileSource {
     /// Note: inline enums are not fully supported by openapi-generator
     #[serde(rename = "kind")]
     #[validate(custom(function = "check_xss_string"))]
@@ -1733,17 +1737,17 @@ pub struct PublicationSource {
     pub path: Option<String>,
 }
 
-impl PublicationSource {
+impl PublishedFileSource {
     #[allow(clippy::new_without_default, clippy::too_many_arguments)]
-    pub fn new(kind: String) -> PublicationSource {
-        PublicationSource { kind, root_id: None, path: None }
+    pub fn new(kind: String) -> PublishedFileSource {
+        PublishedFileSource { kind, root_id: None, path: None }
     }
 }
 
-/// Converts the PublicationSource value to the Query Parameters representation (style=form, explode=false)
+/// Converts the PublishedFileSource value to the Query Parameters representation (style=form, explode=false)
 /// specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde serializer
-impl std::fmt::Display for PublicationSource {
+impl std::fmt::Display for PublishedFileSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let params: Vec<Option<String>> = vec![
             Some("kind".to_string()),
@@ -1756,10 +1760,10 @@ impl std::fmt::Display for PublicationSource {
     }
 }
 
-/// Converts Query Parameters representation (style=form, explode=false) to a PublicationSource value
+/// Converts Query Parameters representation (style=form, explode=false) to a PublishedFileSource value
 /// as specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde deserializer
-impl std::str::FromStr for PublicationSource {
+impl std::str::FromStr for PublishedFileSource {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
@@ -1781,7 +1785,7 @@ impl std::str::FromStr for PublicationSource {
         while key_result.is_some() {
             let val = match string_iter.next() {
                 Some(x) => x,
-                None => return std::result::Result::Err("Missing value while parsing PublicationSource".to_string()),
+                None => return std::result::Result::Err("Missing value while parsing PublishedFileSource".to_string()),
             };
 
             if let Some(key) = key_result {
@@ -1793,7 +1797,7 @@ impl std::str::FromStr for PublicationSource {
                     "rootId" => intermediate_rep.root_id.push(<String as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     #[allow(clippy::redundant_clone)]
                     "path" => intermediate_rep.path.push(<String as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
-                    _ => return std::result::Result::Err("Unexpected key while parsing PublicationSource".to_string()),
+                    _ => return std::result::Result::Err("Unexpected key while parsing PublishedFileSource".to_string()),
                 }
             }
 
@@ -1802,38 +1806,38 @@ impl std::str::FromStr for PublicationSource {
         }
 
         // Use the intermediate representation to return the struct
-        std::result::Result::Ok(PublicationSource {
-            kind: intermediate_rep.kind.into_iter().next().ok_or_else(|| "kind missing in PublicationSource".to_string())?,
+        std::result::Result::Ok(PublishedFileSource {
+            kind: intermediate_rep.kind.into_iter().next().ok_or_else(|| "kind missing in PublishedFileSource".to_string())?,
             root_id: intermediate_rep.root_id.into_iter().next(),
             path: intermediate_rep.path.into_iter().next(),
         })
     }
 }
 
-// Methods for converting between header::IntoHeaderValue<PublicationSource> and HeaderValue
+// Methods for converting between header::IntoHeaderValue<PublishedFileSource> and HeaderValue
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<header::IntoHeaderValue<PublicationSource>> for HeaderValue {
+impl std::convert::TryFrom<header::IntoHeaderValue<PublishedFileSource>> for HeaderValue {
     type Error = String;
 
-    fn try_from(hdr_value: header::IntoHeaderValue<PublicationSource>) -> std::result::Result<Self, Self::Error> {
+    fn try_from(hdr_value: header::IntoHeaderValue<PublishedFileSource>) -> std::result::Result<Self, Self::Error> {
         let hdr_value = hdr_value.to_string();
         match HeaderValue::from_str(&hdr_value) {
             std::result::Result::Ok(value) => std::result::Result::Ok(value),
-            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for PublicationSource - value: {hdr_value} is invalid {e}"#)),
+            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for PublishedFileSource - value: {hdr_value} is invalid {e}"#)),
         }
     }
 }
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<PublicationSource> {
+impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<PublishedFileSource> {
     type Error = String;
 
     fn try_from(hdr_value: HeaderValue) -> std::result::Result<Self, Self::Error> {
         match hdr_value.to_str() {
-            std::result::Result::Ok(value) => match <PublicationSource as std::str::FromStr>::from_str(value) {
+            std::result::Result::Ok(value) => match <PublishedFileSource as std::str::FromStr>::from_str(value) {
                 std::result::Result::Ok(value) => std::result::Result::Ok(header::IntoHeaderValue(value)),
-                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into PublicationSource - {err}"#)),
+                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into PublishedFileSource - {err}"#)),
             },
             std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Unable to convert header: {hdr_value:?} to string: {e}"#)),
         }
@@ -1847,7 +1851,7 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<PublicationS
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "conversion", derive(frunk_enum_derive::LabelledGenericEnum))]
-pub enum PublicationStatus {
+pub enum PublishedFileStatus {
     #[serde(rename = "Receiving")]
     Receiving,
     #[serde(rename = "Pending")]
@@ -1862,36 +1866,36 @@ pub enum PublicationStatus {
     Canceled,
 }
 
-impl validator::Validate for PublicationStatus {
+impl validator::Validate for PublishedFileStatus {
     fn validate(&self) -> std::result::Result<(), validator::ValidationErrors> {
         std::result::Result::Ok(())
     }
 }
 
-impl std::fmt::Display for PublicationStatus {
+impl std::fmt::Display for PublishedFileStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match *self {
-            PublicationStatus::Receiving => write!(f, "Receiving"),
-            PublicationStatus::Pending => write!(f, "Pending"),
-            PublicationStatus::Processing => write!(f, "Processing"),
-            PublicationStatus::Committed => write!(f, "Committed"),
-            PublicationStatus::Failed => write!(f, "Failed"),
-            PublicationStatus::Canceled => write!(f, "Canceled"),
+            PublishedFileStatus::Receiving => write!(f, "Receiving"),
+            PublishedFileStatus::Pending => write!(f, "Pending"),
+            PublishedFileStatus::Processing => write!(f, "Processing"),
+            PublishedFileStatus::Committed => write!(f, "Committed"),
+            PublishedFileStatus::Failed => write!(f, "Failed"),
+            PublishedFileStatus::Canceled => write!(f, "Canceled"),
         }
     }
 }
 
-impl std::str::FromStr for PublicationStatus {
+impl std::str::FromStr for PublishedFileStatus {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         match s {
-            "Receiving" => std::result::Result::Ok(PublicationStatus::Receiving),
-            "Pending" => std::result::Result::Ok(PublicationStatus::Pending),
-            "Processing" => std::result::Result::Ok(PublicationStatus::Processing),
-            "Committed" => std::result::Result::Ok(PublicationStatus::Committed),
-            "Failed" => std::result::Result::Ok(PublicationStatus::Failed),
-            "Canceled" => std::result::Result::Ok(PublicationStatus::Canceled),
+            "Receiving" => std::result::Result::Ok(PublishedFileStatus::Receiving),
+            "Pending" => std::result::Result::Ok(PublishedFileStatus::Pending),
+            "Processing" => std::result::Result::Ok(PublishedFileStatus::Processing),
+            "Committed" => std::result::Result::Ok(PublishedFileStatus::Committed),
+            "Failed" => std::result::Result::Ok(PublishedFileStatus::Failed),
+            "Canceled" => std::result::Result::Ok(PublishedFileStatus::Canceled),
             _ => std::result::Result::Err(format!(r#"Value not valid: {s}"#)),
         }
     }
@@ -2004,7 +2008,7 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<SetupStatus>
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct Subscription {
+pub struct SubscribedFile {
     #[serde(rename = "id")]
     #[validate(custom(function = "check_xss_string"))]
     pub id: String,
@@ -2019,7 +2023,7 @@ pub struct Subscription {
 
     #[serde(rename = "status")]
     #[validate(nested)]
-    pub status: models::SubscriptionStatus,
+    pub status: models::SubscribedFileStatus,
 
     /// Absent until the root block is decoded.
     #[serde(rename = "rank")]
@@ -2045,19 +2049,19 @@ pub struct Subscription {
     pub updated_at: jiff::Timestamp,
 }
 
-impl Subscription {
+impl SubscribedFile {
     #[allow(clippy::new_without_default, clippy::too_many_arguments)]
     pub fn new(
         id: String,
         root_hash: String,
         file_name: String,
-        status: models::SubscriptionStatus,
+        status: models::SubscribedFileStatus,
         block_count_downloaded: i64,
         block_count_total: i64,
         created_at: jiff::Timestamp,
         updated_at: jiff::Timestamp,
-    ) -> Subscription {
-        Subscription {
+    ) -> SubscribedFile {
+        SubscribedFile {
             id,
             root_hash,
             file_name,
@@ -2072,10 +2076,10 @@ impl Subscription {
     }
 }
 
-/// Converts the Subscription value to the Query Parameters representation (style=form, explode=false)
+/// Converts the SubscribedFile value to the Query Parameters representation (style=form, explode=false)
 /// specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde serializer
-impl std::fmt::Display for Subscription {
+impl std::fmt::Display for SubscribedFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let params: Vec<Option<String>> = vec![
             Some("id".to_string()),
@@ -2102,10 +2106,10 @@ impl std::fmt::Display for Subscription {
     }
 }
 
-/// Converts Query Parameters representation (style=form, explode=false) to a Subscription value
+/// Converts Query Parameters representation (style=form, explode=false) to a SubscribedFile value
 /// as specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde deserializer
-impl std::str::FromStr for Subscription {
+impl std::str::FromStr for SubscribedFile {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
@@ -2116,7 +2120,7 @@ impl std::str::FromStr for Subscription {
             pub id: Vec<String>,
             pub root_hash: Vec<String>,
             pub file_name: Vec<String>,
-            pub status: Vec<models::SubscriptionStatus>,
+            pub status: Vec<models::SubscribedFileStatus>,
             pub rank: Vec<i64>,
             pub block_count_downloaded: Vec<i64>,
             pub block_count_total: Vec<i64>,
@@ -2134,7 +2138,7 @@ impl std::str::FromStr for Subscription {
         while key_result.is_some() {
             let val = match string_iter.next() {
                 Some(x) => x,
-                None => return std::result::Result::Err("Missing value while parsing Subscription".to_string()),
+                None => return std::result::Result::Err("Missing value while parsing SubscribedFile".to_string()),
             };
 
             if let Some(key) = key_result {
@@ -2149,7 +2153,7 @@ impl std::str::FromStr for Subscription {
                     #[allow(clippy::redundant_clone)]
                     "status" => intermediate_rep
                         .status
-                        .push(<models::SubscriptionStatus as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
+                        .push(<models::SubscribedFileStatus as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     #[allow(clippy::redundant_clone)]
                     "rank" => intermediate_rep.rank.push(<i64 as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
                     #[allow(clippy::redundant_clone)]
@@ -2172,7 +2176,7 @@ impl std::str::FromStr for Subscription {
                     "updatedAt" => intermediate_rep
                         .updated_at
                         .push(<jiff::Timestamp as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?),
-                    _ => return std::result::Result::Err("Unexpected key while parsing Subscription".to_string()),
+                    _ => return std::result::Result::Err("Unexpected key while parsing SubscribedFile".to_string()),
                 }
             }
 
@@ -2181,69 +2185,69 @@ impl std::str::FromStr for Subscription {
         }
 
         // Use the intermediate representation to return the struct
-        std::result::Result::Ok(Subscription {
-            id: intermediate_rep.id.into_iter().next().ok_or_else(|| "id missing in Subscription".to_string())?,
+        std::result::Result::Ok(SubscribedFile {
+            id: intermediate_rep.id.into_iter().next().ok_or_else(|| "id missing in SubscribedFile".to_string())?,
             root_hash: intermediate_rep
                 .root_hash
                 .into_iter()
                 .next()
-                .ok_or_else(|| "rootHash missing in Subscription".to_string())?,
+                .ok_or_else(|| "rootHash missing in SubscribedFile".to_string())?,
             file_name: intermediate_rep
                 .file_name
                 .into_iter()
                 .next()
-                .ok_or_else(|| "fileName missing in Subscription".to_string())?,
-            status: intermediate_rep.status.into_iter().next().ok_or_else(|| "status missing in Subscription".to_string())?,
+                .ok_or_else(|| "fileName missing in SubscribedFile".to_string())?,
+            status: intermediate_rep.status.into_iter().next().ok_or_else(|| "status missing in SubscribedFile".to_string())?,
             rank: intermediate_rep.rank.into_iter().next(),
             block_count_downloaded: intermediate_rep
                 .block_count_downloaded
                 .into_iter()
                 .next()
-                .ok_or_else(|| "blockCountDownloaded missing in Subscription".to_string())?,
+                .ok_or_else(|| "blockCountDownloaded missing in SubscribedFile".to_string())?,
             block_count_total: intermediate_rep
                 .block_count_total
                 .into_iter()
                 .next()
-                .ok_or_else(|| "blockCountTotal missing in Subscription".to_string())?,
+                .ok_or_else(|| "blockCountTotal missing in SubscribedFile".to_string())?,
             failed_reason: intermediate_rep.failed_reason.into_iter().next(),
             created_at: intermediate_rep
                 .created_at
                 .into_iter()
                 .next()
-                .ok_or_else(|| "createdAt missing in Subscription".to_string())?,
+                .ok_or_else(|| "createdAt missing in SubscribedFile".to_string())?,
             updated_at: intermediate_rep
                 .updated_at
                 .into_iter()
                 .next()
-                .ok_or_else(|| "updatedAt missing in Subscription".to_string())?,
+                .ok_or_else(|| "updatedAt missing in SubscribedFile".to_string())?,
         })
     }
 }
 
-// Methods for converting between header::IntoHeaderValue<Subscription> and HeaderValue
+// Methods for converting between header::IntoHeaderValue<SubscribedFile> and HeaderValue
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<header::IntoHeaderValue<Subscription>> for HeaderValue {
+impl std::convert::TryFrom<header::IntoHeaderValue<SubscribedFile>> for HeaderValue {
     type Error = String;
 
-    fn try_from(hdr_value: header::IntoHeaderValue<Subscription>) -> std::result::Result<Self, Self::Error> {
+    fn try_from(hdr_value: header::IntoHeaderValue<SubscribedFile>) -> std::result::Result<Self, Self::Error> {
         let hdr_value = hdr_value.to_string();
         match HeaderValue::from_str(&hdr_value) {
             std::result::Result::Ok(value) => std::result::Result::Ok(value),
-            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for Subscription - value: {hdr_value} is invalid {e}"#)),
+            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for SubscribedFile - value: {hdr_value} is invalid {e}"#)),
         }
     }
 }
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<Subscription> {
+impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<SubscribedFile> {
     type Error = String;
 
     fn try_from(hdr_value: HeaderValue) -> std::result::Result<Self, Self::Error> {
         match hdr_value.to_str() {
-            std::result::Result::Ok(value) => match <Subscription as std::str::FromStr>::from_str(value) {
+            std::result::Result::Ok(value) => match <SubscribedFile as std::str::FromStr>::from_str(value) {
                 std::result::Result::Ok(value) => std::result::Result::Ok(header::IntoHeaderValue(value)),
-                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into Subscription - {err}"#)),
+                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into SubscribedFile - {err}"#)),
             },
             std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Unable to convert header: {hdr_value:?} to string: {e}"#)),
         }
@@ -2252,26 +2256,26 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<Subscription
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct SubscriptionList {
-    #[serde(rename = "subscriptions")]
+pub struct SubscribedFileList {
+    #[serde(rename = "subscribedFiles")]
     #[validate(nested)]
-    pub subscriptions: Vec<models::Subscription>,
+    pub subscribed_files: Vec<models::SubscribedFile>,
 }
 
-impl SubscriptionList {
+impl SubscribedFileList {
     #[allow(clippy::new_without_default, clippy::too_many_arguments)]
-    pub fn new(subscriptions: Vec<models::Subscription>) -> SubscriptionList {
-        SubscriptionList { subscriptions }
+    pub fn new(subscribed_files: Vec<models::SubscribedFile>) -> SubscribedFileList {
+        SubscribedFileList { subscribed_files }
     }
 }
 
-/// Converts the SubscriptionList value to the Query Parameters representation (style=form, explode=false)
+/// Converts the SubscribedFileList value to the Query Parameters representation (style=form, explode=false)
 /// specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde serializer
-impl std::fmt::Display for SubscriptionList {
+impl std::fmt::Display for SubscribedFileList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let params: Vec<Option<String>> = vec![
-            // Skipping subscriptions in query parameter serialization
+            // Skipping subscribedFiles in query parameter serialization
 
         ];
 
@@ -2279,10 +2283,10 @@ impl std::fmt::Display for SubscriptionList {
     }
 }
 
-/// Converts Query Parameters representation (style=form, explode=false) to a SubscriptionList value
+/// Converts Query Parameters representation (style=form, explode=false) to a SubscribedFileList value
 /// as specified in https://swagger.io/docs/specification/serialization/
 /// Should be implemented in a serde deserializer
-impl std::str::FromStr for SubscriptionList {
+impl std::str::FromStr for SubscribedFileList {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
@@ -2290,7 +2294,7 @@ impl std::str::FromStr for SubscriptionList {
         #[derive(Default)]
         #[allow(dead_code)]
         struct IntermediateRep {
-            pub subscriptions: Vec<Vec<models::Subscription>>,
+            pub subscribed_files: Vec<Vec<models::SubscribedFile>>,
         }
 
         let mut intermediate_rep = IntermediateRep::default();
@@ -2302,14 +2306,14 @@ impl std::str::FromStr for SubscriptionList {
         while key_result.is_some() {
             let val = match string_iter.next() {
                 Some(x) => x,
-                None => return std::result::Result::Err("Missing value while parsing SubscriptionList".to_string()),
+                None => return std::result::Result::Err("Missing value while parsing SubscribedFileList".to_string()),
             };
 
             if let Some(key) = key_result {
                 #[allow(clippy::match_single_binding)]
                 match key {
-                    "subscriptions" => return std::result::Result::Err("Parsing a container in this style is not supported in SubscriptionList".to_string()),
-                    _ => return std::result::Result::Err("Unexpected key while parsing SubscriptionList".to_string()),
+                    "subscribedFiles" => return std::result::Result::Err("Parsing a container in this style is not supported in SubscribedFileList".to_string()),
+                    _ => return std::result::Result::Err("Unexpected key while parsing SubscribedFileList".to_string()),
                 }
             }
 
@@ -2318,40 +2322,40 @@ impl std::str::FromStr for SubscriptionList {
         }
 
         // Use the intermediate representation to return the struct
-        std::result::Result::Ok(SubscriptionList {
-            subscriptions: intermediate_rep
-                .subscriptions
+        std::result::Result::Ok(SubscribedFileList {
+            subscribed_files: intermediate_rep
+                .subscribed_files
                 .into_iter()
                 .next()
-                .ok_or_else(|| "subscriptions missing in SubscriptionList".to_string())?,
+                .ok_or_else(|| "subscribedFiles missing in SubscribedFileList".to_string())?,
         })
     }
 }
 
-// Methods for converting between header::IntoHeaderValue<SubscriptionList> and HeaderValue
+// Methods for converting between header::IntoHeaderValue<SubscribedFileList> and HeaderValue
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<header::IntoHeaderValue<SubscriptionList>> for HeaderValue {
+impl std::convert::TryFrom<header::IntoHeaderValue<SubscribedFileList>> for HeaderValue {
     type Error = String;
 
-    fn try_from(hdr_value: header::IntoHeaderValue<SubscriptionList>) -> std::result::Result<Self, Self::Error> {
+    fn try_from(hdr_value: header::IntoHeaderValue<SubscribedFileList>) -> std::result::Result<Self, Self::Error> {
         let hdr_value = hdr_value.to_string();
         match HeaderValue::from_str(&hdr_value) {
             std::result::Result::Ok(value) => std::result::Result::Ok(value),
-            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for SubscriptionList - value: {hdr_value} is invalid {e}"#)),
+            std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Invalid header value for SubscribedFileList - value: {hdr_value} is invalid {e}"#)),
         }
     }
 }
 
 #[cfg(feature = "server")]
-impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<SubscriptionList> {
+impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<SubscribedFileList> {
     type Error = String;
 
     fn try_from(hdr_value: HeaderValue) -> std::result::Result<Self, Self::Error> {
         match hdr_value.to_str() {
-            std::result::Result::Ok(value) => match <SubscriptionList as std::str::FromStr>::from_str(value) {
+            std::result::Result::Ok(value) => match <SubscribedFileList as std::str::FromStr>::from_str(value) {
                 std::result::Result::Ok(value) => std::result::Result::Ok(header::IntoHeaderValue(value)),
-                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into SubscriptionList - {err}"#)),
+                std::result::Result::Err(err) => std::result::Result::Err(format!(r#"Unable to convert header value '{value}' into SubscribedFileList - {err}"#)),
             },
             std::result::Result::Err(e) => std::result::Result::Err(format!(r#"Unable to convert header: {hdr_value:?} to string: {e}"#)),
         }
@@ -2365,7 +2369,7 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<Subscription
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "conversion", derive(frunk_enum_derive::LabelledGenericEnum))]
-pub enum SubscriptionStatus {
+pub enum SubscribedFileStatus {
     #[serde(rename = "Downloading")]
     Downloading,
     #[serde(rename = "Decoding")]
@@ -2380,36 +2384,36 @@ pub enum SubscriptionStatus {
     Canceled,
 }
 
-impl validator::Validate for SubscriptionStatus {
+impl validator::Validate for SubscribedFileStatus {
     fn validate(&self) -> std::result::Result<(), validator::ValidationErrors> {
         std::result::Result::Ok(())
     }
 }
 
-impl std::fmt::Display for SubscriptionStatus {
+impl std::fmt::Display for SubscribedFileStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match *self {
-            SubscriptionStatus::Downloading => write!(f, "Downloading"),
-            SubscriptionStatus::Decoding => write!(f, "Decoding"),
-            SubscriptionStatus::Finalizing => write!(f, "Finalizing"),
-            SubscriptionStatus::Completed => write!(f, "Completed"),
-            SubscriptionStatus::Failed => write!(f, "Failed"),
-            SubscriptionStatus::Canceled => write!(f, "Canceled"),
+            SubscribedFileStatus::Downloading => write!(f, "Downloading"),
+            SubscribedFileStatus::Decoding => write!(f, "Decoding"),
+            SubscribedFileStatus::Finalizing => write!(f, "Finalizing"),
+            SubscribedFileStatus::Completed => write!(f, "Completed"),
+            SubscribedFileStatus::Failed => write!(f, "Failed"),
+            SubscribedFileStatus::Canceled => write!(f, "Canceled"),
         }
     }
 }
 
-impl std::str::FromStr for SubscriptionStatus {
+impl std::str::FromStr for SubscribedFileStatus {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         match s {
-            "Downloading" => std::result::Result::Ok(SubscriptionStatus::Downloading),
-            "Decoding" => std::result::Result::Ok(SubscriptionStatus::Decoding),
-            "Finalizing" => std::result::Result::Ok(SubscriptionStatus::Finalizing),
-            "Completed" => std::result::Result::Ok(SubscriptionStatus::Completed),
-            "Failed" => std::result::Result::Ok(SubscriptionStatus::Failed),
-            "Canceled" => std::result::Result::Ok(SubscriptionStatus::Canceled),
+            "Downloading" => std::result::Result::Ok(SubscribedFileStatus::Downloading),
+            "Decoding" => std::result::Result::Ok(SubscribedFileStatus::Decoding),
+            "Finalizing" => std::result::Result::Ok(SubscribedFileStatus::Finalizing),
+            "Completed" => std::result::Result::Ok(SubscribedFileStatus::Completed),
+            "Failed" => std::result::Result::Ok(SubscribedFileStatus::Failed),
+            "Canceled" => std::result::Result::Ok(SubscribedFileStatus::Canceled),
             _ => std::result::Result::Err(format!(r#"Value not valid: {s}"#)),
         }
     }

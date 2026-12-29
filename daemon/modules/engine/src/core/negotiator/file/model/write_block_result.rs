@@ -3,7 +3,7 @@
 pub enum WriteBlockResult {
     /// The content hash matched and the block was saved.
     Stored,
-    /// No subscription needs the block, or it is already saved.
+    /// No subscribed file needs the block, or it is already saved.
     Unneeded,
     /// The content does not match the hash it was carried with. Nothing is saved.
     HashMismatch,

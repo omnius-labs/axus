@@ -140,20 +140,20 @@ mod tests {
         Ok(())
     }
 
-    // Data corruption: subscriptions of one root hash share its blocks, and each output has to be whole. The store is read as above.
+    // Data corruption: subscribed files of one root hash share its blocks, and each output has to be whole. The store is read as above.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn duplicate_subscriptions_round_trip() -> TestResult {
+    async fn duplicate_subscribed_files_round_trip() -> TestResult {
         let content: Vec<u8> = (0..16 * 1024).map(|i| (i % 251) as u8).collect();
-        round_trip_with_subscriptions(&content, true).await?;
+        round_trip_with_subscribed_files(&content, true).await?;
         Ok(())
     }
 
     /// Publishes the content, restores it through the subscriber, and returns the highest rank seen on the way.
     async fn round_trip(content: &[u8]) -> TestResult<u32> {
-        round_trip_with_subscriptions(content, false).await
+        round_trip_with_subscribed_files(content, false).await
     }
 
-    async fn round_trip_with_subscriptions(content: &[u8], duplicate: bool) -> TestResult<u32> {
+    async fn round_trip_with_subscribed_files(content: &[u8], duplicate: bool) -> TestResult<u32> {
         let dir = tempfile::tempdir()?;
         let source_path = dir.path().join("source.bin");
         let output_path = dir.path().join("output.bin");
@@ -218,7 +218,7 @@ mod tests {
         if let Some(second_id) = second_id {
             wait_completed(&subscriber, &second_id).await?;
             assert_eq!(tokio::fs::read(&second_output).await?, content);
-            // All ranks are already cached: a later subscription needs no received blocks.
+            // All ranks are already cached: a later subscribed file needs no received blocks.
             let third_output = dir.path().join("third.bin");
             let third_id = subscriber.subscribe(&root_hash, third_output.to_str().unwrap(), None, 0).await?;
             wait_completed(&subscriber, &third_id).await?;

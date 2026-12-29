@@ -217,16 +217,16 @@ impl AxusService {
         Ok((node_finder, file_exchanger, profile_store, profile_exchanger))
     }
 
-    pub async fn create_publication(&self, staging_dir: &std::path::Path, file_name: &str, size: i64) -> Result<PublishedFile> {
+    pub async fn create_published_file(&self, staging_dir: &std::path::Path, file_name: &str, size: i64) -> Result<PublishedFile> {
         let file = self
             .file_exchanger
             .file_publisher()
-            .create_publication(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
+            .create_published_file(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
             .await?;
         Ok(file.into())
     }
 
-    pub async fn create_library_publication(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64) -> Result<PublishedFile> {
+    pub async fn create_published_file_from_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64) -> Result<PublishedFile> {
         let file = self
             .file_exchanger
             .file_publisher()
@@ -235,50 +235,50 @@ impl AxusService {
         Ok(file.into())
     }
 
-    pub async fn append_publication_content(&self, id: &str, offset: i64, bytes: Bytes) -> Result<AppendContentResult> {
+    pub async fn append_published_file_content(&self, id: &str, offset: i64, bytes: Bytes) -> Result<AppendContentResult> {
         self.file_exchanger.file_publisher().append_content(id, offset, bytes).await
     }
 
-    pub async fn get_publication(&self, id: &str) -> Result<Option<PublishedFile>> {
-        Ok(self.file_exchanger.file_publisher().get_publication(id).await?.map(PublishedFile::from))
+    pub async fn get_published_file(&self, id: &str) -> Result<Option<PublishedFile>> {
+        Ok(self.file_exchanger.file_publisher().get_published_file(id).await?.map(PublishedFile::from))
     }
 
-    pub async fn list_publications(&self) -> Result<Vec<PublishedFile>> {
+    pub async fn list_published_files(&self) -> Result<Vec<PublishedFile>> {
         Ok(self
             .file_exchanger
             .file_publisher()
-            .list_publications()
+            .list_published_files()
             .await?
             .into_iter()
             .map(PublishedFile::from)
             .collect())
     }
 
-    pub async fn cancel_publication(&self, id: &str) -> Result<bool> {
-        self.file_exchanger.file_publisher().cancel_publication(id).await
+    pub async fn cancel_published_file(&self, id: &str) -> Result<bool> {
+        self.file_exchanger.file_publisher().cancel_published_file(id).await
     }
 
-    pub async fn remove_publication(&self, id: &str) -> Result<PublishedFileRemoveResult> {
-        self.file_exchanger.file_publisher().remove_publication(id).await
+    pub async fn remove_published_file(&self, id: &str) -> Result<PublishedFileRemoveResult> {
+        self.file_exchanger.file_publisher().remove_published_file(id).await
     }
 
-    pub async fn subscribe(&self, root_hash: &OmniHash, output_path: &str) -> Result<String> {
+    pub async fn create_subscribed_file(&self, root_hash: &OmniHash, output_path: &str) -> Result<String> {
         self.file_exchanger.file_subscriber().subscribe(root_hash, output_path, None, 0).await
     }
 
-    pub async fn find_subscription(&self, id: &str) -> Result<Option<SubscribedFile>> {
+    pub async fn get_subscribed_file(&self, id: &str) -> Result<Option<SubscribedFile>> {
         Ok(self.file_exchanger.file_subscriber().find_file(id).await?.map(SubscribedFile::from))
     }
 
-    pub async fn list_subscriptions(&self) -> Result<Vec<SubscribedFile>> {
+    pub async fn list_subscribed_files(&self) -> Result<Vec<SubscribedFile>> {
         Ok(self.file_exchanger.file_subscriber().list_files().await?.into_iter().map(SubscribedFile::from).collect())
     }
 
-    pub async fn cancel_subscription(&self, id: &str) -> Result<()> {
+    pub async fn cancel_subscribed_file(&self, id: &str) -> Result<()> {
         self.file_exchanger.file_subscriber().cancel(id).await
     }
 
-    pub async fn remove_subscription(&self, id: &str) -> Result<()> {
+    pub async fn remove_subscribed_file(&self, id: &str) -> Result<()> {
         self.file_exchanger.file_subscriber().remove(id).await
     }
 

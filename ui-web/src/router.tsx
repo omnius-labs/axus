@@ -3,9 +3,9 @@ import { createRootRoute, createRoute, createRouter, Outlet, redirect } from "@t
 import { ApiError, setUnauthorizedHandler } from "./api";
 import { AppLayout, NotFound } from "./app";
 import { LoginScreen, SetupScreen, setupStatusQuery } from "./auth";
-import { NewPublicationScreen, PublicationDetailScreen, PublicationsScreen } from "./publications";
+import { NewPublishedFileScreen, PublishedFileDetailScreen, PublishedFilesScreen } from "./published-files";
 import { safeRedirect } from "./status";
-import { SubscriptionDetailScreen, SubscriptionsScreen } from "./subscriptions";
+import { SubscribedFileDetailScreen, SubscribedFilesScreen } from "./subscribed-files";
 
 // A missing resource and a bad request are answered once; only a 5xx or a network error is retried.
 export const queryClient = new QueryClient({
@@ -23,7 +23,7 @@ const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
     beforeLoad: () => {
-        throw redirect({ to: "/publications" });
+        throw redirect({ to: "/published-files" });
     },
 });
 
@@ -52,35 +52,35 @@ const loginRoute = createRoute({
 
 const appRoute = createRoute({ getParentRoute: () => rootRoute, id: "app", component: AppLayout });
 
-const publicationsRoute = createRoute({
+const publishedFilesRoute = createRoute({
     getParentRoute: () => appRoute,
-    path: "/publications",
-    component: PublicationsScreen,
+    path: "/published-files",
+    component: PublishedFilesScreen,
 });
-// The literal `new` ranks above the `$publicationId` parameter.
-const newPublicationRoute = createRoute({
+// The literal `new` ranks above the `$publishedFileId` parameter.
+const newPublishedFileRoute = createRoute({
     getParentRoute: () => appRoute,
-    path: "/publications/new",
-    component: NewPublicationScreen,
+    path: "/published-files/new",
+    component: NewPublishedFileScreen,
 });
-const publicationRoute = createRoute({
+const publishedFileRoute = createRoute({
     getParentRoute: () => appRoute,
-    path: "/publications/$publicationId",
-    component: function PublicationDetail() {
-        return <PublicationDetailScreen id={publicationRoute.useParams().publicationId} />;
+    path: "/published-files/$publishedFileId",
+    component: function PublishedFileDetail() {
+        return <PublishedFileDetailScreen id={publishedFileRoute.useParams().publishedFileId} />;
     },
 });
 
-const subscriptionsRoute = createRoute({
+const subscribedFilesRoute = createRoute({
     getParentRoute: () => appRoute,
-    path: "/subscriptions",
-    component: SubscriptionsScreen,
+    path: "/subscribed-files",
+    component: SubscribedFilesScreen,
 });
-const subscriptionRoute = createRoute({
+const subscribedFileRoute = createRoute({
     getParentRoute: () => appRoute,
-    path: "/subscriptions/$subscriptionId",
-    component: function SubscriptionDetail() {
-        return <SubscriptionDetailScreen id={subscriptionRoute.useParams().subscriptionId} />;
+    path: "/subscribed-files/$subscribedFileId",
+    component: function SubscribedFileDetail() {
+        return <SubscribedFileDetailScreen id={subscribedFileRoute.useParams().subscribedFileId} />;
     },
 });
 
@@ -89,11 +89,11 @@ const routeTree = rootRoute.addChildren([
     setupRoute,
     loginRoute,
     appRoute.addChildren([
-        publicationsRoute,
-        newPublicationRoute,
-        publicationRoute,
-        subscriptionsRoute,
-        subscriptionRoute,
+        publishedFilesRoute,
+        newPublishedFileRoute,
+        publishedFileRoute,
+        subscribedFilesRoute,
+        subscribedFileRoute,
     ]),
 ]);
 

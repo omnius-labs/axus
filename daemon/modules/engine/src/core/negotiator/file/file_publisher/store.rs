@@ -17,32 +17,16 @@ use tokio_util::bytes::Bytes;
 use omnius_core_base::{clock::Clock, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{base::storage::KeyValueRocksdbStorage, generated::axus::file::MAX_BLOCK_LENGTH};
+use crate::{
+    base::storage::KeyValueRocksdbStorage,
+    generated::axus::file::MAX_BLOCK_LENGTH,
+    model::{AppendContentResult, PublishedFileRemoveResult},
+};
 
 use super::{
     repo::{DUPLICATE_COMMITTED_FILE_MESSAGE, FilePublisherRepo},
     *,
 };
-
-pub enum PublicationView {
-    Uncommitted(PublishedUncommittedFile),
-    Committed(PublishedCommittedFile),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum AppendContentResult {
-    Accepted { received_bytes: i64 },
-    OffsetMismatch { received_bytes: i64 },
-    TooLarge { size: i64 },
-    NotReceiving,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum PublicationRemoveResult {
-    Removed,
-    Active,
-    NotFound,
-}
 
 pub struct FilePublisherStore {
     repo: FilePublisherRepo,
@@ -91,12 +75,12 @@ impl FilePublisherStore {
             .await?
             .into_iter()
             .find(|file| file.file_path == file_path && file.file_name == file_name);
-        if existing.as_ref().is_some_and(|file| file.status != PublishedUncommittedFileStatus::Failed) {
+        if existing.as_ref().is_some_and(|file| file.status != PublishedUncommittedFileRecordStatus::Failed) {
             return Err(Error::new(ErrorKind::AlreadyExists));
         }
         let id = self.tsid_provider.lock().create().to_string();
         let now = self.clock.now();
-        let file = PublishedUncommittedFile {
+        let file = PublishedUncommittedFileRecord {
             id: id.clone(),
             file_path: file_path.to_string(),
             file_name: file_name.to_string(),
@@ -107,7 +91,7 @@ impl FilePublisherStore {
             source_owned: false,
             source_modified_at: None,
             priority,
-            status: PublishedUncommittedFileStatus::Pending,
+            status: PublishedUncommittedFileRecordStatus::Pending,
             failed_reason: None,
             created_at: now,
             updated_at: now,
@@ -135,7 +119,7 @@ impl FilePublisherStore {
         block_size: u32,
         attrs: Option<&str>,
         priority: i64,
-    ) -> Result<PublishedUncommittedFile> {
+    ) -> Result<PublishedUncommittedFileRecord> {
         if size < 0 {
             return Err(Error::new(ErrorKind::InvalidFormat).with_message("file size must not be negative"));
         }
@@ -155,7 +139,7 @@ impl FilePublisherStore {
         let file_path = staging_dir.join(&id);
         tokio::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&file_path).await?;
         let now = self.clock.now();
-        let file = PublishedUncommittedFile {
+        let file = PublishedUncommittedFileRecord {
             id,
             file_path: file_path.to_string_lossy().to_string(),
             file_name: file_name.to_string(),
@@ -167,9 +151,9 @@ impl FilePublisherStore {
             source_modified_at: None,
             priority,
             status: if size == 0 {
-                PublishedUncommittedFileStatus::Pending
+                PublishedUncommittedFileRecordStatus::Pending
             } else {
-                PublishedUncommittedFileStatus::Receiving
+                PublishedUncommittedFileRecordStatus::Receiving
             },
             failed_reason: None,
             created_at: now,
@@ -180,7 +164,7 @@ impl FilePublisherStore {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn import_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64, block_size: u32) -> Result<PublishedUncommittedFile> {
+    pub async fn import_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64, block_size: u32) -> Result<PublishedUncommittedFileRecord> {
         if size < 0 {
             return Err(Error::new(ErrorKind::InvalidFormat).with_message("file size must not be negative"));
         }
@@ -193,7 +177,7 @@ impl FilePublisherStore {
                 && file.file_name == file_name
                 && matches!(
                     file.status,
-                    PublishedUncommittedFileStatus::Receiving | PublishedUncommittedFileStatus::Pending | PublishedUncommittedFileStatus::Processing
+                    PublishedUncommittedFileRecordStatus::Receiving | PublishedUncommittedFileRecordStatus::Pending | PublishedUncommittedFileRecordStatus::Processing
                 )
         });
         if active {
@@ -201,7 +185,7 @@ impl FilePublisherStore {
         }
         let id = self.tsid_provider.lock().create().to_string();
         let now = self.clock.now();
-        let file = PublishedUncommittedFile {
+        let file = PublishedUncommittedFileRecord {
             id,
             file_path: file_path.to_string(),
             file_name: file_name.to_string(),
@@ -212,7 +196,7 @@ impl FilePublisherStore {
             source_owned: false,
             source_modified_at: Some(modified_at),
             priority: 0,
-            status: PublishedUncommittedFileStatus::Pending,
+            status: PublishedUncommittedFileRecordStatus::Pending,
             failed_reason: None,
             created_at: now,
             updated_at: now,
@@ -226,7 +210,7 @@ impl FilePublisherStore {
         let Some(file) = self.repo.find_uncommitted_file_by_id(id).await? else {
             return Ok(AppendContentResult::NotReceiving);
         };
-        if file.status != PublishedUncommittedFileStatus::Receiving {
+        if file.status != PublishedUncommittedFileRecordStatus::Receiving {
             return Ok(AppendContentResult::NotReceiving);
         }
         if offset != file.received_bytes {
@@ -278,32 +262,32 @@ impl FilePublisherStore {
         Ok(true)
     }
 
-    pub async fn get_publication(&self, id: &str) -> Result<Option<PublicationView>> {
+    pub async fn get_publication(&self, id: &str) -> Result<Option<PublishedFileRecord>> {
         if let Some(file) = self.repo.find_uncommitted_file_by_id(id).await? {
-            return Ok(Some(PublicationView::Uncommitted(file)));
+            return Ok(Some(PublishedFileRecord::Uncommitted(file)));
         }
         let Some(file) = self.repo.find_committed_file_by_id(id).await? else {
             return Ok(None);
         };
-        Ok(Some(PublicationView::Committed(file)))
+        Ok(Some(PublishedFileRecord::Committed(file)))
     }
 
-    pub async fn list_publications(&self) -> Result<Vec<PublicationView>> {
-        let mut views: Vec<PublicationView> = self.repo.get_uncommitted_files().await?.into_iter().map(PublicationView::Uncommitted).collect();
+    pub async fn list_publications(&self) -> Result<Vec<PublishedFileRecord>> {
+        let mut views: Vec<PublishedFileRecord> = self.repo.get_uncommitted_files().await?.into_iter().map(PublishedFileRecord::Uncommitted).collect();
         for file in self.repo.get_committed_files().await? {
-            views.push(PublicationView::Committed(file));
+            views.push(PublishedFileRecord::Committed(file));
         }
         Ok(views)
     }
 
-    pub async fn remove_publication(&self, id: &str) -> Result<PublicationRemoveResult> {
+    pub async fn remove_publication(&self, id: &str) -> Result<PublishedFileRemoveResult> {
         let _guard = self.lock.lock().await;
         if let Some(file) = self.repo.find_uncommitted_file_by_id(id).await? {
             if matches!(
                 file.status,
-                PublishedUncommittedFileStatus::Receiving | PublishedUncommittedFileStatus::Pending | PublishedUncommittedFileStatus::Processing
+                PublishedUncommittedFileRecordStatus::Receiving | PublishedUncommittedFileRecordStatus::Pending | PublishedUncommittedFileRecordStatus::Processing
             ) {
-                return Ok(PublicationRemoveResult::Active);
+                return Ok(PublishedFileRemoveResult::Active);
             }
             self.repo.delete_uncommitted_file(id).await?;
             self.delete_source(&file).await;
@@ -311,11 +295,11 @@ impl FilePublisherStore {
                 warn!(?error, "removed publication block cleanup failed");
                 self.sweep_after_failure_locked().await;
             }
-            return Ok(PublicationRemoveResult::Removed);
+            return Ok(PublishedFileRemoveResult::Removed);
         }
 
         let Some(file) = self.repo.find_committed_file_by_id(id).await? else {
-            return Ok(PublicationRemoveResult::NotFound);
+            return Ok(PublishedFileRemoveResult::NotFound);
         };
         self.repo.remove_committed_file(&file.root_hash, &file.file_name).await?;
         if !self.repo.contains_committed_file(&file.root_hash).await? {
@@ -325,10 +309,10 @@ impl FilePublisherStore {
             }
             result?;
         }
-        Ok(PublicationRemoveResult::Removed)
+        Ok(PublishedFileRemoveResult::Removed)
     }
 
-    async fn delete_source(&self, file: &PublishedUncommittedFile) {
+    async fn delete_source(&self, file: &PublishedUncommittedFileRecord) {
         if !file.source_owned {
             return;
         }
@@ -339,36 +323,36 @@ impl FilePublisherStore {
         }
     }
 
-    pub async fn next_file(&self) -> Result<Option<PublishedUncommittedFile>> {
+    pub async fn next_file(&self) -> Result<Option<PublishedUncommittedFileRecord>> {
         self.repo.find_uncommitted_file_by_encoding_next().await
     }
 
-    pub async fn claim(&self, id: &str) -> Result<Option<PublishedUncommittedFile>> {
+    pub async fn claim(&self, id: &str) -> Result<Option<PublishedUncommittedFileRecord>> {
         let _guard = self.lock.lock().await;
         let Some(mut file) = self.repo.find_uncommitted_file_by_id(id).await? else {
             return Ok(None);
         };
-        if file.status != PublishedUncommittedFileStatus::Pending {
+        if file.status != PublishedUncommittedFileRecordStatus::Pending {
             return Ok(None);
         }
         if !self
             .repo
-            .update_uncommitted_file_status(id, &PublishedUncommittedFileStatus::Pending, &PublishedUncommittedFileStatus::Processing)
+            .update_uncommitted_file_status(id, &PublishedUncommittedFileRecordStatus::Pending, &PublishedUncommittedFileRecordStatus::Processing)
             .await?
         {
             return Ok(None);
         }
-        file.status = PublishedUncommittedFileStatus::Processing;
+        file.status = PublishedUncommittedFileRecordStatus::Processing;
         Ok(Some(file))
     }
 
-    pub async fn write_block(&self, block: &PublishedUncommittedBlock, bytes: Bytes) -> Result<bool> {
+    pub async fn write_block(&self, block: &PublishedUncommittedBlockRecord, bytes: Bytes) -> Result<bool> {
         let _guard = self.lock.lock().await;
         if !self
             .repo
             .find_uncommitted_file_by_id(&block.file_id)
             .await?
-            .is_some_and(|file| file.status == PublishedUncommittedFileStatus::Processing)
+            .is_some_and(|file| file.status == PublishedUncommittedFileRecordStatus::Processing)
         {
             return Ok(false);
         }
@@ -467,7 +451,7 @@ impl FilePublisherStore {
         }
     }
 
-    pub async fn commit(&self, file: &PublishedUncommittedFile, root_hash: &OmniHash, blocks: &[PublishedUncommittedBlock]) -> Result<bool> {
+    pub async fn commit(&self, file: &PublishedUncommittedFileRecord, root_hash: &OmniHash, blocks: &[PublishedUncommittedBlockRecord]) -> Result<bool> {
         let _guard = self.lock.lock().await;
         let result = self.commit_locked(file, root_hash, blocks).await;
         if result.is_err() {
@@ -479,7 +463,7 @@ impl FilePublisherStore {
         result
     }
 
-    async fn commit_locked(&self, file: &PublishedUncommittedFile, root_hash: &OmniHash, blocks: &[PublishedUncommittedBlock]) -> Result<bool> {
+    async fn commit_locked(&self, file: &PublishedUncommittedFileRecord, root_hash: &OmniHash, blocks: &[PublishedUncommittedBlockRecord]) -> Result<bool> {
         // Only a library file records the size and the modification time it was read at; a plain import has neither.
         if let Some(expected_modified_at) = file.source_modified_at.filter(|_| !file.source_owned) {
             let metadata = tokio::fs::metadata(&file.file_path).await?;
@@ -492,7 +476,7 @@ impl FilePublisherStore {
             .repo
             .find_uncommitted_file_by_id(&file.id)
             .await?
-            .is_some_and(|file| file.status == PublishedUncommittedFileStatus::Processing)
+            .is_some_and(|file| file.status == PublishedUncommittedFileRecordStatus::Processing)
         {
             return Ok(false);
         }
@@ -500,7 +484,7 @@ impl FilePublisherStore {
             return Err(Error::new(ErrorKind::AlreadyExists).with_message(DUPLICATE_COMMITTED_FILE_MESSAGE));
         }
         let now = self.clock.now();
-        let committed = PublishedCommittedFile {
+        let committed = PublishedCommittedFileRecord {
             id: file.id.clone(),
             root_hash: root_hash.clone(),
             file_name: file.file_name.clone(),
@@ -529,7 +513,7 @@ impl FilePublisherStore {
             self.blocks_storage.rename_keys(&renames, &deletions).await?;
             let committed_blocks: Vec<_> = blocks
                 .iter()
-                .map(|block| PublishedCommittedBlock {
+                .map(|block| PublishedCommittedBlockRecord {
                     root_hash: root_hash.clone(),
                     block_hash: block.block_hash.clone(),
                     rank: block.rank,
@@ -677,10 +661,10 @@ mod tests {
         commit_claimed(store, &file).await
     }
 
-    async fn commit_claimed(store: &FilePublisherStore, file: &PublishedUncommittedFile) -> TestResult<OmniHash> {
+    async fn commit_claimed(store: &FilePublisherStore, file: &PublishedUncommittedFileRecord) -> TestResult<OmniHash> {
         let id = &file.id;
         let hash = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"block");
-        let block = PublishedUncommittedBlock {
+        let block = PublishedUncommittedBlockRecord {
             file_id: id.to_string(),
             block_hash: hash.clone(),
             rank: 0,
@@ -691,7 +675,7 @@ mod tests {
         Ok(hash)
     }
 
-    async fn import_library_file(store: &FilePublisherStore, path: &std::path::Path) -> TestResult<PublishedUncommittedFile> {
+    async fn import_library_file(store: &FilePublisherStore, path: &std::path::Path) -> TestResult<PublishedUncommittedFileRecord> {
         let metadata = tokio::fs::metadata(path).await?;
         let imported = store
             .import_library(path.to_str().unwrap(), "a", metadata.len() as i64, FilePublisherStore::modified_at(&metadata), 256)
@@ -699,7 +683,7 @@ mod tests {
         Ok(store.claim(&imported.id).await?.unwrap())
     }
 
-    async fn stage_blocks(store: &FilePublisherStore, id: &str) -> TestResult<(PublishedUncommittedFile, OmniHash, Vec<PublishedUncommittedBlock>)> {
+    async fn stage_blocks(store: &FilePublisherStore, id: &str) -> TestResult<(PublishedUncommittedFileRecord, OmniHash, Vec<PublishedUncommittedBlockRecord>)> {
         let file = store.claim(id).await?.unwrap();
         let mut blocks = Vec::new();
         let mut root = None;
@@ -710,7 +694,7 @@ mod tests {
             (1, 0, b"root".as_slice()),
         ] {
             let hash = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, bytes);
-            let block = PublishedUncommittedBlock {
+            let block = PublishedUncommittedBlockRecord {
                 file_id: id.to_string(),
                 block_hash: hash.clone(),
                 rank,
@@ -851,7 +835,7 @@ mod tests {
 
             let store = fixture.open().await?;
             if interrupted == Interrupted::AfterTheCommit {
-                assert!(matches!(store.get_publication(&id).await?, Some(PublicationView::Committed(file)) if file.id == id && file.root_hash == root));
+                assert!(matches!(store.get_publication(&id).await?, Some(PublishedFileRecord::Committed(file)) if file.id == id && file.root_hash == root));
             } else {
                 assert!(stored_keys(&store)?.is_empty(), "{interrupted:?}");
                 assert!(store.get_published_root_hashes().await?.is_empty(), "{interrupted:?}");
@@ -948,7 +932,7 @@ mod tests {
         let second = store.import("source", "b", 512, Some("other"), 1).await?;
         let file = store.claim(&second).await?.unwrap();
         // The block of the shared root is not overwritten either.
-        let block = PublishedUncommittedBlock {
+        let block = PublishedUncommittedBlockRecord {
             file_id: second.clone(),
             block_hash: root.clone(),
             rank: 0,
@@ -974,7 +958,7 @@ mod tests {
 
         let third = store.import("source", "a", 256, None, 0).await?;
         let file = store.claim(&third).await?.unwrap();
-        let block = PublishedUncommittedBlock {
+        let block = PublishedUncommittedBlockRecord {
             file_id: third.clone(),
             block_hash: root.clone(),
             rank: 0,
@@ -1026,7 +1010,7 @@ mod tests {
         let file = import_library_file(&store, &source).await?;
         tokio::fs::write(&source, b"after the change").await?;
         let hash = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"block");
-        let block = PublishedUncommittedBlock {
+        let block = PublishedUncommittedBlockRecord {
             file_id: file.id.clone(),
             block_hash: hash.clone(),
             rank: 0,
@@ -1048,7 +1032,7 @@ mod tests {
         assert!(store.repo.find_uncommitted_file_by_id(&first).await?.is_none());
         let second = store.import("source", "a", 256, None, 0).await?;
         let file = store.claim(&second).await?.unwrap();
-        let block = PublishedUncommittedBlock {
+        let block = PublishedUncommittedBlockRecord {
             file_id: second.clone(),
             block_hash: root.clone(),
             rank: 0,
@@ -1060,7 +1044,7 @@ mod tests {
         store.fail(&second, &error.to_string()).await?;
         store.cleanup_blocks(&second).await?;
         let failed = store.repo.find_uncommitted_file_by_id(&second).await?.unwrap();
-        assert!(failed.status == PublishedUncommittedFileStatus::Failed);
+        assert!(failed.status == PublishedUncommittedFileRecordStatus::Failed);
         assert!(failed.failed_reason.is_some());
         assert!(store.blocks_storage.get_keys()?.all(|key| !key.starts_with(b"U/")));
         let third = store.import("source", "a", 256, None, 0).await?;
@@ -1073,7 +1057,7 @@ mod tests {
         assert_ne!(retry, fourth);
         assert!(store.repo.find_uncommitted_file_by_id(&fourth).await?.is_none());
         let file = store.repo.find_uncommitted_file_by_id(&retry).await?.unwrap();
-        assert!(file.status == PublishedUncommittedFileStatus::Pending);
+        assert!(file.status == PublishedUncommittedFileRecordStatus::Pending);
         assert!(file.failed_reason.is_none());
         assert_eq!(file.block_size, 512);
         assert_eq!(file.attrs.as_deref(), Some("retry"));
@@ -1091,7 +1075,7 @@ mod tests {
         let first = store.import("source", "a", 256, None, 0).await?;
         let root = commit_dummy(&store, &first).await?;
         match store.get_publication(&first).await? {
-            Some(PublicationView::Committed(file)) => {
+            Some(PublishedFileRecord::Committed(file)) => {
                 assert_eq!(file.id, first);
                 assert_eq!(file.root_hash, root);
                 assert_eq!(file.file_name, "a");
@@ -1106,19 +1090,19 @@ mod tests {
             .await?
             .into_iter()
             .map(|view| match view {
-                PublicationView::Uncommitted(file) => file.id,
-                PublicationView::Committed(file) => file.id,
+                PublishedFileRecord::Uncommitted(file) => file.id,
+                PublishedFileRecord::Committed(file) => file.id,
             })
             .collect();
         assert_eq!(ids, HashSet::from([first.clone(), second.clone()]));
-        assert_eq!(store.remove_publication(&first).await?, PublicationRemoveResult::Removed);
+        assert_eq!(store.remove_publication(&first).await?, PublishedFileRemoveResult::Removed);
         assert!(store.get_publication(&first).await?.is_none());
         match store.get_publication(&second).await? {
-            Some(PublicationView::Committed(file)) => assert_eq!(file.id, second),
+            Some(PublishedFileRecord::Committed(file)) => assert_eq!(file.id, second),
             _ => panic!("remaining publication is not readable"),
         }
         assert_eq!(store.read_block(&root, &root).await?, Some(Bytes::from_static(b"block")));
-        assert_eq!(store.remove_publication(&second).await?, PublicationRemoveResult::Removed);
+        assert_eq!(store.remove_publication(&second).await?, PublishedFileRemoveResult::Removed);
         assert!(store.get_publication(&second).await?.is_none());
         assert!(store.read_block(&root, &root).await?.is_none());
         assert_eq!(store.repo.contains_committed_blocks(&root, std::slice::from_ref(&root)).await?, [false]);
@@ -1204,7 +1188,7 @@ mod tests {
                     .repo
                     .find_uncommitted_file_by_id(&id)
                     .await?
-                    .is_some_and(|file| file.status == PublishedUncommittedFileStatus::Failed)
+                    .is_some_and(|file| file.status == PublishedUncommittedFileRecordStatus::Failed)
                 {
                     return Result::Ok(());
                 }
@@ -1228,7 +1212,7 @@ mod tests {
         let store = fixture.open().await?;
         let staging = fixture.path().join("uploads");
         let file = store.create_publication(&staging, "a.bin", 4, 256, None, 0).await?;
-        assert_eq!(file.status, PublishedUncommittedFileStatus::Receiving);
+        assert_eq!(file.status, PublishedUncommittedFileRecordStatus::Receiving);
         assert_eq!(
             store.append_content(&file.id, 1, Bytes::from_static(b"abcd")).await?,
             AppendContentResult::OffsetMismatch { received_bytes: 0 }
@@ -1239,7 +1223,7 @@ mod tests {
         );
         assert_eq!(
             store.repo.find_uncommitted_file_by_id(&file.id).await?.unwrap().status,
-            PublishedUncommittedFileStatus::Receiving
+            PublishedUncommittedFileRecordStatus::Receiving
         );
         assert_eq!(
             store.append_content(&file.id, 2, Bytes::from_static(b"cd")).await?,
@@ -1247,15 +1231,15 @@ mod tests {
         );
         assert_eq!(
             store.repo.find_uncommitted_file_by_id(&file.id).await?.unwrap().status,
-            PublishedUncommittedFileStatus::Pending
+            PublishedUncommittedFileRecordStatus::Pending
         );
         assert_eq!(tokio::fs::read(staging.join(&file.id)).await?, b"abcd");
         assert!(store.cancel_publication(&file.id).await?);
         assert_eq!(
             store.repo.find_uncommitted_file_by_id(&file.id).await?.unwrap().status,
-            PublishedUncommittedFileStatus::Canceled
+            PublishedUncommittedFileRecordStatus::Canceled
         );
-        assert_eq!(store.remove_publication(&file.id).await?, PublicationRemoveResult::Removed);
+        assert_eq!(store.remove_publication(&file.id).await?, PublishedFileRemoveResult::Removed);
         assert!(store.repo.find_uncommitted_file_by_id(&file.id).await?.is_none());
         assert!(!staging.join(&file.id).exists());
         Ok(())

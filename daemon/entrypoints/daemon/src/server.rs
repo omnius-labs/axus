@@ -19,7 +19,7 @@ use tower::ServiceExt as _;
 
 use omnius_axus_engine::{
     ErrorKind as EngineErrorKind,
-    model::{AppendContentResult, Publication, PublicationRemoveResult, PublicationStatus, SubscribedFile, SubscribedFileStatus},
+    model::{AppendContentResult, PublishedFile, PublishedFileRemoveResult, PublishedFileStatus, SubscribedFile, SubscribedFileStatus},
 };
 use omnius_axus_interface::{
     apis::{
@@ -194,14 +194,14 @@ impl_from_api_error!(subscriptions_api::DeleteSubscriptionResponse {
 struct PublicationModel;
 
 impl PublicationModel {
-    fn from_engine(publication: Publication) -> models::Publication {
+    fn from_engine(publication: PublishedFile) -> models::Publication {
         let status = match publication.status {
-            PublicationStatus::Receiving => models::PublicationStatus::Receiving,
-            PublicationStatus::Pending => models::PublicationStatus::Pending,
-            PublicationStatus::Processing => models::PublicationStatus::Processing,
-            PublicationStatus::Committed => models::PublicationStatus::Committed,
-            PublicationStatus::Failed => models::PublicationStatus::Failed,
-            PublicationStatus::Canceled => models::PublicationStatus::Canceled,
+            PublishedFileStatus::Receiving => models::PublicationStatus::Receiving,
+            PublishedFileStatus::Pending => models::PublicationStatus::Pending,
+            PublishedFileStatus::Processing => models::PublicationStatus::Processing,
+            PublishedFileStatus::Committed => models::PublicationStatus::Committed,
+            PublishedFileStatus::Failed => models::PublicationStatus::Failed,
+            PublishedFileStatus::Canceled => models::PublicationStatus::Canceled,
         };
         let mut model = models::Publication::new(
             publication.id,
@@ -229,7 +229,6 @@ impl SubscriptionModel {
             SubscribedFileStatus::Completed => models::SubscriptionStatus::Completed,
             SubscribedFileStatus::Failed => models::SubscriptionStatus::Failed,
             SubscribedFileStatus::Canceled => models::SubscriptionStatus::Canceled,
-            SubscribedFileStatus::Unknown => models::SubscriptionStatus::Failed,
         };
         let mut model = models::Subscription::new(
             subscription.id,
@@ -241,9 +240,7 @@ impl SubscriptionModel {
             subscription.created_at,
             subscription.updated_at,
         );
-        if subscription.rank != SubscribedFile::UNKNOWN_ROOT_RANK {
-            model.rank = Some(i64::from(subscription.rank));
-        }
+        model.rank = subscription.rank.map(i64::from);
         model.failed_reason = subscription.failed_reason;
         model
     }
@@ -334,7 +331,7 @@ impl publications_api::Publications for ApiServer {
             let Some(current) = self.state.service().get_publication(id).await? else {
                 return Err(ApiError::not_found("no such publication"));
             };
-            if matches!(current.status, PublicationStatus::Committed) {
+            if matches!(current.status, PublishedFileStatus::Committed) {
                 return Err(ApiError::conflict("the publication is already committed"));
             }
             self.state.service().cancel_publication(id).await?;
@@ -356,9 +353,9 @@ impl publications_api::Publications for ApiServer {
         path_params: &models::DeletePublicationPathParams,
     ) -> std::result::Result<publications_api::DeletePublicationResponse, ()> {
         match self.state.service().remove_publication(&path_params.publication_id).await {
-            Ok(PublicationRemoveResult::Removed) => Ok(publications_api::DeletePublicationResponse::Status204_ThePublicationIsGone),
-            Ok(PublicationRemoveResult::Active) => Ok(ApiError::conflict("cancel the publication first").into()),
-            Ok(PublicationRemoveResult::NotFound) => Ok(ApiError::not_found("no such publication").into()),
+            Ok(PublishedFileRemoveResult::Removed) => Ok(publications_api::DeletePublicationResponse::Status204_ThePublicationIsGone),
+            Ok(PublishedFileRemoveResult::Active) => Ok(ApiError::conflict("cancel the publication first").into()),
+            Ok(PublishedFileRemoveResult::NotFound) => Ok(ApiError::not_found("no such publication").into()),
             Err(error) => Ok(ApiError::from(error).into()),
         }
     }
@@ -560,7 +557,7 @@ impl subscriptions_api::Subscriptions for ApiServer {
                 return Err(ApiError::conflict("cancel the subscription first"));
             }
             if query_params.delete_output.unwrap_or(false) {
-                let path = current.output_path();
+                let path = current.output_path;
                 match tokio::fs::remove_file(&path).await {
                     Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -771,7 +768,7 @@ impl ApiServer {
         }
     }
 
-    async fn put_publication_content_inner(state: &DaemonState, id: &str, headers: &HeaderMap, request: Request) -> std::result::Result<Publication, ApiError> {
+    async fn put_publication_content_inner(state: &DaemonState, id: &str, headers: &HeaderMap, request: Request) -> std::result::Result<PublishedFile, ApiError> {
         let range = headers
             .get("content-range")
             .and_then(|value| value.to_str().ok())
@@ -780,7 +777,7 @@ impl ApiServer {
         let Some(current) = state.service().get_publication(id).await? else {
             return Err(ApiError::not_found("no such publication"));
         };
-        if current.status != PublicationStatus::Receiving {
+        if current.status != PublishedFileStatus::Receiving {
             return Err(ApiError::conflict("the publication is not receiving content"));
         }
 
@@ -833,7 +830,7 @@ impl ApiServer {
         if subscription.status != SubscribedFileStatus::Completed {
             return Err(ApiError::conflict("the subscription is not completed"));
         }
-        let path = subscription.output_path();
+        let path = subscription.output_path;
         let metadata = tokio::fs::metadata(&path).await?;
         let size = metadata.len();
         let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);

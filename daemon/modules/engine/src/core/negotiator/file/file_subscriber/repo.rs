@@ -151,7 +151,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
         rows.into_iter().map(|(hash, rank)| Ok((OmniHash::from_str(&hash)?, rank as u32))).collect()
     }
 
-    pub async fn transition(&self, id: &str, expected: &SubscribedFileStatus, status: &SubscribedFileStatus, reason: Option<&str>) -> Result<bool> {
+    pub async fn transition(&self, id: &str, expected: &SubscribedFileRecordStatus, status: &SubscribedFileRecordStatus, reason: Option<&str>) -> Result<bool> {
         Ok(sqlx::query("UPDATE files SET status = ?, failed_reason = ?, updated_at = ? WHERE id = ? AND status = ?")
             .bind(status)
             .bind(reason)
@@ -171,15 +171,15 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let status: Option<SubscribedFileStatus> = sqlx::query_scalar("SELECT status FROM files WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
-        if status == Some(SubscribedFileStatus::Finalizing) {
+        let status: Option<SubscribedFileRecordStatus> = sqlx::query_scalar("SELECT status FROM files WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
+        if status == Some(SubscribedFileRecordStatus::Finalizing) {
             return Err(Error::new(ErrorKind::Reject).with_message("subscription is finalizing"));
         }
         tx.commit().await?;
         Ok(())
     }
 
-    pub async fn find_finalizing_files(&self) -> Result<Vec<SubscribedFile>> {
+    pub async fn find_finalizing_files(&self) -> Result<Vec<SubscribedFileRecord>> {
         let rows: Vec<SubscribedFileRow> = sqlx::query_as("SELECT * FROM files WHERE status = 'Finalizing'").fetch_all(self.db.as_ref()).await?;
         rows.into_iter().map(SubscribedFileRow::into).collect()
     }
@@ -209,7 +209,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
         )
     }
 
-    pub async fn advance_layer(&self, file: &SubscribedFile, blocks: &[SubscribedBlock]) -> Result<bool> {
+    pub async fn advance_layer(&self, file: &SubscribedFileRecord, blocks: &[SubscribedBlockRecord]) -> Result<bool> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         let changed = sqlx::query(
             "UPDATE files SET rank = ?, block_count_total = ?, block_count_downloaded = 0, status = 'Downloading', updated_at = ? WHERE id = ? AND status = 'Decoding'",
@@ -243,7 +243,7 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
         Ok(true)
     }
 
-    pub async fn get_committed_files(&self) -> Result<Vec<SubscribedFile>> {
+    pub async fn get_committed_files(&self) -> Result<Vec<SubscribedFileRecord>> {
         let res: Vec<SubscribedFileRow> = sqlx::query_as(
             r#"
 SELECT *
@@ -256,7 +256,7 @@ SELECT *
         res.into_iter().map(SubscribedFileRow::into).collect()
     }
 
-    pub async fn find_file_by_id(&self, id: &str) -> Result<Option<SubscribedFile>> {
+    pub async fn find_file_by_id(&self, id: &str) -> Result<Option<SubscribedFileRecord>> {
         let res: Option<SubscribedFileRow> = sqlx::query_as(
             r#"
 SELECT id, root_hash, output_directory, output_name, rank, block_count_downloaded, block_count_total, attrs, priority, status, failed_reason, created_at, updated_at
@@ -271,7 +271,7 @@ SELECT id, root_hash, output_directory, output_name, rank, block_count_downloade
         res.map(|r| r.into()).transpose()
     }
 
-    pub async fn find_file_by_root_hash(&self, root_hash: &OmniHash) -> Result<Option<SubscribedFile>> {
+    pub async fn find_file_by_root_hash(&self, root_hash: &OmniHash) -> Result<Option<SubscribedFileRecord>> {
         let res: Option<SubscribedFileRow> = sqlx::query_as(
             r#"
 SELECT id, root_hash, output_directory, output_name, rank, block_count_downloaded, block_count_total, attrs, priority, status, failed_reason, created_at, updated_at
@@ -286,7 +286,7 @@ SELECT id, root_hash, output_directory, output_name, rank, block_count_downloade
         res.map(|r| r.into()).transpose()
     }
 
-    pub async fn find_file_by_decoding_next(&self) -> Result<Option<SubscribedFile>> {
+    pub async fn find_file_by_decoding_next(&self) -> Result<Option<SubscribedFileRecord>> {
         let res: Option<SubscribedFileRow> = sqlx::query_as(
             r#"
 SELECT id, root_hash, output_directory, output_name, rank, block_count_downloaded, block_count_total, attrs, priority, status, failed_reason, created_at, updated_at
@@ -321,7 +321,7 @@ SELECT *
         };
 
         let file = res.into()?;
-        if file.status == SubscribedFileStatus::Finalizing {
+        if file.status == SubscribedFileRecordStatus::Finalizing {
             return Err(Error::new(ErrorKind::Reject).with_message("subscription is finalizing"));
         }
 
@@ -364,7 +364,7 @@ DELETE FROM blocks
         Ok(())
     }
 
-    pub async fn find_blocks_by_root_hash_and_block_hash(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Vec<SubscribedBlock>> {
+    pub async fn find_blocks_by_root_hash_and_block_hash(&self, root_hash: &OmniHash, block_hash: &OmniHash) -> Result<Vec<SubscribedBlockRecord>> {
         let res: Vec<SubscribedBlockRow> = sqlx::query_as(
             r#"
 SELECT *
@@ -377,12 +377,12 @@ SELECT *
         .fetch_all(self.db.as_ref())
         .await?;
 
-        let res: Vec<SubscribedBlock> = res.into_iter().filter_map(|r| r.into().ok()).collect();
+        let res: Vec<SubscribedBlockRecord> = res.into_iter().filter_map(|r| r.into().ok()).collect();
 
         Ok(res)
     }
 
-    pub async fn find_blocks_by_root_hash_and_rank(&self, root_hash: &OmniHash, rank: u32) -> Result<Vec<SubscribedBlock>> {
+    pub async fn find_blocks_by_root_hash_and_rank(&self, root_hash: &OmniHash, rank: u32) -> Result<Vec<SubscribedBlockRecord>> {
         let res: Vec<SubscribedBlockRow> = sqlx::query_as(
             r#"
 SELECT *
@@ -396,12 +396,12 @@ SELECT *
         .fetch_all(self.db.as_ref())
         .await?;
 
-        let res: Vec<SubscribedBlock> = res.into_iter().filter_map(|r| r.into().ok()).collect();
+        let res: Vec<SubscribedBlockRecord> = res.into_iter().filter_map(|r| r.into().ok()).collect();
 
         Ok(res)
     }
 
-    pub async fn insert_file_and_blocks(&self, file: &SubscribedFile, blocks: &[SubscribedBlock]) -> Result<()> {
+    pub async fn insert_file_and_blocks(&self, file: &SubscribedFileRecord, blocks: &[SubscribedBlockRecord]) -> Result<()> {
         let mut tx = self.db.begin().await?;
 
         let row = SubscribedFileRow::from(file)?;
@@ -471,15 +471,15 @@ struct SubscribedFileRow {
     pub block_count_total: i64,
     pub attrs: Option<String>,
     pub priority: i64,
-    pub status: SubscribedFileStatus,
+    pub status: SubscribedFileRecordStatus,
     pub failed_reason: Option<String>,
     pub created_at: StoredTimestamp,
     pub updated_at: StoredTimestamp,
 }
 
 impl SubscribedFileRow {
-    pub fn into(self) -> Result<SubscribedFile> {
-        Ok(SubscribedFile {
+    pub fn into(self) -> Result<SubscribedFileRecord> {
+        Ok(SubscribedFileRecord {
             id: self.id,
             root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
             output_directory: self.output_directory,
@@ -497,7 +497,7 @@ impl SubscribedFileRow {
     }
 
     #[allow(unused)]
-    pub fn from(item: &SubscribedFile) -> Result<Self> {
+    pub fn from(item: &SubscribedFileRecord) -> Result<Self> {
         Ok(Self {
             id: item.id.to_string(),
             root_hash: item.root_hash.to_string(),
@@ -526,8 +526,8 @@ pub struct SubscribedBlockRow {
 }
 
 impl SubscribedBlockRow {
-    pub fn into(self) -> Result<SubscribedBlock> {
-        Ok(SubscribedBlock {
+    pub fn into(self) -> Result<SubscribedBlockRecord> {
+        Ok(SubscribedBlockRecord {
             root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
             block_hash: OmniHash::from_str(self.block_hash.as_str()).unwrap(),
             rank: self.rank,
@@ -537,7 +537,7 @@ impl SubscribedBlockRow {
     }
 
     #[allow(unused)]
-    pub fn from(item: &SubscribedBlock) -> Result<Self> {
+    pub fn from(item: &SubscribedBlockRecord) -> Result<Self> {
         Ok(Self {
             root_hash: item.root_hash.to_string(),
             block_hash: item.block_hash.to_string(),
@@ -558,7 +558,7 @@ mod tests {
     use omnius_core_base::clock::{Clock, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
-    use crate::core::negotiator::file::model::{SubscribedFile, SubscribedFileStatus};
+    use crate::core::negotiator::file::model::{SubscribedFileRecord, SubscribedFileRecordStatus};
 
     use super::FileSubscriberRepo;
 
@@ -594,15 +594,23 @@ mod tests {
         let first = subscribed_file("first", &root, now);
         let second = subscribed_file("second", &root, now);
         repo.insert_file_and_blocks(&first, &[]).await?;
-        for status in [SubscribedFileStatus::Downloading, SubscribedFileStatus::Decoding, SubscribedFileStatus::Finalizing] {
-            if status != SubscribedFileStatus::Downloading {
+        for status in [
+            SubscribedFileRecordStatus::Downloading,
+            SubscribedFileRecordStatus::Decoding,
+            SubscribedFileRecordStatus::Finalizing,
+        ] {
+            if status != SubscribedFileRecordStatus::Downloading {
                 let current = repo.find_file_by_id("first").await?.unwrap();
                 assert!(repo.transition("first", &current.status, &status, None).await?);
             }
             assert!(repo.insert_file_and_blocks(&second, &[]).await.is_err());
             assert!(repo.find_file_by_id("second").await?.is_none());
         }
-        for terminal in [SubscribedFileStatus::Completed, SubscribedFileStatus::Failed, SubscribedFileStatus::Canceled] {
+        for terminal in [
+            SubscribedFileRecordStatus::Completed,
+            SubscribedFileRecordStatus::Failed,
+            SubscribedFileRecordStatus::Canceled,
+        ] {
             let current = repo.find_file_by_id("first").await?.unwrap();
             assert!(repo.transition("first", &current.status, &terminal, None).await?);
             repo.insert_file_and_blocks(&second, &[]).await?;
@@ -619,8 +627,8 @@ mod tests {
         Ok((FileSubscriberRepo::new(dir, clock).await?, now))
     }
 
-    fn subscribed_file(id: &str, root_hash: &OmniHash, now: Timestamp) -> SubscribedFile {
-        SubscribedFile {
+    fn subscribed_file(id: &str, root_hash: &OmniHash, now: Timestamp) -> SubscribedFileRecord {
+        SubscribedFileRecord {
             id: id.to_string(),
             root_hash: root_hash.clone(),
             output_directory: "/tmp".to_string(),
@@ -630,7 +638,7 @@ mod tests {
             block_count_total: 3,
             attrs: None,
             priority: 5,
-            status: SubscribedFileStatus::Downloading,
+            status: SubscribedFileRecordStatus::Downloading,
             failed_reason: None,
             created_at: now,
             updated_at: now,

@@ -198,15 +198,15 @@ mod tests {
         (0..len).map(|i| (i % 251) as u8).collect()
     }
 
-    fn status_name(status: &SubscribedFileStatus) -> &'static str {
+    fn status_name(status: &SubscribedFileRecordStatus) -> &'static str {
         match status {
-            SubscribedFileStatus::Unknown => "Unknown",
-            SubscribedFileStatus::Downloading => "Downloading",
-            SubscribedFileStatus::Decoding => "Decoding",
-            SubscribedFileStatus::Finalizing => "Finalizing",
-            SubscribedFileStatus::Completed => "Completed",
-            SubscribedFileStatus::Failed => "Failed",
-            SubscribedFileStatus::Canceled => "Canceled",
+            SubscribedFileRecordStatus::Unknown => "Unknown",
+            SubscribedFileRecordStatus::Downloading => "Downloading",
+            SubscribedFileRecordStatus::Decoding => "Decoding",
+            SubscribedFileRecordStatus::Finalizing => "Finalizing",
+            SubscribedFileRecordStatus::Completed => "Completed",
+            SubscribedFileRecordStatus::Failed => "Failed",
+            SubscribedFileRecordStatus::Canceled => "Canceled",
         }
     }
 
@@ -428,11 +428,11 @@ mod tests {
                             return false;
                         };
                         assert!(
-                            !matches!(file.status, SubscribedFileStatus::Failed | SubscribedFileStatus::Canceled),
+                            !matches!(file.status, SubscribedFileRecordStatus::Failed | SubscribedFileRecordStatus::Canceled),
                             "the subscription ended without completing: {:?}",
                             file.failed_reason
                         );
-                        file.status == SubscribedFileStatus::Completed
+                        file.status == SubscribedFileRecordStatus::Completed
                     }
                 },
                 || {
@@ -818,7 +818,7 @@ mod tests {
         assert_eq!(subscriber.ctx().registry.count_by_root_hash(&root_hash), 1);
         assert!(matches!(
             subscriber.ctx().file_subscriber.find_file(&id).await?.map(|file| file.status),
-            Some(SubscribedFileStatus::Downloading)
+            Some(SubscribedFileRecordStatus::Downloading)
         ));
 
         // The retraction keeps the silent peer from holding the blocks, so another peer serves them.

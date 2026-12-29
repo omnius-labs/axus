@@ -180,11 +180,18 @@ impl TaskEncoder {
         Ok(Some(()))
     }
 
-    async fn encode_bytes<R>(&self, reader: &mut R, file_id: &str, max_block_size: u32, rank: u32, token: &CancellationToken) -> Result<Option<Vec<PublishedUncommittedBlock>>>
+    async fn encode_bytes<R>(
+        &self,
+        reader: &mut R,
+        file_id: &str,
+        max_block_size: u32,
+        rank: u32,
+        token: &CancellationToken,
+    ) -> Result<Option<Vec<PublishedUncommittedBlockRecord>>>
     where
         R: AsyncRead + Unpin,
     {
-        let mut uncommitted_blocks: Vec<PublishedUncommittedBlock> = Vec::new();
+        let mut uncommitted_blocks: Vec<PublishedUncommittedBlockRecord> = Vec::new();
         let mut index = 0;
 
         loop {
@@ -204,7 +211,7 @@ impl TaskEncoder {
 
             let block_hash = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, &block);
 
-            let uncommitted_block = PublishedUncommittedBlock {
+            let uncommitted_block = PublishedUncommittedBlockRecord {
                 file_id: file_id.to_string(),
                 block_hash: block_hash.clone(),
                 rank,

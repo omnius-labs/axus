@@ -98,7 +98,7 @@ impl FileSubscriberStore {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| Error::new(ErrorKind::InvalidFormat).with_message("invalid output entry name"))?;
-        if SubscribedFile::is_reserved_output_name(output_name) {
+        if SubscribedFileRecord::is_reserved_output_name(output_name) {
             return Err(Error::new(ErrorKind::InvalidFormat).with_message("output entry name is reserved for temporary subscriber output"));
         }
         let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -116,25 +116,25 @@ impl FileSubscriberStore {
             .ok_or_else(|| Error::new(ErrorKind::InvalidFormat).with_message("invalid output directory"))?;
         let id = self.tsid_provider.lock().create().to_string();
         let now = self.clock.now();
-        let file = SubscribedFile {
+        let file = SubscribedFileRecord {
             id: id.clone(),
             root_hash: root_hash.clone(),
             output_directory: output_directory.to_string(),
             output_name: output_name.to_string(),
-            rank: SubscribedFile::UNKNOWN_ROOT_RANK,
+            rank: SubscribedFileRecord::UNKNOWN_ROOT_RANK,
             block_count_downloaded: 0,
             block_count_total: 1,
             attrs: attrs.map(str::to_string),
             priority,
-            status: SubscribedFileStatus::Downloading,
+            status: SubscribedFileRecordStatus::Downloading,
             failed_reason: None,
             created_at: now,
             updated_at: now,
         };
-        let block = SubscribedBlock {
+        let block = SubscribedBlockRecord {
             root_hash: root_hash.clone(),
             block_hash: root_hash.clone(),
-            rank: SubscribedFile::UNKNOWN_ROOT_RANK,
+            rank: SubscribedFileRecord::UNKNOWN_ROOT_RANK,
             index: 0,
             downloaded: false,
         };
@@ -206,17 +206,17 @@ impl FileSubscriberStore {
         Ok(())
     }
 
-    pub async fn find_file(&self, id: &str) -> Result<Option<SubscribedFile>> {
+    pub async fn find_file(&self, id: &str) -> Result<Option<SubscribedFileRecord>> {
         self.repo.find_file_by_id(id).await
     }
 
-    pub async fn list_files(&self) -> Result<Vec<SubscribedFile>> {
+    pub async fn list_files(&self) -> Result<Vec<SubscribedFileRecord>> {
         self.repo.get_committed_files().await
     }
-    pub async fn next_file(&self) -> Result<Option<SubscribedFile>> {
+    pub async fn next_file(&self) -> Result<Option<SubscribedFileRecord>> {
         self.repo.find_file_by_decoding_next().await
     }
-    pub async fn blocks(&self, root_hash: &OmniHash, rank: u32) -> Result<Vec<SubscribedBlock>> {
+    pub async fn blocks(&self, root_hash: &OmniHash, rank: u32) -> Result<Vec<SubscribedBlockRecord>> {
         self.repo.find_blocks_by_root_hash_and_rank(root_hash, rank).await
     }
     pub async fn get_subscribed_root_hashes(&self) -> Result<Vec<OmniHash>> {
@@ -227,12 +227,12 @@ impl FileSubscriberStore {
         self.blocks_storage.get_value(util::gen_block_path(root_hash, block_hash)).await
     }
 
-    pub async fn advance_layer(&self, file: &SubscribedFile, layer: MerkleLayer) -> Result<bool> {
+    pub async fn advance_layer(&self, file: &SubscribedFileRecord, layer: MerkleLayer) -> Result<bool> {
         let _guard = self.lock.read().await;
         let mut blocks = Vec::new();
         for (index, hash) in layer.hashes.into_iter().enumerate() {
             let downloaded = self.blocks_storage.contains_key(util::gen_block_path(&file.root_hash, &hash)).await?;
-            blocks.push(SubscribedBlock {
+            blocks.push(SubscribedBlockRecord {
                 root_hash: file.root_hash.clone(),
                 block_hash: hash,
                 rank: layer.rank,
@@ -240,7 +240,7 @@ impl FileSubscriberStore {
                 downloaded,
             });
         }
-        let next = SubscribedFile {
+        let next = SubscribedFileRecord {
             rank: layer.rank,
             block_count_total: blocks.len() as u32,
             ..file.clone()
@@ -248,9 +248,14 @@ impl FileSubscriberStore {
         self.repo.advance_layer(&next, &blocks).await
     }
 
-    pub async fn create_output(&self, file: &SubscribedFile) -> Result<Option<OutputWriter>> {
+    pub async fn create_output(&self, file: &SubscribedFileRecord) -> Result<Option<OutputWriter>> {
         let guard = self.output_locks.get(&file.output_path()).lock_owned().await;
-        if !self.repo.find_file_by_id(&file.id).await?.is_some_and(|file| file.status == SubscribedFileStatus::Decoding) {
+        if !self
+            .repo
+            .find_file_by_id(&file.id)
+            .await?
+            .is_some_and(|file| file.status == SubscribedFileRecordStatus::Decoding)
+        {
             return Ok(None);
         }
         let result: Result<tokio::fs::File> = async {
@@ -283,13 +288,16 @@ impl FileSubscriberStore {
     }
 
     pub async fn begin_finalizing(&self, id: &str) -> Result<bool> {
-        let result = self.repo.transition(id, &SubscribedFileStatus::Decoding, &SubscribedFileStatus::Finalizing, None).await;
+        let result = self
+            .repo
+            .transition(id, &SubscribedFileRecordStatus::Decoding, &SubscribedFileRecordStatus::Finalizing, None)
+            .await;
         // commit の成否が不明でも、再読の後にだけ配置または回収を行う。
         self.finalization_notify.notify_one();
         result
     }
 
-    pub async fn finalizing_files(&self) -> Result<Vec<SubscribedFile>> {
+    pub async fn finalizing_files(&self) -> Result<Vec<SubscribedFileRecord>> {
         self.repo.find_finalizing_files().await
     }
 
@@ -310,7 +318,7 @@ impl FileSubscriberStore {
         let Some(file) = self.repo.find_file_by_id(id).await? else {
             return Ok(());
         };
-        if file.status != SubscribedFileStatus::Finalizing {
+        if file.status != SubscribedFileRecordStatus::Finalizing {
             return Ok(());
         }
         let directory = Path::new(&file.output_directory);
@@ -346,19 +354,19 @@ impl FileSubscriberStore {
         }
     }
 
-    async fn rename_output(&self, file: &SubscribedFile) -> Result<std::io::Result<()>> {
+    async fn rename_output(&self, file: &SubscribedFileRecord) -> Result<std::io::Result<()>> {
         let placement = self.placement.clone();
         let source = file.temporary_output_path();
         let destination = file.output_path();
         Ok(tokio::task::spawn_blocking(move || placement.rename(&source, &destination)).await?)
     }
 
-    async fn complete_finalizing(&self, file: &SubscribedFile) -> Result<()> {
+    async fn complete_finalizing(&self, file: &SubscribedFileRecord) -> Result<()> {
         let directory = std::path::PathBuf::from(&file.output_directory);
         tokio::task::spawn_blocking(move || OutputPublication::sync_directory(&directory)).await??;
         if !self
             .repo
-            .transition(&file.id, &SubscribedFileStatus::Finalizing, &SubscribedFileStatus::Completed, None)
+            .transition(&file.id, &SubscribedFileRecordStatus::Finalizing, &SubscribedFileRecordStatus::Completed, None)
             .await?
         {
             return Err(Error::new(ErrorKind::Reject).with_message("output completion state changed"));
@@ -366,10 +374,10 @@ impl FileSubscriberStore {
         Ok(())
     }
 
-    async fn fail_finalizing(&self, file: &SubscribedFile, reason: &str) -> Result<()> {
+    async fn fail_finalizing(&self, file: &SubscribedFileRecord, reason: &str) -> Result<()> {
         if !self
             .repo
-            .transition(&file.id, &SubscribedFileStatus::Finalizing, &SubscribedFileStatus::Failed, Some(reason))
+            .transition(&file.id, &SubscribedFileRecordStatus::Finalizing, &SubscribedFileRecordStatus::Failed, Some(reason))
             .await?
         {
             return Err(Error::new(ErrorKind::Reject).with_message("output finalization state changed"));
@@ -391,12 +399,12 @@ impl FileSubscriberStore {
         let Some(file) = self.repo.find_file_by_id(id).await? else {
             return Ok(());
         };
-        if matches!(file.status, SubscribedFileStatus::Finalizing | SubscribedFileStatus::Completed) {
+        if matches!(file.status, SubscribedFileRecordStatus::Finalizing | SubscribedFileRecordStatus::Completed) {
             return Ok(());
         }
         // Only a terminal row treats a missing path as already deleted. An active
         // row keeps the destination-directory check so a vanished disk is reported.
-        let result = if matches!(file.status, SubscribedFileStatus::Canceled | SubscribedFileStatus::Failed) {
+        let result = if matches!(file.status, SubscribedFileRecordStatus::Canceled | SubscribedFileRecordStatus::Failed) {
             self.delete_abandoned_temporary_output(&file).await
         } else {
             self.delete_temporary_output(&file).await
@@ -410,7 +418,7 @@ impl FileSubscriberStore {
 
     /// Deletes the temporary output of a Canceled or Failed row. A destination directory that no longer exists
     /// took the temporary output with it, or has it on a disk that may never return, so nothing waits for it.
-    async fn delete_abandoned_temporary_output(&self, file: &SubscribedFile) -> Result<()> {
+    async fn delete_abandoned_temporary_output(&self, file: &SubscribedFileRecord) -> Result<()> {
         match tokio::fs::remove_file(file.temporary_output_path()).await {
             Ok(()) => Ok(()),
             Err(error)
@@ -426,7 +434,7 @@ impl FileSubscriberStore {
     }
 
     /// Clears the way for a new temporary output, so a destination directory that is gone is an error here.
-    async fn delete_temporary_output(&self, file: &SubscribedFile) -> Result<()> {
+    async fn delete_temporary_output(&self, file: &SubscribedFileRecord) -> Result<()> {
         match tokio::fs::remove_file(file.temporary_output_path()).await {
             Ok(()) => Ok(()),
             Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidFilename) => {
@@ -477,17 +485,17 @@ impl FileSubscriberStore {
         result
     }
 
-    async fn sweep_blocks_locked(&self, files: &[SubscribedFile]) -> Result<()> {
+    async fn sweep_blocks_locked(&self, files: &[SubscribedFileRecord]) -> Result<()> {
         let roots: HashSet<_> = files.iter().map(|file| file.root_hash.to_string()).collect();
         self.blocks_storage
             .shrink(move |key| std::str::from_utf8(key).ok().and_then(|key| key.split('/').next()).is_some_and(|root| roots.contains(root)))
             .await
     }
 
-    async fn sweep_outputs_locked(&self, files: &[SubscribedFile]) -> Result<()> {
+    async fn sweep_outputs_locked(&self, files: &[SubscribedFileRecord]) -> Result<()> {
         let mut failure = None;
         for file in files {
-            if matches!(file.status, SubscribedFileStatus::Canceled | SubscribedFileStatus::Failed) {
+            if matches!(file.status, SubscribedFileRecordStatus::Canceled | SubscribedFileRecordStatus::Failed) {
                 let output_lock = self.output_locks.get(&file.output_path());
                 let _guard = output_lock.lock().await;
                 if let Err(error) = self.delete_abandoned_temporary_output(file).await {
@@ -505,7 +513,7 @@ impl FileSubscriberStore {
     pub async fn fail(&self, id: &str, reason: &str) -> Result<bool> {
         let changed = self
             .repo
-            .transition(id, &SubscribedFileStatus::Decoding, &SubscribedFileStatus::Failed, Some(reason))
+            .transition(id, &SubscribedFileRecordStatus::Decoding, &SubscribedFileRecordStatus::Failed, Some(reason))
             .await?;
         self.discard_output(id).await?;
         Ok(changed)
@@ -622,11 +630,11 @@ mod tests {
         Ok(id)
     }
 
-    async fn status(store: &FileSubscriberStore, id: &str) -> TestResult<SubscribedFileStatus> {
+    async fn status(store: &FileSubscriberStore, id: &str) -> TestResult<SubscribedFileRecordStatus> {
         Ok(store.find_file(id).await?.ok_or("the subscription is missing")?.status)
     }
 
-    async fn wait_status(store: &FileSubscriberStore, id: &str, status: SubscribedFileStatus) -> TestResult {
+    async fn wait_status(store: &FileSubscriberStore, id: &str, status: SubscribedFileRecordStatus) -> TestResult {
         tokio::time::timeout(TEST_WATCHDOG, async {
             while store.find_file(id).await?.unwrap().status != status {
                 tokio::task::yield_now().await;
@@ -685,7 +693,7 @@ mod tests {
             store.finalize(&id).await?;
 
             let file = store.find_file(&id).await?.unwrap();
-            assert!(file.status == SubscribedFileStatus::Failed, "{name}");
+            assert!(file.status == SubscribedFileRecordStatus::Failed, "{name}");
             assert!(!file.temporary_output_path().exists(), "{name}");
             assert_eq!(std::fs::read(fixture.output()).ok().as_deref(), expected, "{name}");
         }
@@ -706,7 +714,7 @@ mod tests {
         assert!(store.remove(&id).await.is_err());
 
         let file = store.find_file(&id).await?.unwrap();
-        assert!(file.status == SubscribedFileStatus::Finalizing);
+        assert!(file.status == SubscribedFileRecordStatus::Finalizing);
         assert!(file.temporary_output_path().exists());
         assert!(store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await.is_err());
         store.finalize(&id).await?;
@@ -735,7 +743,7 @@ mod tests {
             let result = if remove { subscriber.remove(&id).await } else { subscriber.cancel(&id).await };
             subscriber.shutdown().await;
             assert!(result.is_err(), "remove: {remove}");
-            assert!(status(&store, &id).await? == SubscribedFileStatus::Canceled, "remove: {remove}");
+            assert!(status(&store, &id).await? == SubscribedFileRecordStatus::Canceled, "remove: {remove}");
 
             tokio::fs::remove_dir(&temporary).await?;
             tokio::fs::write(&temporary, b"partial").await?;
@@ -761,10 +769,10 @@ mod tests {
 
         let store = fixture.open().await?;
         let file = store.find_file(&id).await?.unwrap();
-        assert!(file.status == SubscribedFileStatus::Decoding);
+        assert!(file.status == SubscribedFileRecordStatus::Decoding);
         assert!(!fixture.output().exists());
         let task = fixture.start_decoder(&store).await?;
-        wait_status(&store, &id, SubscribedFileStatus::Completed).await?;
+        wait_status(&store, &id, SubscribedFileRecordStatus::Completed).await?;
         task.shutdown().await;
 
         assert_eq!(tokio::fs::read(fixture.output()).await?, b"content");
@@ -788,13 +796,13 @@ mod tests {
         for (mode, placed) in [(0o500, false), (0o300, true)] {
             tokio::fs::set_permissions(&parent, Permissions::from_mode(mode)).await?;
             assert!(store.finalize(&id).await.is_err(), "{mode:o}");
-            assert!(status(&store, &id).await? == SubscribedFileStatus::Finalizing, "{mode:o}");
+            assert!(status(&store, &id).await? == SubscribedFileRecordStatus::Finalizing, "{mode:o}");
             assert_eq!(output.exists(), placed, "{mode:o}");
         }
 
         tokio::fs::set_permissions(&parent, Permissions::from_mode(0o700)).await?;
         store.finalize(&id).await?;
-        assert!(status(&store, &id).await? == SubscribedFileStatus::Completed);
+        assert!(status(&store, &id).await? == SubscribedFileRecordStatus::Completed);
         assert_eq!(tokio::fs::read(&output).await?, b"content");
         Ok(())
     }
@@ -829,11 +837,11 @@ mod tests {
         assert!(tokio::time::timeout(TEST_WATCHDOG, subscriber.cancel(&id)).await?.is_err());
         assert!(tokio::time::timeout(TEST_WATCHDOG, subscriber.remove(&id)).await?.is_err());
         tokio::time::timeout(TEST_WATCHDOG, subscriber.shutdown()).await?;
-        assert!(status(&store, &id).await? == SubscribedFileStatus::Finalizing);
+        assert!(status(&store, &id).await? == SubscribedFileRecordStatus::Finalizing);
 
         tokio::fs::rename(&unavailable, &parent).await?;
         let task = fixture.start_decoder(&store).await?;
-        wait_status(&store, &id, SubscribedFileStatus::Completed).await?;
+        wait_status(&store, &id, SubscribedFileRecordStatus::Completed).await?;
         task.shutdown().await;
         assert_eq!(tokio::fs::read(&output).await?, b"content");
         Ok(())
@@ -883,7 +891,7 @@ mod tests {
         let finish_another = async {
             let finishing = finalizing_subscription(&store, &fixture.path().join("finishing"), b"finishing").await?;
             store.finalize(&finishing).await?;
-            assert!(status(&store, &finishing).await? == SubscribedFileStatus::Completed);
+            assert!(status(&store, &finishing).await? == SubscribedFileRecordStatus::Completed);
             TestResult::Ok(())
         };
         tokio::select! {
@@ -894,7 +902,7 @@ mod tests {
 
         drop(writer);
         waiting.await?;
-        assert!(status(&store, &writing).await? == SubscribedFileStatus::Completed);
+        assert!(status(&store, &writing).await? == SubscribedFileRecordStatus::Completed);
         Ok(())
     }
 
@@ -918,7 +926,7 @@ mod tests {
         store.blocks_storage.delete(util::gen_block_path(&file.root_hash, &hash)).await?;
         tokio::fs::write(&output, b"external").await?;
         let task = fixture.start_decoder(&store).await?;
-        wait_status(&store, &id, SubscribedFileStatus::Failed).await?;
+        wait_status(&store, &id, SubscribedFileRecordStatus::Failed).await?;
         task.shutdown().await;
         assert_eq!(tokio::fs::read(&output).await?, b"external");
         assert!(!file.temporary_output_path().exists());
@@ -936,7 +944,7 @@ mod tests {
         let error = tokio::fs::remove_file(file.temporary_output_path()).await.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidFilename);
         assert!(store.create_output(&file).await.is_err());
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Failed);
+        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileRecordStatus::Failed);
         assert!(!output.exists());
         store.subscribe(&file.root_hash, output.to_str().unwrap(), None, 0).await?;
         store.sweep().await?;
@@ -970,7 +978,7 @@ mod tests {
         };
         // A cancel does not change a completed row.
         subscriber.cancel(&completed).await?;
-        assert!(status(&store, &completed).await? == SubscribedFileStatus::Completed);
+        assert!(status(&store, &completed).await? == SubscribedFileRecordStatus::Completed);
         for id in [&completed, &canceled, &failed] {
             subscriber.remove(id).await?;
             assert!(store.find_file(id).await?.is_none());
@@ -1020,9 +1028,9 @@ mod tests {
             drop(store);
             let store = fixture.open().await?;
             let expected = if temporary != destination {
-                SubscribedFileStatus::Completed
+                SubscribedFileRecordStatus::Completed
             } else {
-                SubscribedFileStatus::Failed
+                SubscribedFileRecordStatus::Failed
             };
             assert!(
                 store.find_file(&id).await?.unwrap().status == expected,
@@ -1053,7 +1061,7 @@ mod tests {
         tokio::fs::rename(&parent, fixture.path().join("unavailable")).await?;
         drop(store);
         let store = fixture.open().await?;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Finalizing);
+        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileRecordStatus::Finalizing);
         let other_output = fixture.path().join("other");
         let other_id = rank_zero_subscription(&store, &other_output, b"other content").await?;
         write_temporary(&store, &other_id, b"other content").await?;
@@ -1092,7 +1100,7 @@ mod tests {
         })
         .await?;
         task.shutdown().await;
-        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Canceled);
+        assert!(store.find_file(&id).await?.unwrap().status == SubscribedFileRecordStatus::Canceled);
         assert!(!file.temporary_output_path().exists());
         assert!(!file.output_path().exists());
         Ok(())
@@ -1195,8 +1203,8 @@ mod tests {
         let store = fixture.open().await?;
         let file = store.find_file(&id).await?.unwrap();
         assert_eq!(file.block_count_downloaded, 1);
-        assert!(file.status == SubscribedFileStatus::Decoding);
-        assert!(store.blocks(&root, SubscribedFile::UNKNOWN_ROOT_RANK).await?[0].downloaded);
+        assert!(file.status == SubscribedFileRecordStatus::Decoding);
+        assert!(store.blocks(&root, SubscribedFileRecord::UNKNOWN_ROOT_RANK).await?[0].downloaded);
         assert_eq!(store.read_block(&root, &root).await?, Some(b"root".to_vec()));
         Ok(())
     }
@@ -1213,17 +1221,17 @@ mod tests {
         assert!(store.write_block(&root, &root, Bytes::from_static(b"root")).await?.rank_completed);
         for id in [&first, &second] {
             let file = store.find_file(id).await?.unwrap();
-            assert!(file.status == SubscribedFileStatus::Decoding);
+            assert!(file.status == SubscribedFileRecordStatus::Decoding);
             assert_eq!(file.block_count_downloaded, 1);
         }
         assert!(store.get_subscribed_root_hashes().await?.is_empty());
         let third = store.subscribe(&root, "c", None, 0).await?;
-        assert!(store.find_file(&third).await?.unwrap().status == SubscribedFileStatus::Decoding);
-        assert!(store.blocks(&root, SubscribedFile::UNKNOWN_ROOT_RANK).await?[0].downloaded);
+        assert!(store.find_file(&third).await?.unwrap().status == SubscribedFileRecordStatus::Decoding);
+        assert!(store.blocks(&root, SubscribedFileRecord::UNKNOWN_ROOT_RANK).await?[0].downloaded);
         store.cancel(&first).await?;
         assert!(!store.fail(&first, "late failure").await?);
         assert!(!store.begin_finalizing(&first).await?);
-        assert!(store.find_file(&first).await?.unwrap().status == SubscribedFileStatus::Canceled);
+        assert!(store.find_file(&first).await?.unwrap().status == SubscribedFileRecordStatus::Canceled);
         assert!(
             !store
                 .advance_layer(&store.find_file(&first).await?.unwrap(), MerkleLayer { rank: 0, hashes: vec![] })
@@ -1235,7 +1243,7 @@ mod tests {
         assert!(!store.fail(&first, "late failure").await?);
         store.remove(&second).await?;
         store.remove(&third).await?;
-        assert!(store.blocks(&root, SubscribedFile::UNKNOWN_ROOT_RANK).await?.is_empty());
+        assert!(store.blocks(&root, SubscribedFileRecord::UNKNOWN_ROOT_RANK).await?.is_empty());
         assert!(store.read_block(&root, &root).await?.is_none());
         assert!(!store.advance_layer(&stale, MerkleLayer { rank: 0, hashes: vec![] }).await?);
         Ok(())
@@ -1293,7 +1301,7 @@ mod tests {
             }
         })
         .await?;
-        assert!(subscriber.store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Decoding);
+        assert!(subscriber.store.find_file(&id).await?.unwrap().status == SubscribedFileRecordStatus::Decoding);
         tokio::fs::write(&output, b"external").await?;
         if remove {
             subscriber.remove(&id).await?;
@@ -1307,7 +1315,7 @@ mod tests {
             assert!(subscriber.store.find_file(&id).await?.is_none());
             assert!(subscriber.store.blocks_storage.get_keys()?.next().is_none());
         } else {
-            assert!(subscriber.store.find_file(&id).await?.unwrap().status == SubscribedFileStatus::Canceled);
+            assert!(subscriber.store.find_file(&id).await?.unwrap().status == SubscribedFileRecordStatus::Canceled);
             assert!(subscriber.store.read_block(&root, &hash).await?.is_some());
         }
         Ok(())

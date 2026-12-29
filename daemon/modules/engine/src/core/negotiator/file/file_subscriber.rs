@@ -64,11 +64,11 @@ impl FileSubscriber {
         }
         Ok(written.result)
     }
-    pub async fn find_file(&self, id: &str) -> Result<Option<SubscribedFile>> {
+    pub async fn find_file(&self, id: &str) -> Result<Option<SubscribedFileRecord>> {
         self.store.find_file(id).await
     }
 
-    pub async fn list_files(&self) -> Result<Vec<SubscribedFile>> {
+    pub async fn list_files(&self) -> Result<Vec<SubscribedFileRecord>> {
         self.store.list_files().await
     }
     pub async fn get_provided_root_hashes(&self) -> Result<Vec<OmniHash>> {
@@ -110,7 +110,7 @@ mod tests {
 
     use crate::{base::lifecycle::Shutdown as _, core::negotiator::file::FilePublisher, prelude::*, test_support::TEST_WATCHDOG};
 
-    use super::{FileSubscriber, SubscribedFile, SubscribedFileStatus};
+    use super::{FileSubscriber, SubscribedFileRecord, SubscribedFileRecordStatus};
 
     const BLOCK_SIZE: u32 = 256;
 
@@ -181,12 +181,12 @@ mod tests {
         tokio::time::timeout(TEST_WATCHDOG, async {
             loop {
                 let file = subscriber.store.find_file(&id).await?.unwrap();
-                if file.rank != SubscribedFile::UNKNOWN_ROOT_RANK {
+                if file.rank != SubscribedFileRecord::UNKNOWN_ROOT_RANK {
                     max_rank = max_rank.max(file.rank);
                 }
                 match file.status {
-                    SubscribedFileStatus::Completed => return Result::Ok(()),
-                    SubscribedFileStatus::Downloading => {
+                    SubscribedFileRecordStatus::Completed => return Result::Ok(()),
+                    SubscribedFileRecordStatus::Downloading => {
                         for block in subscriber.store.blocks(&root_hash, file.rank).await? {
                             if block.downloaded {
                                 continue;
@@ -195,7 +195,7 @@ mod tests {
                             subscriber.write_block(&root_hash, &block.block_hash, value).await?;
                         }
                     }
-                    SubscribedFileStatus::Decoding | SubscribedFileStatus::Finalizing => {}
+                    SubscribedFileRecordStatus::Decoding | SubscribedFileRecordStatus::Finalizing => {}
                     _ => return Err(Error::new(ErrorKind::UnexpectedError).with_message(format!("decode failed: {:?}", file.failed_reason))),
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -232,8 +232,8 @@ mod tests {
             loop {
                 let file = subscriber.store.find_file(id).await?.unwrap();
                 match file.status {
-                    SubscribedFileStatus::Completed => return Result::Ok(()),
-                    SubscribedFileStatus::Failed | SubscribedFileStatus::Canceled => {
+                    SubscribedFileRecordStatus::Completed => return Result::Ok(()),
+                    SubscribedFileRecordStatus::Failed | SubscribedFileRecordStatus::Canceled => {
                         return Err(Error::new(ErrorKind::UnexpectedError).with_message(format!("decode failed: {:?}", file.failed_reason)));
                     }
                     _ => tokio::time::sleep(Duration::from_millis(5)).await,

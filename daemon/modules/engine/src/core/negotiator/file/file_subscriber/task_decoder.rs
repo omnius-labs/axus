@@ -194,7 +194,7 @@ impl TaskDecoder {
         let Some(file) = self.store.find_file(id).await? else {
             return Ok(None);
         };
-        if file.status != SubscribedFileStatus::Decoding {
+        if file.status != SubscribedFileRecordStatus::Decoding {
             return Ok(None);
         }
         let blocks = self.store.blocks(&file.root_hash, file.rank).await?;
@@ -256,7 +256,7 @@ impl TaskDecoder {
                 return Ok(None);
             }
             let layer = MerkleLayer::import(&Bytes::from(output.into_inner()))?;
-            if file.rank != SubscribedFile::UNKNOWN_ROOT_RANK && Some(layer.rank) != file.rank.checked_sub(1) {
+            if file.rank != SubscribedFileRecord::UNKNOWN_ROOT_RANK && Some(layer.rank) != file.rank.checked_sub(1) {
                 return Err(Error::new(ErrorKind::InvalidFormat).with_message("unexpected merkle layer rank"));
             }
             if token.is_cancelled() || !self.store.advance_layer(&file, layer).await? {

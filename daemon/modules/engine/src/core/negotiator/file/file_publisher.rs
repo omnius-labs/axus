@@ -7,14 +7,17 @@ use tokio_util::bytes::Bytes;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{base::lifecycle::Shutdown, prelude::*};
+use crate::{
+    base::lifecycle::Shutdown,
+    model::{AppendContentResult, PublishedFileRemoveResult},
+    prelude::*,
+};
 
 use super::*;
 mod repo;
 mod store;
 mod task_encoder;
 mod util;
-pub use self::store::{AppendContentResult, PublicationRemoveResult, PublicationView};
 use self::{store::FilePublisherStore, task_encoder::TaskEncoder};
 
 pub struct FilePublisher {
@@ -56,13 +59,13 @@ impl FilePublisher {
         block_size: u32,
         attrs: Option<&str>,
         priority: i64,
-    ) -> Result<PublishedUncommittedFile> {
+    ) -> Result<PublishedUncommittedFileRecord> {
         let file = self.store.create_publication(staging_dir, file_name, size, block_size, attrs, priority).await?;
         self.task_encoder.wake();
         Ok(file)
     }
 
-    pub async fn import_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64, block_size: u32) -> Result<PublishedUncommittedFile> {
+    pub async fn import_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64, block_size: u32) -> Result<PublishedUncommittedFileRecord> {
         let file = self.store.import_library(file_path, file_name, size, modified_at, block_size).await?;
         self.task_encoder.wake();
         Ok(file)
@@ -76,11 +79,11 @@ impl FilePublisher {
         Ok(result)
     }
 
-    pub async fn get_publication(&self, id: &str) -> Result<Option<PublicationView>> {
+    pub async fn get_publication(&self, id: &str) -> Result<Option<PublishedFileRecord>> {
         self.store.get_publication(id).await
     }
 
-    pub async fn list_publications(&self) -> Result<Vec<PublicationView>> {
+    pub async fn list_publications(&self) -> Result<Vec<PublishedFileRecord>> {
         self.store.list_publications().await
     }
 
@@ -90,7 +93,7 @@ impl FilePublisher {
         Ok(changed)
     }
 
-    pub async fn remove_publication(&self, id: &str) -> Result<PublicationRemoveResult> {
+    pub async fn remove_publication(&self, id: &str) -> Result<PublishedFileRemoveResult> {
         self.task_encoder.cancel(id);
         self.store.remove_publication(id).await
     }

@@ -37,53 +37,53 @@ It does not read or write the host's filesystem, does not construct a path, and 
 | --- | --- |
 | `/setup` | First-run registration |
 | `/login` | Login |
-| `/publications` | Publications, with the entry to a new publication |
-| `/publications/new` | Choose an upload or a library file, then upload |
-| `/publications/{id}` | Publication detail, progress, cancel, delete, share text |
-| `/subscriptions` | Subscriptions, with the form to start one |
-| `/subscriptions/{id}` | Subscription detail, progress, cancel, delete, download |
+| `/published-files` | Published files, with the entry to publish a file |
+| `/published-files/new` | Choose an upload or a library file, then upload |
+| `/published-files/{id}` | Published file detail, progress, cancel, delete, share text |
+| `/subscribed-files` | Subscribed files, with the form to start one |
+| `/subscribed-files/{id}` | Subscribed file detail, progress, cancel, delete, download |
 
 The routes are the client's own. The resources each screen uses are described in §3.1 to §3.4, and their authoritative paths are declared in [openapi.yaml](../../daemon/openapi.yaml).
-The literal segment `new` takes precedence over an ID, and a generated publication ID never equals it.
+The literal segment `new` takes precedence over an ID, and a generated published file ID never equals it.
 
 ### 3.1 Setup and login
 
 `/setup` is reachable only while no owner exists; after the owner exists, it redirects to `/login`.
-It asks for the owner name and a password twice and then moves to the publication list.
+It asks for the owner name and a password twice and then moves to the list of published files.
 `/login` asks for the owner name and the password, and any other route redirects there with the requested route kept for the return.
 
 The client never stores a credential in web storage.
 The session travels as an `HttpOnly` cookie, so a script on the page cannot read it.
 
-### 3.2 Publications
+### 3.2 Published files
 
-The list shows one row per committed file and per publication that is not committed, with the name, the state, the progress while receiving, the root hash when committed, and the time.
-The row of a committed publication offers the share text: the root hash and the name, which the recipient enters in their own node.
+The list shows one row per committed file and per published file that is not committed, with the name, the state, the progress while receiving, the root hash when committed, and the time.
+The row of a committed published file offers the share text: the root hash and the name, which the recipient enters in their own node.
 A repeated import of the same content under the same name fails at commit and stays readable as `Failed`, while the existing committed file remains in the list.
 
 The detail shows the same fields, the reason of a failure, and the operations the state allows.
 Cancel and delete follow [daemon-api.md §5.5](./daemon-api.md#55-cancellation-and-deletion); the client does not offer a button whose answer would be `409`.
 
-### 3.3 Subscriptions
+### 3.3 Subscribed files
 
 The list shows the name, the root hash, the state, the block progress, and the time.
 The create form takes a root hash and a file name, which is the same pair the share text carries.
 The detail shows the progress and, after `Completed`, a download link that points at the content route, so the browser's own download manager handles the transfer and its resume.
 
-### 3.4 Creating a publication
+### 3.4 Creating a published file
 
-`/publications/new` offers two sources.
+`/published-files/new` offers two sources.
 
 - **Upload.** The browser reads the chosen file, sends it in chunks (§4.2), and shows the stored progress.
 - **Library.** The client lists the configured roots and one directory at a time, and sends the root identifier and the relative path of the chosen file.
-  The daemon starts the import immediately, and the client polls the publication.
+  The daemon starts the import immediately, and the client polls the published file.
 
 The client does not let the user type a path.
 The library browser is a read-only view of the configured roots; an entry outside the root is not offered.
 
 ### 3.5 Navigation and shared state
 
-The header shows a link to the publications and subscriptions and a logout action.
+The header shows a link to the published files and subscribed files and a logout action.
 Server state lives in the query cache; the client keeps no global store.
 A mutation invalidates the list it changes, so a screen never shows a state the daemon has already left.
 
@@ -100,7 +100,7 @@ The client polls the resource it shows rather than a global event stream, so clo
 ### 4.2 Resumable upload
 
 The client slices the file into 8 MiB chunks and sends them in order with `Content-Range: bytes <start>-<end>/<size>`.
-A zero-byte file sends no content request; the publication is created already in `Pending` and the client only polls it.
+A zero-byte file sends no content request; the published file is created already in `Pending` and the client only polls it.
 It reads the accepted offset from the resource and never assumes that a sent chunk was stored.
 
 | Response | Client action |
@@ -112,8 +112,8 @@ It reads the accepted offset from the resource and never assumes that a sent chu
 | Network error or `5xx` | Retry with a backoff from 1 second to 30 seconds, then continue from `receivedBytes` |
 
 Progress is the ratio of `receivedBytes` to `size`, not the number of bytes the client has sent, so a retry shows the stored progress.
-A page unload while the publication is `Receiving` warns the user.
-The publication remains after the page closes, and the next visit resumes from `receivedBytes`.
+A page unload while the published file is `Receiving` warns the user.
+The published file remains after the page closes, and the next visit resumes from `receivedBytes`.
 
 ### 4.3 Errors and recovery
 
@@ -272,7 +272,7 @@ Decide when a transfer that outlives the tab becomes common, or when a deploymen
 #### Publishing several files at once
 
 **Current state**
-One publication is created per file, and the client sends them one at a time.
+One published file is created per file, and the client sends them one at a time.
 
 **Why not decided yet**
 The API has no batch creation, and a queue in the client would hide partial failures.
@@ -282,7 +282,7 @@ Decide when an operator publishes a directory rather than a file, and the per-fi
 
 ## 7. Current status and remaining work
 
-`ui-web/` implements the setup and login screens, the publication list, detail, upload, and library picker, and the subscription list, detail, and download, on TanStack Router and Query.
+`ui-web/` implements the setup and login screens, the published files list, detail, upload, and library picker, and the subscribed files list, detail, and download, on TanStack Router and Query.
 The daemon serves the build from `web.dir` ([daemon-api.md §10](./daemon-api.md#10-current-status-and-remaining-work)).
 Vitest covers the upload, the polling rules, and the redirect guard, and a Playwright flow starts two daemons and drives setup, login, upload, library publication, subscription, download, and deletion through the build.
 The setup procedure is in the [README](../../README.md).

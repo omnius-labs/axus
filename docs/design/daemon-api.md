@@ -53,7 +53,7 @@ Keeping ownership and stop order in the same hierarchy prevents background tasks
 
 ### 4.1 Configuration boundaries
 
-[config.rs](../../daemon/entrypoints/daemon/src/config.rs) converts the location of the persistent state, the listen addresses of the API and of the P2P transport, the directory that receives subscription outputs, the library roots a publication may read, the maximum size of an upload, the directory of the browser client's build output, the session cookie policy, the addresses advertised to other nodes and UPnP use, the bootstrap nodes to connect to at startup, and logging into internal types.
+[config.rs](../../daemon/entrypoints/daemon/src/config.rs) converts the location of the persistent state, the listen addresses of the API and of the P2P transport, the directory that receives subscribed file outputs, the library roots files may be published from, the maximum size of an upload, the directory of the browser client's build output, the session cookie policy, the addresses advertised to other nodes and UPnP use, the bootstrap nodes to connect to at startup, and logging into internal types.
 Because the HTTP API and the P2P transport are separate listen points, their addresses are configurable separately.
 The temporary directory follows the process lifetime; information needed after a restart lives under `state_dir`.
 
@@ -84,33 +84,33 @@ This boundary prevents discrepancies from hand-editing the schema and the router
 
 ## 5. REST resources
 
-### 5.1 Publications and subscriptions as mirrors
+### 5.1 Published files and subscribed files as mirrors
 
 The API has two transfer resources.
-A publication sends bytes into the node and ends in a committed file.
-A subscription brings bytes out of the network and ends in an output file.
+A published file sends bytes into the node and ends in a committed file.
+A subscribed file brings bytes out of the network and ends in an output file.
 They carry the same operations, and the following table fixes which operation exists on which resource.
 The paths in this table name the design's resources; the authoritative path and schema of each operation are declared in [openapi.yaml](../../daemon/openapi.yaml).
 
-| Operation | Publication | Subscription |
+| Operation | Published file | Subscribed file |
 | --- | --- | --- |
-| Create and start | `POST /publications` | `POST /subscriptions` |
-| List | `GET /publications` | `GET /subscriptions` |
-| Read | `GET /publications/{id}` | `GET /subscriptions/{id}` |
-| Transfer bytes | `PUT /publications/{id}/content` | `GET /subscriptions/{id}/content` |
+| Create and start | `POST /published-files` | `POST /subscribed-files` |
+| List | `GET /published-files` | `GET /subscribed-files` |
+| Read | `GET /published-files/{id}` | `GET /subscribed-files/{id}` |
+| Transfer bytes | `PUT /published-files/{id}/content` | `GET /subscribed-files/{id}/content` |
 | Report progress | `receivedBytes` and `size` | `blockCountDownloaded` and `blockCountTotal` |
-| Cancel | `POST /publications/{id}/cancel` | `POST /subscriptions/{id}/cancel` |
-| Delete | `DELETE /publications/{id}` | `DELETE /subscriptions/{id}` |
+| Cancel | `POST /published-files/{id}/cancel` | `POST /subscribed-files/{id}/cancel` |
+| Delete | `DELETE /published-files/{id}` | `DELETE /subscribed-files/{id}` |
 
 **The mirror is a contract, not a naming preference.**
 A resource that exists only on one side, such as a separate upload collection or a commit step, forces the client to carry two lifecycles and gives the API a staging concept that the other side does not have.
 Both transfers are also durable rows, so a client that reconnects finds the same identity and resumes from the reported progress.
 The library list of §5.3 is a read-only catalog of sources and has no transfer counterpart.
 
-A publication has the following states.
-A subscription has the states of [file-transfer.md §4.2](./file-transfer.md#42-subscriber-side).
+A published file has the following states.
+A subscribed file has the states of [file-transfer.md §4.2](./file-transfer.md#42-subscriber-side).
 
-| Publication state | Meaning | Terminal |
+| Published file state | Meaning | Terminal |
 | --- | --- | --- |
 | `Receiving` | The declared size is known and content bytes are still missing | no |
 | `Pending` | All content bytes are present; encoding has not started | no |
@@ -119,19 +119,19 @@ A subscription has the states of [file-transfer.md §4.2](./file-transfer.md#42-
 | `Failed` | Encoding or commit stopped with a reason | yes |
 | `Canceled` | Cancel was requested before the commit | yes |
 
-The list of publications has one entry per committed file plus one entry per publication that is not committed, including failed and canceled ones.
-Committing a root hash under a file name that already has a committed file fails with `AlreadyExists`, and the publication stays visible as `Failed` with its reason until it is removed.
-A committed publication's ID is the committed file's ID, so deleting it removes the committed file.
+The list of published files has one entry per committed file plus one entry per published file that is not committed, including failed and canceled ones.
+Committing a root hash under a file name that already has a committed file fails with `AlreadyExists`, and the published file stays visible as `Failed` with its reason until it is removed.
+A committed published file's ID is the committed file's ID, so deleting it removes the committed file.
 
-### 5.2 Creating a publication and sending its content
+### 5.2 Creating a published file and sending its content
 
-`POST /publications` declares a source (§5.3) and returns the publication in its initial state: `Receiving` for an upload of nonzero size, and `Pending` for a library file or an empty upload.
+`POST /published-files` declares a source (§5.3) and returns the published file in its initial state: `Receiving` for an upload of nonzero size, and `Pending` for a library file or an empty upload.
 An upload declares the file name and the final size; a library source declares a root and a relative path, and the daemon derives the name and size from the file.
 A declared size above `api.max_upload_size` returns `413` before any byte is sent.
 An empty upload therefore needs no content request.
-The daemon allocates the publication ID at this point and stores it on the committed file at commit, so the ID does not change when the file commits.
+The daemon allocates the published file ID at this point and stores it on the committed file at commit, so the ID does not change when the file commits.
 
-The client sends the bytes with `PUT /publications/{id}/content`, carrying `Content-Range` with the offset it writes and the total size.
+The client sends the bytes with `PUT /published-files/{id}/content`, carrying `Content-Range` with the offset it writes and the total size.
 The daemon accepts a range only at the reported received offset.
 A gap or an overlap returns `409` with the current `receivedBytes`, so the client rewinds to that offset and continues.
 A request that would exceed the declared size returns `413`, and a full disk returns `507`.
@@ -140,21 +140,21 @@ The daemon advances the received offset after the write completes.
 The offset is a hint, not the source of truth for the stored bytes: on restart the daemon reconciles it with the length of the staged file and rewinds the offset when the file is shorter.
 A power loss therefore costs at most a resend from the reconciled offset, and a chunk write is not slower than the filesystem's normal write.
 
-When the last byte arrives, the daemon moves the publication from `Receiving` to `Pending` and the encoder starts.
-A publication that receives no bytes for 24 hours becomes `Canceled` with a reason, and its staged file is deleted.
+When the last byte arrives, the daemon moves the published file from `Receiving` to `Pending` and the encoder starts.
+A published file that receives no bytes for 24 hours becomes `Canceled` with a reason, and its staged file is deleted.
 A client that reconnects reads `receivedBytes` and continues.
 
-### 5.3 Sources of a publication
+### 5.3 Sources of a published file
 
-A publication reads its content from exactly one of two sources.
+A published file reads its content from exactly one of two sources.
 
 - **Upload.** The client sends the bytes as in §5.2, and the daemon stages them under `state_dir/uploads`.
-  The encoder reads the staged file after the last byte, and the staging file is deleted when the publication commits, is canceled, or fails.
+  The encoder reads the staged file after the last byte, and the staging file is deleted when the published file commits, is canceled, or fails.
 - **Library.** The client names a configured library root and a path inside it, and the daemon reads that file in place.
   The file is not copied, so publishing a large file on the server costs one read and no additional disk space.
 
 The library source treats the file as immutable for the duration of the import.
-The daemon records the file's size and modification time before encoding and fails the publication with a reason if either differs when the encoding finishes.
+The daemon records the file's size and modification time before encoding and fails the published file with a reason if either differs when the encoding finishes.
 Without this check a file edited during the import would commit a root hash that corresponds to neither version.
 The same library file cannot be published twice at once: a second import of a path and name that is already `Receiving`, `Pending`, or `Processing` is rejected with `409`.
 
@@ -162,14 +162,14 @@ The daemon lists the roots and their entries so that the client chooses a file w
 `GET /library/roots` returns the configured roots with an opaque identifier that stays the same while the path remains configured, and `GET /library/roots/{rootId}/entries` lists one directory of a root with the name, kind, and size of each entry.
 The listing is read-only and applies the same containment rules as the source path.
 
-### 5.4 Creating a subscription and downloading its output
+### 5.4 Creating a subscribed file and downloading its output
 
-`POST /subscriptions` names a root hash and a file name and returns the subscription.
+`POST /subscribed-files` names a root hash and a file name and returns the subscribed file.
 The subscription service places the output at `storage.download_dir` joined with the file name; the client never names a directory.
-`GET /subscriptions/{id}/content` serves the output after `Completed` with `Range` and `ETag`, so a large download resumes without a second resource.
+`GET /subscribed-files/{id}/content` serves the output after `Completed` with `Range` and `ETag`, so a large download resumes without a second resource.
 
-`DELETE /subscriptions/{id}` removes the subscription row and leaves the placed output in place, because the output belongs to the operator once it is placed.
-`DELETE /subscriptions/{id}?deleteOutput=true` also deletes the output file; the daemon refuses the request while the row is not terminal.
+`DELETE /subscribed-files/{id}` removes the subscribed file row and leaves the placed output in place, because the output belongs to the operator once it is placed.
+`DELETE /subscribed-files/{id}?deleteOutput=true` also deletes the output file; the daemon refuses the request while the row is not terminal.
 
 ### 5.5 Cancellation and deletion
 
@@ -179,12 +179,12 @@ Cancellation and deletion are separate, and both resources behave the same way.
 | --- | --- | --- |
 | Active (`Receiving`, `Pending`, `Processing`, `Downloading`, `Decoding`) | Stops the work and makes the row `Canceled` | `409`; cancel first |
 | `Finalizing` | `409`; placement is already running | `409` |
-| Terminal (`Canceled`, `Failed`, `Committed`, `Completed`) | Returns the row unchanged | Removes the row; a committed publication also removes the committed file |
+| Terminal (`Canceled`, `Failed`, `Committed`, `Completed`) | Returns the row unchanged | Removes the row; a committed published file also removes the committed file |
 | Unknown ID | `404` | `404` |
 
 Keeping the canceled row makes the reason visible in the list and lets the client offer a retry, and it lets `DELETE` mean one thing on both resources.
 Cancel on a terminal row changes nothing, so a client can repeat it safely.
-Deleting a committed publication removes its committed file; blocks shared with another committed file under the same root hash remain until the last one is removed.
+Deleting a committed published file removes its committed file; blocks shared with another committed file under the same root hash remain until the last one is removed.
 
 ### 5.6 Errors and status codes
 
@@ -196,14 +196,14 @@ The following statuses carry a convention that crosses resources; the per-path l
 | `400` | A malformed request, an invalid file name, or an unknown source kind |
 | `401` | The session is missing, expired, or revoked |
 | `403` | A cookie request from another origin (§6.3) |
-| `404` | The publication or subscription ID is unknown |
+| `404` | The published file or subscribed file ID is unknown |
 | `409` | An offset mismatch, a state that forbids the operation, or an import that is already active |
 | `413` | Content beyond the declared size or beyond the configured limit |
 | `507` | The destination has insufficient space |
 
 ### 5.7 Polling durable resources
 
-Starting a publication or a subscription returns `202` and the resource.
+Starting a published file or a subscribed file returns `202` and the resource.
 The client polls the resource until it reaches a terminal state.
 There is no job table and no retention period: the state comes from the row the engine persists, so a resource lives until it is deleted.
 
@@ -296,7 +296,7 @@ Credentials and content are visible to anything that can observe the LAN traffic
 | `storage.library_roots` | read | A root identifier and a relative path |
 | `web.dir` | read | A URL path, under the rules of §7.1 |
 
-A subscription's file name must be a single path component: no separator, no `.` or `..`, not an absolute path, not a reserved temporary-output name ([storage.md §4.5](./storage.md#45-output-finalization-and-recovery)), and within the filesystem's length limit.
+A subscribed file's file name must be a single path component: no separator, no `.` or `..`, not an absolute path, not a reserved temporary-output name ([storage.md §4.5](./storage.md#45-output-finalization-and-recovery)), and within the filesystem's length limit.
 Case and Unicode-normalization conflicts between two names are detected when the output is placed, not at registration.
 
 A library path must name a configured root and a relative path inside it.
@@ -336,10 +336,10 @@ To avoid a state where the schema, the router, and the client have separate defi
 **Rejected**
 Directly editing the generated interface is not adopted because regeneration would lose it and would make the OpenAPI and the implementation diverge.
 
-#### Mirror publications and subscriptions as one resource shape
+#### Mirror published files and subscribed files as one resource shape
 
 **Decision**
-A publication and a subscription expose the same operations: create, list, read, transfer bytes, report progress, cancel, and delete.
+A published file and a subscribed file expose the same operations: create, list, read, transfer bytes, report progress, cancel, and delete.
 Neither side has an operation the other lacks.
 
 **Rationale**
@@ -347,13 +347,13 @@ The client carries one lifecycle per transfer and learns one set of rules.
 A resource that exists on one side only makes the client special-case that side and hides a transport accident in the domain model.
 
 **Rejected**
-A separate upload collection beside the publications, which was the shape of the rejected browser API, gives the API two ways to create a publication, a second in-memory lifecycle that disappears on restart, and an operation with no counterpart.
+A separate upload collection beside the published files, which was the shape of the rejected browser API, gives the API two ways to create a published file, a second in-memory lifecycle that disappears on restart, and an operation with no counterpart.
 A job resource that only reports progress duplicates the state the engine already persists.
 
 #### Send content as a sub-resource and commit on the last byte
 
 **Decision**
-`POST /publications` declares the name and size, `PUT /publications/{id}/content` carries the bytes at an offset, and the daemon commits when the received size reaches the declared size.
+`POST /published-files` declares the name and size, `PUT /published-files/{id}/content` carries the bytes at an offset, and the daemon commits when the received size reaches the declared size.
 There is no commit endpoint.
 
 **Rationale**
@@ -367,7 +367,7 @@ An explicit commit endpoint lets a client stop early, but the declared size alre
 #### Read content from a staged upload or a library file
 
 **Decision**
-A publication source is either an upload, which the daemon stages under `state_dir/uploads`, or a file inside a configured library root, which the daemon reads in place.
+A published file source is either an upload, which the daemon stages under `state_dir/uploads`, or a file inside a configured library root, which the daemon reads in place.
 
 **Rationale**
 A browser cannot send a path, and a large file that already lives on the server should not travel to the client and back.
@@ -389,7 +389,7 @@ The node is operated from another device on the LAN, where anything that reaches
 A server-side row can be revoked and expired immediately, and one identity keeps the model small.
 
 **Rejected**
-No authentication, which the rejected browser API chose, lets any host on the LAN delete publications and download outputs, and leaves DNS rebinding and a shared browser as the only guards.
+No authentication, which the rejected browser API chose, lets any host on the LAN delete published files and download outputs, and leaves DNS rebinding and a shared browser as the only guards.
 A single long-lived token would work without a database but cannot be revoked, leaks through logs and copied URLs, and changes the contract when a second identity is needed.
 Accounts, roles, and sharing are out of scope (§2.1 of [design.md](../design.md#21-out-of-scope)).
 
@@ -444,7 +444,7 @@ Server-sent events need a resume contract and a retention rule, and they give th
 #### Serve an output as an opaque attachment
 
 **Decision**
-`GET /subscriptions/{id}/content` answers `application/octet-stream` with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
+`GET /subscribed-files/{id}/content` answers `application/octet-stream` with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
 
 **Rationale**
 An output is untrusted content from the network and shares its origin with the client and the API; rendered as HTML, a script in it could drive the API.
@@ -477,7 +477,7 @@ A client has no basis to choose them yet, and each can be added as an optional f
 
 **Current state**
 The API exposes neither the node's profile and connections nor a link format for sharing a root hash and a file name.
-A publication is shared as text: the root hash and the file name, which the recipient enters in their own node.
+A published file is shared as text: the root hash and the file name, which the recipient enters in their own node.
 
 **Why not decided yet**
 What a node screen must show depends on the client's screens, and the first client only needs the text pair.
@@ -524,9 +524,9 @@ Executor assembles the config, file lock, signal handling, and HTTP server, and 
 [ApiServer](../../daemon/entrypoints/daemon/src/server.rs) still combines routing with path selection, transfer checks and output deletion.
 [OwnerStore](../../daemon/entrypoints/daemon/src/owner.rs) and [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) live in the daemon.
 The API and P2P have separate listen addresses.
-The publication and subscription resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
+The published file and subscribed file resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.
-A publication can also read a configured library root, and the daemon lists the roots and their entries.
+A published file can also read a configured library root, and the daemon lists the roots and their entries.
 The browser client in `ui-web/` is built against this API; a Playwright flow drives it against two daemons.
 Profiles and the trust of their authors are not part of this API yet ([profile.md §9](./profile.md#9-current-status-and-remaining-work)).
 

@@ -27,8 +27,8 @@ To check what works currently, read §6 first.
 ## 2. Responsibilities and boundaries
 
 The persistence layer handles metadata, which needs state transitions and conditional queries, and block bodies, which are read and written by hash key, with separate storage models.
-Subscription outputs are placed on the filesystem under `storage.download_dir`, and the temporary output and destination are derived from the subscription row to tie the DB state to the placement.
-Uploaded content is staged under `state_dir/uploads` until the encoder reads it, so the staged file has the same lifetime as the publication row.
+Subscribed file outputs are placed on the filesystem under `storage.download_dir`, and the temporary output and destination are derived from the subscribed file row to tie the DB state to the placement.
+Uploaded content is staged under `state_dir/uploads` until the encoder reads it, so the staged file has the same lifetime as the published file row.
 It does not own the file protocol, lookup rules, the meaning of a Profile body or its update rules, or the REST API contract; §4.8 owns the local storage layout of Profile keys and bodies.
 
 ## 3. Separation of metadata and blocks
@@ -37,7 +37,7 @@ It does not own the file protocol, lookup rules, the meaning of a Profile body o
 | --- | --- | --- |
 | metadata | SQLite and `omnius-core-migration` | Known nodes, file state and destination, block index, Profile bodies and the active Profile |
 | block | `KeyValueRocksdbStorage` | Byte strings of file bodies and MerkleLayers |
-| Subscription output | Filesystem under `storage.download_dir` | Temporary output and finalized output files |
+| Subscribed file output | Filesystem under `storage.download_dir` | Temporary output and finalized output files |
 
 Metadata is placed in SQLite because it needs conditional queries and state transitions.
 Blocks are placed in RocksDB because reads and writes by hash key are central and the large byte strings are separated from metadata queries.
@@ -63,8 +63,8 @@ Persistent state is split into a directory per component.
 ```
 
 Separating the publisher and subscriber storage areas prevents rebuilding or deleting one from directly breaking the other's state.
-`uploads/` holds the staged content of a publication that is still receiving bytes.
-A staged file is named by the publication ID, is deleted when the publication commits, is canceled, or fails, and is deleted at startup when no `Receiving` row names it.
+`uploads/` holds the staged content of a published file that is still receiving bytes.
+A staged file is named by the published file ID, is deleted when the published file commits, is canceled, or fails, and is deleted at startup when no `Receiving` row names it.
 Because a temporary output is placed at the destination by rename, it is created in the destination's parent directory, which is under `storage.download_dir`, and not in `state_dir`.
 `identity/` holds the node's signing key; deleting it makes the next startup create a different node key and node ID. `profile/keys/` holds the Profile signing keys; deleting a key while its body remains in `profile/sqlite.db` fails startup, and deleting the whole `profile/` directory creates a new `Anonymous` Profile at the next startup. Recreating these directories does not restore the deleted keys or the identity they identified.
 Adding or migrating a directory name requires declaring a unit of migration and rollback.
@@ -100,7 +100,7 @@ Returning a successful save or finalize requires the following syncs to have suc
 The bodies are persisted first, and the metadata indicating them is finalized afterwards.
 If this order breaks, finalized metadata can reference a body lost to a power failure.
 The entries for creating and deleting a temporary output are not synced. If a created entry is lost, the §4.5 recovery turns it into Failed.
-If a deleted entry returns after a power failure and the subscription row no longer exists, the temporary output remains in the destination directory. The sweep derives temporary output names from rows, so it does not reclaim this file.
+If a deleted entry returns after a power failure and the subscribed file row no longer exists, the temporary output remains in the destination directory. The sweep derives temporary output names from rows, so it does not reclaim this file.
 For external specifications, see [RocksDB syncing](../knowledge/rocksdb-write-durability.md), [SQLite syncing](../knowledge/sqlite-wal-durability.md), and [file and directory syncing](../knowledge/filesystem-sync-durability.md).
 
 ### 4.3 Publishing commit and reclamation
@@ -109,10 +109,10 @@ The Store performs the following inside the publisher mutex. Encoding happens ou
 
 1. Check for a Processing row and whether a committed file with the same root hash and file name exists. If it exists, commit fails with `AlreadyExists`.
 2. If no committed file exists for the root hash, delete the committed keys remaining under that root hash and move the logical keys of the blocks, minus duplicate hashes, from uncommitted to committed. The deletion and all renames are combined into one RocksDB transaction and synced. If a committed file exists, share its bodies and do not change them.
-3. Register the committed file, whose row carries the publication ID as `id` and its `size`, and the block index in one SQLite transaction, and delete the uncommitted file row. After this transaction is persisted, commit success is returned.
+3. Register the committed file, whose row carries the published file ID as `id` and its `size`, and the block index in one SQLite transaction, and delete the uncommitted file row. After this transaction is persisted, commit success is returned.
 
-The committed file carries the publication ID, so `GET /publications/{id}` keeps resolving after the uncommitted row disappears.
-A commit of the same root hash under another file name adds a separate committed file row with its own publication ID and shares the blocks of the existing root.
+The committed file carries the published file ID, so `GET /published-files/{id}` keeps resolving after the uncommitted row disappears.
+A commit of the same root hash under another file name adds a separate committed file row with its own published file ID and shares the blocks of the existing root.
 Removing a committed file deletes its row; the committed blocks remain while another committed file references the root hash.
 
 A failure between 2 and 3 can leave committed keys unreferenced by any committed file. The next commit with the same root hash deletes these keys in step 2 before moving, so there is no collision.
@@ -140,32 +140,32 @@ When batches of syncs are combined, none of the downloaded entries is finalized 
 If only the body remains, it can be re-received or re-registered, but a state where downloaded has no body is not treated as a normal recovery result.
 
 remove deletes the last reference from SQLite and then deletes the root body inside the Store's write lock.
-A root whose body deletion failed is reclaimed by the sweep as a root unreferenced by subscriptions.
-The subscriber sweep re-reads the subscription rows inside the write lock and does not delete the bodies of referenced roots.
+A root whose body deletion failed is reclaimed by the sweep as a root unreferenced by subscribed files.
+The subscriber sweep re-reads the subscribed file rows inside the write lock and does not delete the bodies of referenced roots.
 The publisher remove also follows the same order, using the publisher mutex for the reference check.
 
 ### 4.5 Output finalization and recovery
 
-The destination is recorded on the subscription row as a pair of the resolved absolute path of the parent directory and the final entry name.
-A partial unique index is placed over the Downloading, Decoding, and Finalizing rows to reject a new subscription to the same destination while one is in progress.
+The destination is recorded on the subscribed file row as a pair of the resolved absolute path of the parent directory and the final entry name.
+A partial unique index is placed over the Downloading, Decoding, and Finalizing rows to reject a new subscribed file to the same destination while one is in progress.
 When the state changes to Completed, Failed, or Canceled, or the row disappears, the row leaves the unique index scope in the same transaction.
 The destination unique constraint compares names as written, so an alternative representation differing only in letter case or Unicode normalization is not rejected at registration and is detected at finalization-time placement.
 The existing entry check does not follow symlinks, and a dangling symlink is also treated as a conflict.
 
-**The temporary output name is `.<entry name>.axus-<subscription ID>.part` in the same directory as the destination, and the daemon owns files with this name.**
+**The temporary output name is `.<entry name>.axus-<subscribed file ID>.part` in the same directory as the destination, and the daemon owns files with this name.**
 Ownership is judged by this name alone, and no file identity is recorded.
 Names of this shape are reserved and cannot be registered as the final destination of a user's file.
-The registration-time judgment uses only the name string, and the subscription ID format follows temporary output generation.
+The registration-time judgment uses only the name string, and the subscribed file ID format follows temporary output generation.
 Name generation and reserved-name judgment live in the same type's `impl`.
-Accepting subscription A's temporary output name as subscription B's final destination would make A, when it recreates its temporary output after B finishes, delete B's completed output; this is why the name is reserved.
+Accepting subscribed file A's temporary output name as subscribed file B's final destination would make A, when it recreates its temporary output after B finishes, delete B's completed output; this is why the name is reserved.
 Only for the reserved-name judgment, ASCII letter case is not distinguished at registration as an exception.
-`.axus-`, `.part`, and the hex part of the subscription ID match in either case.
+`.axus-`, `.part`, and the hex part of the subscribed file ID match in either case.
 The deletion when recreating a temporary output happens before the rename, so detecting a reserved name differing in letter case at finalization-time placement cannot protect a completed output.
 Alternative representations of other names differing only in letter case or Unicode normalization are not handled at registration and are detected at finalization-time placement.
 Unicode uppercase/lowercase correspondences are not included in the reserved-name judgment.
 On filesystems that equate a non-ASCII character with a reserved-name character, such as identifying `ſ` (U+017F) with `s`, the same deletion problem can remain.
 This convention assumes external processes do not create, delete, or rename files with this name.
-If the premise breaks, restart may misjudge whether placement happened and mark a placed subscription Failed, or treat an external file as a temporary output.
+If the premise breaks, restart may misjudge whether placement happened and mark a placed subscribed file Failed, or treat an external file as a temporary output.
 
 The finalization order is fixed as follows.
 
@@ -177,7 +177,7 @@ The finalization order is fixed as follows.
 
 The non-replacing rename uses `renameat2`'s `RENAME_NOREPLACE` on Linux, `renamex_np`'s `RENAME_EXCL` on macOS, and `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows.
 `std::fs::rename` is not used because it replaces an existing destination.
-When the rename fails because an entry exists at the destination, or the store does not support this rename, the subscription becomes Failed and the temporary output is deleted.
+When the rename fails because an entry exists at the destination, or the store does not support this rename, the subscribed file becomes Failed and the temporary output is deleted.
 When the rename fails because there is no temporary output, it is handled the same as "neither temporary output nor destination" at restart: Completed if the destination exists, otherwise Failed.
 For other I/O failures, Finalizing is kept, and TaskDecoder retries placement in the Store with increasing intervals.
 For external specifications, see [non-replacing rename](../knowledge/filesystem-output-publication.md).
@@ -193,7 +193,7 @@ A rename in one operation removes the temporary output name and creates the dest
 | Cannot reach the parent directory, or cannot judge due to an I/O failure | Keep Finalizing, and let TaskDecoder retry the judgment while running |
 
 The last row's example is restarting with the destination disk removed.
-Only this subscription remains Finalizing, and it does not stop other subscriptions or the Store open.
+Only this subscribed file remains Finalizing, and it does not stop other subscribed files or the Store open.
 
 Cancel before finalization first performs a conditional update from Downloading or Decoding to Canceled, then waits for the Task's writer to stop and deletes the temporary output.
 Because the update is finalized first, the Task does not advance to Finalizing and does not try to place a deleted temporary output.
@@ -202,13 +202,13 @@ Remove before finalization runs the same conditional update to Canceled, deletes
 The subscriber sweep deletes, in addition to the bodies of unreferenced roots, the temporary outputs pointed to by Canceled and Failed rows.
 For those rows, a destination directory that no longer exists counts as the temporary output already being gone, so neither remove nor the sweep waits for a directory that may never return.
 When such a disk returns, the startup sweep deletes the temporary output of a row that remains. If the row was already removed, the sweep cannot derive the temporary filename and leaves the file in place until the user deletes it.
-Output operations serialize per destination, so a long write of one subscription does not delay the finalization of a subscription with another destination.
+Output operations serialize per destination, so a long write of one subscribed file does not delay the finalization of a subscribed file with another destination.
 
 ### 4.6 Startup recovery
 
 The Store accepts the Task and the API only after recovery.
 If the SQLite or RocksDB of `state_dir` cannot be read or written, the open fails and new operations are not accepted in an ambiguous state.
-An unjudgeable condition caused by the destination directory is deferred per subscription per §4.5 and does not fail the open.
+An unjudgeable condition caused by the destination directory is deferred per subscribed file per §4.5 and does not fail the open.
 
 | Store | Startup recovery |
 | --- | --- |
@@ -227,7 +227,7 @@ A migration that may be applied to a distributed state is not rewritten; progres
 Even when directly fixing a pre-first-release migration, confirm that no applied state exists and record that confirmation in the change record.
 For the addition of Finalizing and the destination unique constraint, the initial inactive schema was changed, and no compatibility handling for migrating old state is provided.
 The migrations of the known nodes, of the Profiles and of the publisher were each folded into their first one for the same reason: Axus is not in operation, so no distributed state exists.
-A publisher state made before a committed file carried its publication ID has the old tables under the applied name, so it has to be deleted.
+A publisher state made before a committed file carried its published file ID has the old tables under the applied name, so it has to be deleted.
 
 ### 4.8 Profile storage
 
@@ -267,8 +267,8 @@ To avoid forcing relational queries and large byte-string reads and writes into 
 #### Derive the output destination from the configured download directory
 
 **Decision**
-The API places a subscription output at `storage.download_dir` joined with the client's file name, and the API never accepts a directory.
-The staged content of a publication lives under `state_dir/uploads` and is deleted when the publication ends.
+The API places a subscribed file output at `storage.download_dir` joined with the client's file name, and the API never accepts a directory.
+The staged content of a published file lives under `state_dir/uploads` and is deleted when the published file ends.
 
 **Rationale**
 The client is a browser and cannot name a host path, and an API that could write anywhere would need the same validation without a configured boundary.
@@ -296,12 +296,12 @@ Judging in advance whether a destination supports the required syncing and rejec
 #### Own temporary outputs by name and finalize with a non-replacing rename
 
 **Decision**
-A temporary output is created with a conventional name including the subscription ID, and daemon ownership is judged by that name alone.
+A temporary output is created with a conventional name including the subscribed file ID, and daemon ownership is judged by that name alone.
 Finalization uses a rename that does not replace an existing entry, and at restart the presence of the temporary output and destination tells whether placement happened.
 
 **Rationale**
 A rename swaps the two names in one operation, so whether placement happened can be judged without recording file identity.
-Because the temporary output name can be derived from the subscription row, no separate record is needed for reclamation.
+Because the temporary output name can be derived from the subscribed file row, no separate record is needed for reclamation.
 
 **Rejected**
 Recording a temporary output's identity and adding a hard link at the destination, keeping the temporary-side link until Completed, requires per-OS file identity for the ownership check and must handle files of unknown ownership when the process exits before recording the identity.
@@ -331,8 +331,8 @@ The Profile repository and key store exist: signed bodies and the active flag ar
 Startup recovery and active selection follow §4.8.
 In the Store open, the publisher and subscriber first finish the block reclamation described below, then accept the Task and entry operations.
 The publisher deletes all uncommitted keys, returns Processing to Pending, and then reclaims unreferenced keys with the sweep.
-The subscriber recovers Finalizing outputs per the §4.5 rules and deletes the keys of root hashes unreferenced by subscriptions and the temporary outputs of Canceled and Failed.
-Subscriptions that cannot be judged because the destination is unreachable remain Finalizing, and the recovery and open of other subscriptions proceed.
+The subscriber recovers Finalizing outputs per the §4.5 rules and deletes the keys of root hashes unreferenced by subscribed files and the temporary outputs of Canceled and Failed.
+Subscribed files that cannot be judged because the destination is unreachable remain Finalizing, and the recovery and open of other subscribed files proceed.
 
 All RocksDB writes are `sync=true` with WAL enabled.
 Each SQLite connection of NodeFinder, the publisher, and the subscriber sets WAL and `synchronous=FULL`, and `fullfsync=ON` on macOS.
@@ -344,7 +344,7 @@ The publisher's runtime sweep reads the SQLite references inside the mutex at de
 The sweep runs after a commit or body-deletion failure, and while it keeps failing, TaskEncoder retries with increasing intervals.
 The need for a retry is held only in memory.
 
-The destination is stored as the resolved parent directory's absolute path and the final entry name, and a partial unique index over in-progress subscriptions and a no-symlink-check on existing entries reject conflicts at registration.
+The destination is stored as the resolved parent directory's absolute path and the final entry name, and a partial unique index over in-progress subscribed files and a no-symlink-check on existing entries reject conflicts at registration.
 Reserved temporary output names are rejected at registration without distinguishing ASCII letter case.
 Rank 0 is decoded into the temporary output, and after the writer's `flush` and the file's `sync_all`, Finalizing is recorded with a conditional update.
 Placement uses the per-OS non-replacing rename, and Completed is recorded after the parent directory's `sync_all` on Linux and macOS and after `MOVEFILE_WRITE_THROUGH` on Windows succeeds.
@@ -359,7 +359,7 @@ On macOS, `HAVE_FULLFSYNC` is given to RocksDB with per-target `CXXFLAGS`, and i
 The non-replacing placement module passes type checks on aarch64-apple-darwin, x86_64-unknown-linux-gnu, and x86_64-pc-windows-msvc.
 On macOS, the engine tests confirm existing-entry protection and successful file and parent-directory sync calls.
 The x86_64-apple-darwin build, the full Linux and Windows engine builds and sync execution, and power-loss hardware tests are not confirmed.
-The staged upload area under `state_dir/uploads`, the download directory, and the publication ID on committed files are implemented.
+The staged upload area under `state_dir/uploads`, the download directory, and the published file ID on committed files are implemented.
 At startup the received offset is reconciled with the staged file, so an interrupted upload resumes from the stored bytes.
 The fetched table stores fetched Profiles apart from the owned rows, and tests confirm replacement, the fetch-time reset for the same body, stale and equivocation retention, restart survival, and isolation from the owned list and activation.
 For confirmed bugs, see [issues.md](../issues.md).

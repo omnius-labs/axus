@@ -60,14 +60,14 @@ The `[api]` section accepts the following keys.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `listen_addr` | required | `host:port` of the REST API |
-| `max_upload_size` | `0` | Largest declared publication size in bytes; `0` means no limit |
+| `max_upload_size` | `0` | Largest declared size of a published file in bytes; `0` means no limit |
 
 The `[storage]` section accepts the following key, and the `[web]` section follows it.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `download_dir` | `<state_dir>/downloads` | Directory in which subscription outputs are placed |
-| `library_roots` | `[]` | Directories a publication may read through a library source |
+| `download_dir` | `<state_dir>/downloads` | Directory in which subscribed file outputs are placed |
+| `library_roots` | `[]` | Directories files may be published from through a library source |
 | `web.dir` | none | Build output of the browser client, served on the API's port |
 | `web.insecure_cookie` | `false` | Drops `Secure` and the `__Host-` prefix so a LAN browser can log in over plain HTTP |
 

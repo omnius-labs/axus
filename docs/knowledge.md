@@ -33,7 +33,7 @@ Items without fault injection tests are not handled as "verified".
 | [Container-dependent tests cannot start a container on the Windows and macOS runners](./knowledge/github-hosted-runners-and-containers.md) | GitHub-hosted `windows-latest` (Windows Server 2025) and `macos-latest` (macos-26-arm64) | Literature and runtime verification | 2026-11-07 |
 
 The RocksDB and SQLite syncing are the premise of the order that finalizes metadata after the bodies.
-The filesystem syncing and non-replacing rename additionally relate to finalizing a subscription output and judging placement at restart.
+The filesystem syncing and non-replacing rename additionally relate to finalizing a subscribed file output and judging placement at restart.
 Because Windows directory entry persistence depends on the rename item's `MOVEFILE_WRITE_THROUGH`, the two filesystem items are re-read together.
 The dependent sections of [storage.md](./design/storage.md#1-about-this-document) are referenced from each item's implications.
 The runner item is the premise of the container-test exclusion in [ci.md §5.2](./design/ci.md#52-main-and-release-branches).

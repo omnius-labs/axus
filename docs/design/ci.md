@@ -71,7 +71,7 @@ The browser flow depends on both the daemon and the client, so a change to the d
 | --- | --- | --- | --- |
 | `changes` | always | Linux | Decides the scopes of §3.2 |
 | `daemon-lint` | daemon | Linux | `cargo make lint` |
-| `daemon-test` | daemon | §5 | The daemon tests with all features |
+| `daemon-test` | daemon | §5 | `cargo make test` |
 | `ui` | ui | Linux | The client's lint, typecheck, build, unit tests, and regenerated API types |
 | `e2e` | e2e | Linux | The browser flow against two daemons |
 | `interface` | interface | Linux | The generated Rust interface equals the regeneration of `openapi.yaml` |
@@ -79,7 +79,8 @@ The browser flow depends on both the daemon and the client, so a change to the d
 
 ### 4.1 Daemon
 
-`daemon-test` calls `cargo nextest` directly and does not go through `cargo make test`, because that task depends on the lint and `daemon-lint` already runs it.
+`daemon-test` calls `cargo make test`, so CI and a local run check the same things: every daemon test with all features, run by nextest.
+That task does not run the lint, which `daemon-lint` runs on its own. Arguments after the task name go to nextest, and the workflow uses them to leave out tests per operating system.
 The run uses a nextest profile for the workflows that does not stop at the first failure, so one run lists every failing test.
 The profile keeps the group that limits the loopback transfer tests to two at a time, because four tests at once push the tests that wait on a transfer past their limit on a four-core runner ([nextest.toml](../../daemon/.config/nextest.toml)).
 The matrix does not cancel the other operating systems when one fails.

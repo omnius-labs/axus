@@ -130,7 +130,7 @@ Run the same checks by hand:
 
 ```sh
 (cd daemon && cargo make lint)
-(cd daemon && cargo nextest run --all-features)
+(cd daemon && cargo make test)
 (cd ui-web && npm ci && npm run lint && npm run typecheck && npm run build && npm run test)
 (cd ui-web && npm run gen:api && test -z "$(git status --porcelain -- src/api/schema.d.ts)")
 (cd ui-web && npm run test:e2e)

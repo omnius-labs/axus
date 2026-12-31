@@ -203,6 +203,12 @@ jobs:
           # Persist the isolated home for rust-cache and the build steps.
           echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
 
+      - name: Setup cargo make
+        uses: davidB/rust-cargo-make@v1
+        with:
+          # The action downloads the Linux musl archive, which 0.38.0 does not publish.
+          version: "0.37.24"
+
       - name: Install cargo nextest
         uses: taiki-e/install-action@nextest
 
@@ -231,7 +237,7 @@ jobs:
           job-summary: "true"
 
       # The test binary omnius-core-migration::postgres starts a Postgres container, which the Windows and macOS
-      # runners cannot start. The lint is not repeated here; daemon-lint runs it.
+      # runners cannot start.
       - name: Test
         shell: bash
         env:
@@ -241,7 +247,7 @@ jobs:
           if [ "$RUNNER_OS" != "Linux" ]; then
             filter="not binary_id(omnius-core-migration::postgres)"
           fi
-          cargo nextest run --all-features ${filter:+-E "$filter"}
+          cargo make test ${filter:+-E "$filter"}
 
   ui:
     needs: changes

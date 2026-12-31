@@ -22,8 +22,7 @@ dependencies = ["fmt-check", "clippy", "lint-style"]
 [tasks.test]
 workspace = false
 command = "cargo"
-args = ["nextest", "run", "--all-features"]
-dependencies = ["lint"]
+args = ["nextest", "run", "--all-features", "${@}"]
 
 [tasks.watch]
 workspace = false

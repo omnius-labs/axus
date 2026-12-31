@@ -21,7 +21,7 @@ To reproduce, run `cargo nextest run -p omnius-core-migration` on `windows-lates
 - Run [42349325499](https://github.com/omnius-labs/axus/actions/runs/42349325499), macOS job 128333924364: `SIGABRT` at `omnius-core-migration::postgres`, `kind: TestcontainersError`, `message: "testcontainers error"`.
 - The [GitHub-hosted runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) lists `windows-latest` as Windows Server 2025 and `macos-latest` as `macos-26-arm64`.
 - The [postgres Docker Official Image](https://hub.docker.com/_/postgres) lists Linux architectures only.
-- The current workflow excludes `binary_id(omnius-core-migration::postgres)` on Windows and macOS ([ci.yml:199](../../.github/workflows/ci.yml#L199)).
+- The current workflow excludes `binary_id(omnius-core-migration::postgres)` on Windows and macOS ([ci.yml:248](../../.github/workflows/ci.yml#L248)).
 
 ## Implications
 

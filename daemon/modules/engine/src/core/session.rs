@@ -93,7 +93,7 @@ mod tests {
     async fn the_accept_limit_counts_queued_sessions() -> TestResult {
         let typ = SessionType::ProfileExchanger;
         let limits = [(typ.clone(), Arc::new(Semaphore::new(1)))];
-        let (accepter, connector, _) = create_sessions_with_limits(SessionOption::default(), &[typ.clone()], &limits).await?;
+        let (accepter, connector, _) = create_sessions_with_limits(SessionOption::default(), std::slice::from_ref(&typ), &limits).await?;
 
         let first = tokio::time::timeout(TEST_WATCHDOG, connector.connect(&test_addr(), &typ)).await??;
         let second = tokio::time::timeout(Duration::from_millis(200), connector.connect(&test_addr(), &typ)).await;

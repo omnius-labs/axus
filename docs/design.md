@@ -97,8 +97,9 @@ flowchart TD
     Transfers --> Blocks[(RocksDB)]
     Profiles --> SQLite
     Nodes --> Finder[NodeFinder]
-    Transfers --> Exchange[FileExchanger]
-    Profiles --> Fetch[ProfileExchanger]
+    Exchange[FileExchanger] --> Transfers
+    Services --> Fetch[ProfileExchanger]
+    Fetch --> Profiles
     Exchange --> Finder
     Fetch --> Finder
     Finder --> SQLite
@@ -122,7 +123,10 @@ daemon/entrypoints/daemon/src/
 daemon/modules/engine/src/
     service/      auth, library, publication, subscription, profile and node
     model/        shared values, constraints and public outcomes
-    core/         identity, session, node_finder, file_exchanger and profile_exchanger
+    core/         identity, session and the features below
+        node/     lookup and routing
+        file/     exchanger, publisher and subscriber
+        profile/  exchanger and store
     protocol/     codecs for representations that need conversion
     generated/    RocketPack output
     base/         shared drivers and runtime primitives
@@ -131,15 +135,16 @@ daemon/modules/engine/src/
 Only a workflow with coordination of its own needs a use case. A single-feature call goes directly to a service, even when the service needs several storage operations.
 Omit the use case module when no workflow spans services.
 
-Each feature exposes operations through `service/<feature>.rs` and keeps implementation details under `service/<feature>/`.
-The publication service owns staging and encoding, the subscription service owns decoding and placement, and the Profile service owns signed snapshots.
-The node service exposes the local NodeProfile. NodeFinder owns lookup and routing.
-Exchange workers request only the block, location or snapshot operations they need through narrow internal interfaces.
-The engine connects these interfaces to the owning features at startup. Exchange workers never receive the entire engine or a writable repository.
-A service can request an exchange without the exchange module importing the service implementation.
+Callers reach every operation through `service/`. The publication, subscription, Profile and node services delegate to `core`, while owner authentication and Library access keep their implementation under `service/`.
+In `core/file`, the publisher owns staging and encoding, and the subscriber owns decoding and placement. In `core/profile`, the store owns keys and signed snapshots.
+The exchangers own the traffic with peers. NodeFinder owns lookup and routing.
+
+Dependencies run from `service` to `core` to `base`.
+Within a feature, the exchanger calls the publisher, subscriber or store directly, and none of these refers back to the exchanger.
+Exchange workers never receive the entire engine or a repository.
 
 For handwritten Rust, the dependency check under `cargo make lint` confines references to the generated OpenAPI crate to the daemon interface.
-It rejects dependencies from use cases back to the interface, from the engine to either entrypoint and from protocol workers to concrete services.
+It rejects dependencies from use cases back to the interface and from the engine to either entrypoint.
 Aliases, re-exports and qualified paths follow the same rules.
 The rule for OpenAPI does not apply to [RocketPack representations](./design/rocketpack.md#2-responsibilities-and-boundaries).
 
@@ -187,14 +192,30 @@ Separate crates for every layer would require public interfaces for internal col
 **Decision**
 `Engine` owns startup, shared resources and shutdown. Callers select a feature service for each operation.
 The engine constructs shared clocks, sleepers and random sources at startup and passes each consumer only the dependencies it needs.
+It also constructs FilePublisher, FileSubscriber and ProfileStore and passes them to the exchangers. It stops the exchangers before the components they use.
 Security-sensitive randomness retains its production entropy source.
 
 **Rationale**
 File and Profile exchanges share Sessions and lookup. A single owner can stop both before releasing their dependencies, while tests can supply controlled time and scheduling.
+Encoding, decoding and local storage do not need a peer, so their lifetime does not belong to an exchanger.
 
 **Rejected**
 Keeping every operation on `AxusService` would couple each new feature to the common runtime API.
 Independent runtimes per feature would duplicate listeners and split the node identity.
+
+#### Group the engine core by feature
+
+**Decision**
+`core` has one module per feature: `node`, `file` and `profile`. Each holds both its exchange with peers and its local processing, as separate submodules.
+
+**Rationale**
+The exchange and the local processing of one feature serve the same data, and a change to the feature can touch both. Keeping them together leaves one place to look.
+Separate submodules with a one-way dependency keep local processing usable and testable without a peer.
+
+**Rejected**
+A common parent module for peer negotiation would also hold the publisher, subscriber and store, which do not negotiate with peers.
+Separating all exchange modules from all storage modules would split each feature between two places.
+Moving the local processing into `service` would turn the thin entry point into the owner of the implementation and require interfaces to invert the dependency from the exchangers.
 
 #### Keep persistence private to the feature that changes it
 
@@ -219,7 +240,8 @@ Concern-local deferred decisions live in the "Design decisions" sections of each
 
 Each detailed design document is the source of truth for the implementation status of its concern.
 The daemon connects to the configured bootstrap nodes and exposes publication and subscription through REST.
-The module boundaries and dependency checks in §3.3 are the target. Today `AxusService` combines startup and feature operations, the daemon holds owner and Library state, and `core/negotiator` contains both exchange workers and feature stores.
+The module boundaries and dependency checks in §3.3 are the target. Today `AxusService` combines startup and feature operations, and the daemon holds owner and Library state.
+The features of `core` are under `core/negotiator`, where the exchange workers and the local processing of a feature share one directory, and FileExchanger constructs and stops FilePublisher and FileSubscriber.
 From file publishing to decoding, including P2P transfer between daemons over loopback TCP, is confirmed by engine-internal tests, and the browser flow confirms the same path through the REST API.
 The browser client in `ui-web/` covers the setup, login, published files, and subscribed files screens, and a Playwright flow tests it against two daemons.
 The Profile foundation is implemented.

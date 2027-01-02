@@ -275,7 +275,7 @@ Advertising only the root hashes named by local Profiles was considered and reje
 #### Tie authorship to committed changes
 
 **Decision**
-The publication service reports a committed addition or removal to the Profile service inside the engine. An upload request, a canceled import and a relay advertisement cannot establish authorship.
+The engine passes a committed addition or removal from FilePublisher to ProfileStore. An upload request, a canceled import and a relay advertisement cannot establish authorship.
 
 **Rationale**
 Encoding can finish after a client disconnects. Only the engine knows which changes survived and which Profile must sign.

@@ -20,7 +20,7 @@ use omnius_core_rocketpack::RocketPackStruct as _;
 
 use crate::{
     base::lifecycle::{Shutdown, task_group::TaskGroup},
-    core::file::model::published_uncommitted_file_record::PublishedUncommittedBlockRecord,
+    core::file::publisher::published_uncommitted_file_record::PublishedUncommittedBlockRecord,
     generated::axus::file::MerkleLayer,
     prelude::*,
 };

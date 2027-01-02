@@ -11,10 +11,13 @@ use crate::{
         connection::stream::packet::{FramedRecvExt as _, FramedSendExt as _},
         lifecycle::Shutdown,
     },
-    core::session::{
-        accepter::SessionAccepter,
-        connector::SessionConnector,
-        model::{Session, SessionType},
+    core::{
+        profile::store::{ProfileStore, fetched_profile::FetchedProfileReplaceResult},
+        session::{
+            accepter::SessionAccepter,
+            connector::SessionConnector,
+            model::{Session, SessionType},
+        },
     },
     generated::axus::profile::ExchangeMessage,
     model::{AssetKey, Profile, ProfileId},
@@ -22,11 +25,10 @@ use crate::{
     protocol::profile::ExchangeMessageCodec,
 };
 
-use super::{
-    location_finder::ProfileLocationFinder,
-    profile_store::{ProfileStore, repo::FetchedProfileReplaceResult},
-    task_accepter::TaskAccepter,
-};
+use self::{location_finder::ProfileLocationFinder, task_accepter::TaskAccepter};
+
+pub(crate) mod location_finder;
+mod task_accepter;
 
 #[derive(Debug, Clone)]
 pub struct ProfileExchangerOption {
@@ -244,7 +246,7 @@ mod tests {
         },
         core::{
             identity::NodeIdentity,
-            profile::location_finder::FixedProfileLocationFinder,
+            profile::exchanger::location_finder::FixedProfileLocationFinder,
             session::{
                 accepter::SessionAccepter,
                 connector::SessionConnector,

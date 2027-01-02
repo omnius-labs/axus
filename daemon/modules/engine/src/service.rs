@@ -27,11 +27,9 @@ use crate::{
     },
     core::{
         file::{
-            file_exchanger::{FileExchanger, FileExchangerOption},
-            file_exchanger_intervals::FileExchangerIntervals,
-            file_publisher::FilePublisher,
-            file_subscriber::FileSubscriber,
-            location_finder::NodeFinderLocationFinder,
+            exchanger::{FileExchanger, FileExchangerOption, file_exchanger_intervals::FileExchangerIntervals, location_finder::NodeFinderLocationFinder},
+            publisher::FilePublisher,
+            subscriber::FileSubscriber,
         },
         identity::NodeIdentity,
         node::{
@@ -40,9 +38,8 @@ use crate::{
             node_profile_fetcher::NodeProfileFetcherImpl,
         },
         profile::{
-            location_finder::NodeFinderProfileLocationFinder,
-            profile_exchanger::{ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption},
-            profile_store::ProfileStore,
+            exchanger::{ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, location_finder::NodeFinderProfileLocationFinder},
+            store::ProfileStore,
         },
         session::{
             accepter::SessionAccepter,

@@ -98,7 +98,7 @@ mod tests {
     use crate::{
         base::connection::stream::framed::FramedStream,
         core::{
-            file::exchange_session::ExchangeSession,
+            file::exchanger::exchange_session::ExchangeSession,
             session::model::{Session, SessionHandshakeType, SessionType},
         },
     };

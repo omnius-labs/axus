@@ -13,10 +13,11 @@ use crate::{
     prelude::*,
 };
 
-use self::{store::FilePublisherStore, task_encoder::TaskEncoder};
+use self::{published_file_record::PublishedFileRecord, published_uncommitted_file_record::PublishedUncommittedFileRecord, store::FilePublisherStore, task_encoder::TaskEncoder};
 
-use super::model::{published_file_record::PublishedFileRecord, published_uncommitted_file_record::PublishedUncommittedFileRecord};
-
+mod published_committed_file_record;
+mod published_file_record;
+mod published_uncommitted_file_record;
 mod repo;
 mod store;
 mod task_encoder;

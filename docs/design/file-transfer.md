@@ -25,7 +25,7 @@ To check what works currently, read §7 first.
 
 ## 2. Responsibilities and boundaries
 
-[FilePublisher](../../daemon/modules/engine/src/core/file/file_publisher.rs) and [FileSubscriber](../../daemon/modules/engine/src/core/file/file_subscriber.rs) own the local side of a transfer, and [FileExchanger](../../daemon/modules/engine/src/core/file/file_exchanger.rs) owns the network side.
+[FilePublisher](../../daemon/modules/engine/src/core/file/publisher.rs) and [FileSubscriber](../../daemon/modules/engine/src/core/file/subscriber.rs) own the local side of a transfer, and [FileExchanger](../../daemon/modules/engine/src/core/file/exchanger.rs) owns the network side.
 Only the exchanger knows a Session; only the publisher and subscriber touch the stores.
 
 Separating encoding, transfer, and decoding makes the processing of local storage independent of the network Session lifetime.

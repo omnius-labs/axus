@@ -9,16 +9,19 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{base::lifecycle::Shutdown, prelude::*};
 
-use self::{output_publication::OutputPublication, store::FileSubscriberStore, task_decoder::TaskDecoder};
-
-use super::model::{subscribed_file_record::SubscribedFileRecord, write_block_result::WriteBlockResult};
+use self::{
+    output_publication::OutputPublication, store::FileSubscriberStore, subscribed_file_record::SubscribedFileRecord, task_decoder::TaskDecoder,
+    write_block_result::WriteBlockResult,
+};
 
 mod output_locks;
 mod output_publication;
 mod repo;
 mod store;
+pub(crate) mod subscribed_file_record;
 mod task_decoder;
 mod util;
+pub(crate) mod write_block_result;
 
 pub struct FileSubscriber {
     store: Arc<FileSubscriberStore>,
@@ -113,8 +116,8 @@ mod tests {
     use crate::{
         base::lifecycle::Shutdown as _,
         core::file::{
-            file_publisher::FilePublisher,
-            model::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus},
+            publisher::FilePublisher,
+            subscriber::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus},
         },
         prelude::*,
         test_support::TEST_WATCHDOG,

@@ -7,14 +7,33 @@ use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
     base::lifecycle::Shutdown,
-    core::session::{accepter::SessionAccepter, connector::SessionConnector},
+    core::{
+        file::{publisher::FilePublisher, subscriber::FileSubscriber},
+        session::{accepter::SessionAccepter, connector::SessionConnector},
+    },
     prelude::*,
 };
 
-use super::{
-    exchange_context::ExchangeContext, file_exchanger_intervals::FileExchangerIntervals, file_publisher::FilePublisher, file_subscriber::FileSubscriber,
-    location_finder::LocationFinder, task_accepter::TaskAccepter, task_connector::TaskConnector, task_upkeep::TaskUpkeep,
+use self::{
+    exchange_context::ExchangeContext, file_exchanger_intervals::FileExchangerIntervals, location_finder::LocationFinder, task_accepter::TaskAccepter,
+    task_connector::TaskConnector, task_upkeep::TaskUpkeep,
 };
+
+mod block_assigner;
+mod choke_manager;
+mod exchange_context;
+mod exchange_handshake;
+mod exchange_session;
+mod exchange_session_registry;
+mod expirations;
+mod fetch_score;
+pub(crate) mod file_exchanger_intervals;
+pub(crate) mod location_finder;
+mod serve_queue;
+mod session_worker;
+mod task_accepter;
+mod task_connector;
+mod task_upkeep;
 
 #[derive(Debug, Clone)]
 pub struct FileExchangerOption {
@@ -133,9 +152,11 @@ mod tests {
         },
         core::{
             file::{
-                exchange_handshake::ExchangeHandshake,
-                location_finder::{FixedLocationFinder, NodeFinderLocationFinder},
-                model::subscribed_file_record::SubscribedFileRecordStatus,
+                exchanger::{
+                    exchange_handshake::ExchangeHandshake,
+                    location_finder::{FixedLocationFinder, NodeFinderLocationFinder},
+                },
+                subscriber::subscribed_file_record::SubscribedFileRecordStatus,
             },
             identity::NodeIdentity,
             node::{

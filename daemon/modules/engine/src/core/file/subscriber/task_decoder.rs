@@ -19,7 +19,7 @@ use omnius_core_rocketpack::RocketPackStruct as _;
 
 use crate::{
     base::lifecycle::{Shutdown, task_group::TaskGroup},
-    core::file::model::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus},
+    core::file::subscriber::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus},
     generated::axus::file::MerkleLayer,
     prelude::*,
 };

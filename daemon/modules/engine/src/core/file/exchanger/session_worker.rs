@@ -10,6 +10,7 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     base::connection::stream::packet::{FramedRecvExt as _, FramedSendExt as _},
+    core::file::subscriber::write_block_result::WriteBlockResult,
     generated::axus::file::{ExchangeMessage, MAX_BLOCK_LENGTH, MAX_PENDING_REQUESTS, MAX_REQUEST_BLOCK_HASHES},
     prelude::*,
     protocol::file::ExchangeMessageCodec,
@@ -19,7 +20,6 @@ use super::{
     exchange_context::ExchangeContext,
     exchange_session::ExchangeSession,
     expirations::Expirations,
-    model::write_block_result::WriteBlockResult,
     serve_queue::{ServeItem, ServeQueue},
 };
 

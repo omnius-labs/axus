@@ -8,7 +8,7 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     base::storage::timestamp::StoredTimestamp,
-    core::file::model::{
+    core::file::publisher::{
         published_committed_file_record::{PublishedCommittedBlockRecord, PublishedCommittedFileRecord},
         published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus},
     },
@@ -871,7 +871,7 @@ mod tests {
     use omnius_core_base::clock::{Clock, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
-    use crate::core::file::model::published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus};
+    use crate::core::file::publisher::published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus};
 
     use super::FilePublisherRepo;
 

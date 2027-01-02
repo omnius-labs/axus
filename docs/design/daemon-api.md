@@ -43,7 +43,7 @@ This lock prevents multiple daemons from using the same persistent state.
 It then initializes logging, constructs [DaemonState](../../daemon/entrypoints/daemon/src/state.rs), and starts `ApiServer`.
 SIGINT and SIGTERM are converted to a common cancellation token, and the HTTP server and engine shutdowns are managed at the same process boundary.
 
-DaemonState assembles the engine and any use cases from validated configuration. It holds no business rules.
+DaemonState assembles the engine from validated configuration. It holds no business rules.
 After HTTP stops accepting work, the daemon requests engine shutdown.
 The engine stops ProfileExchanger and FileExchanger before NodeFinder, then closes the Profile store.
 If startup fails, it releases the resources it acquired and joins workers before returning the error.
@@ -315,15 +315,20 @@ The operator controls the directories and is the only account, so this race is b
 
 **Decision**
 Group handlers under `interface/features/` by OpenAPI tag. Keep each handwritten byte route beside its generated trait implementation.
+The session check and the Origin check are middleware in front of every route. The session check runs first and hands the accepted credentials to the Origin check.
 The interface owns Origin checks, Cookie and Bearer handling, Range and ETag semantics, response models, error bodies and static serving.
 The engine validates feature inputs and reports outcomes such as an offset mismatch with the received byte count.
 It checks the current state before changing a transfer or opening its output.
 
 **Rationale**
 A caller without a router needs the same file and session rules. Only the HTTP caller needs a status code or a response header.
+A change to the API usually concerns one tag, so the handlers, the response models and the byte route of a tag are read together.
+A check in front of every route also covers a route added later.
 
 **Rejected**
-Letting a handler check status and unlink a path would force every caller to reproduce deletion policy.
+Letting a handler check a status before a removal would force every caller to reproduce the deletion policy.
+Separate modules for all routers, all handlers and all models would spread one tag over three places.
+Checking the session in each handler would leave a new handler open until someone adds the check.
 
 #### OpenAPI is the source of truth for the REST contract
 
@@ -533,7 +538,7 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 ## 10. Current status and remaining work
 
 Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns AxusService and manages it until shutdown.
-[ApiServer](../../daemon/entrypoints/daemon/src/server.rs) still combines routing with path selection and transfer checks.
+The handlers under [features](../../daemon/entrypoints/daemon/src/interface/features) still select paths, check names and sizes, and check the state of a transfer before they call the engine.
 [OwnerStore](../../daemon/entrypoints/daemon/src/owner.rs) and [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) live in the daemon.
 The API and P2P have separate listen addresses.
 The published file and subscribed file resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.

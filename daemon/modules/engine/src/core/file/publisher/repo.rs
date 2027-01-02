@@ -1,0 +1,961 @@
+use std::{collections::HashSet, path::Path, str::FromStr as _, sync::Arc};
+
+use sqlx::{QueryBuilder, sqlite::SqlitePool};
+
+use omnius_core_base::clock::Clock;
+use omnius_core_migration::sqlite::{MigrationRequest, SqliteMigrator};
+use omnius_core_omnikit::generated::omni_hash::OmniHash;
+
+use crate::{
+    base::storage::timestamp::StoredTimestamp,
+    core::file::publisher::{
+        published_committed_file_record::{PublishedCommittedBlockRecord, PublishedCommittedFileRecord},
+        published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus},
+    },
+    prelude::*,
+};
+
+#[allow(unused)]
+pub struct FilePublisherRepo {
+    db: Arc<SqlitePool>,
+    clock: Arc<dyn Clock + Send + Sync>,
+}
+
+#[allow(unused)]
+impl FilePublisherRepo {
+    pub async fn new<P: AsRef<Path>>(state_dir: P, clock: Arc<dyn Clock + Send + Sync>) -> Result<Self> {
+        let path = state_dir.as_ref().join("sqlite.db");
+        let path = path.to_str().ok_or_else(|| Error::new(ErrorKind::UnexpectedError).with_message("Invalid path"))?;
+
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .synchronous(sqlx::sqlite::SqliteSynchronous::Full)
+            .busy_timeout(std::time::Duration::from_secs(10));
+
+        #[cfg(target_os = "macos")]
+        let options = options.pragma("fullfsync", "ON");
+
+        let db = Arc::new(SqlitePool::connect_with(options).await?);
+        Self::migrate(&db).await?;
+
+        Ok(Self { db, clock })
+    }
+
+    async fn migrate(db: &SqlitePool) -> Result<()> {
+        let requests = vec![MigrationRequest {
+            name: "2024-06-23_init".to_string(),
+            queries: r#"
+-- committed
+CREATE TABLE IF NOT EXISTS committed_files (
+    id TEXT NOT NULL,
+    root_hash TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    block_size INTEGER NOT NULL,
+    attrs TEXT,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (root_hash, file_name)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_index_id_for_committed_files ON committed_files (id);
+CREATE TABLE IF NOT EXISTS committed_blocks (
+    root_hash TEXT NOT NULL,
+    block_hash TEXT NOT NULL,
+    rank INTEGER NOT NULL,
+    `index` INTEGER NOT NULL,
+    PRIMARY KEY (root_hash, block_hash, rank, `index`)
+);
+CREATE INDEX IF NOT EXISTS index_root_hash_rank_index_for_committed_blocks ON committed_blocks (root_hash, rank ASC, `index` ASC);
+
+-- uncommitted
+CREATE TABLE IF NOT EXISTS uncommitted_files (
+    id TEXT NOT NULL PRIMARY KEY,
+    file_path TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    size INTEGER,
+    received_bytes INTEGER NOT NULL DEFAULT 0,
+    block_size INTEGER NOT NULL,
+    attrs TEXT,
+    source_owned INTEGER NOT NULL DEFAULT 0,
+    source_modified_at INTEGER,
+    priority INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    failed_reason TEXT,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_index_file_path_file_name_for_uncommitted_files ON uncommitted_files (file_path, file_name);
+CREATE TABLE IF NOT EXISTS uncommitted_blocks (
+    file_id TEXT NOT NULL,
+    block_hash TEXT NOT NULL,
+    rank INTEGER NOT NULL,
+    `index` INTEGER NOT NULL,
+    PRIMARY KEY (file_id, block_hash, rank, `index`)
+);
+CREATE INDEX IF NOT EXISTS index_file_id_rank_index_for_uncommitted_blocks ON uncommitted_blocks (file_id, rank ASC, `index` ASC);
+"#
+            .to_string(),
+        }];
+
+        SqliteMigrator::migrate(db, requests).await?;
+
+        Ok(())
+    }
+
+    pub async fn replace_failed_file(&self, old_id: &str, file: &PublishedUncommittedFileRecord) -> Result<bool> {
+        let mut tx = self.db.begin().await?;
+        let deleted = sqlx::query("DELETE FROM uncommitted_files WHERE id = ? AND status = 'Failed'")
+            .bind(old_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if deleted == 0 {
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM uncommitted_blocks WHERE file_id = ?").bind(old_id).execute(&mut *tx).await?;
+        let row = PublishedUncommittedFileRow::from(file)?;
+        sqlx::query(
+            r#"
+INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, block_size, attrs, source_owned, source_modified_at, priority, status, failed_reason, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"#,
+        )
+        .bind(row.id)
+        .bind(row.file_path)
+        .bind(row.file_name)
+        .bind(row.size)
+        .bind(row.received_bytes)
+        .bind(row.block_size)
+        .bind(row.attrs)
+        .bind(row.source_owned)
+        .bind(row.source_modified_at)
+        .bind(row.priority)
+        .bind(row.status)
+        .bind(row.failed_reason)
+        .bind(row.created_at)
+        .bind(row.updated_at)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    pub async fn get_block_references(&self) -> Result<(HashSet<String>, HashSet<String>)> {
+        let mut tx = self.db.begin().await?;
+        let roots: Vec<String> = sqlx::query_scalar("SELECT DISTINCT root_hash FROM committed_files").fetch_all(&mut *tx).await?;
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM uncommitted_files WHERE status IN ('Receiving', 'Pending', 'Processing')")
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok((roots.into_iter().collect(), ids.into_iter().collect()))
+    }
+
+    pub async fn recover(&self) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        sqlx::query("DELETE FROM uncommitted_blocks").execute(&mut *tx).await?;
+        sqlx::query("UPDATE uncommitted_files SET status = 'Pending', updated_at = ? WHERE status = 'Processing'")
+            .bind(StoredTimestamp::from(self.clock.now()))
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn reconcile_receiving(&self) -> Result<Vec<PublishedUncommittedFileRecord>> {
+        let files = self.get_uncommitted_files().await?;
+        let mut receiving = Vec::new();
+        for mut file in files {
+            if file.status != PublishedUncommittedFileRecordStatus::Receiving {
+                continue;
+            }
+            match tokio::fs::metadata(&file.file_path).await {
+                Ok(metadata) => {
+                    let length = i64::try_from(metadata.len()).unwrap_or(i64::MAX);
+                    let next = length.min(file.size.unwrap_or(length)).max(0);
+                    if next != file.received_bytes {
+                        sqlx::query("UPDATE uncommitted_files SET received_bytes = ?, updated_at = ? WHERE id = ? AND status = 'Receiving'")
+                            .bind(next)
+                            .bind(StoredTimestamp::from(self.clock.now()))
+                            .bind(&file.id)
+                            .execute(self.db.as_ref())
+                            .await?;
+                        file.received_bytes = next;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    sqlx::query("DELETE FROM uncommitted_files WHERE id = ? AND status = 'Receiving'")
+                        .bind(&file.id)
+                        .execute(self.db.as_ref())
+                        .await?;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            }
+            receiving.push(file);
+        }
+        Ok(receiving)
+    }
+
+    pub async fn remove_committed_file(&self, root_hash: &OmniHash, file_name: &str) -> Result<()> {
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("DELETE FROM committed_files WHERE root_hash = ? AND file_name = ?")
+            .bind(root_hash.to_string())
+            .bind(file_name)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM committed_blocks WHERE root_hash = ? AND NOT EXISTS (SELECT 1 FROM committed_files WHERE root_hash = ?)")
+            .bind(root_hash.to_string())
+            .bind(root_hash.to_string())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn contains_committed_file(&self, root_hash: &OmniHash) -> Result<bool> {
+        let (res,): (i64,) = sqlx::query_as(
+            r#"
+SELECT COUNT(1)
+    FROM committed_files
+    WHERE root_hash = ?
+    LIMIT 1
+"#,
+        )
+        .bind(root_hash.to_string())
+        .fetch_one(self.db.as_ref())
+        .await?;
+
+        Ok(res > 0)
+    }
+
+    pub async fn get_committed_files(&self) -> Result<Vec<PublishedCommittedFileRecord>> {
+        let res: Vec<PublishedCommittedFileRow> = sqlx::query_as(
+            r#"
+SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
+    FROM committed_files
+    ORDER BY created_at ASC
+"#,
+        )
+        .fetch_all(self.db.as_ref())
+        .await?;
+
+        let res: Vec<PublishedCommittedFileRecord> = res.into_iter().filter_map(|r| r.into().ok()).collect();
+        Ok(res)
+    }
+
+    pub async fn find_committed_file(&self, root_hash: &OmniHash, file_name: &str) -> Result<Option<PublishedCommittedFileRecord>> {
+        let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
+            r#"
+SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
+    FROM committed_files
+    WHERE root_hash = ? AND file_name = ?
+"#,
+        )
+        .bind(root_hash.to_string())
+        .bind(file_name)
+        .fetch_optional(self.db.as_ref())
+        .await?;
+
+        res.map(|r| r.into()).transpose()
+    }
+
+    pub async fn find_committed_file_by_id(&self, id: &str) -> Result<Option<PublishedCommittedFileRecord>> {
+        let res: Option<PublishedCommittedFileRow> = sqlx::query_as(
+            r#"
+SELECT id, root_hash, file_name, size, block_size, attrs, created_at, updated_at
+    FROM committed_files
+    WHERE id = ?
+"#,
+        )
+        .bind(id)
+        .fetch_optional(self.db.as_ref())
+        .await?;
+
+        res.map(|r| r.into()).transpose()
+    }
+
+    /// Which of the hashes belong to a committed file, in one query.
+    pub async fn contains_committed_blocks(&self, root_hash: &OmniHash, block_hashes: &[OmniHash]) -> Result<Vec<bool>> {
+        if block_hashes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut builder: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new("SELECT block_hash FROM committed_blocks WHERE root_hash = ");
+        builder.push_bind(root_hash.to_string());
+        builder.push(" AND block_hash IN (");
+        {
+            let mut separated = builder.separated(", ");
+            for block_hash in block_hashes {
+                separated.push_bind(block_hash.to_string());
+            }
+            separated.push_unseparated(")");
+        }
+        let rows: Vec<(String,)> = builder.build_query_as().fetch_all(self.db.as_ref()).await?;
+        let found: HashSet<String> = rows.into_iter().map(|(hash,)| hash).collect();
+        Ok(block_hashes.iter().map(|block_hash| found.contains(&block_hash.to_string())).collect())
+    }
+
+    async fn ensure_committed_file_available(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, file: &PublishedCommittedFileRecord) -> Result<()> {
+        let exists: Option<(i64,)> = sqlx::query_as(
+            r#"
+SELECT 1
+    FROM committed_files
+    WHERE (root_hash = ? AND file_name = ?) OR id = ?
+    LIMIT 1
+"#,
+        )
+        .bind(file.root_hash.to_string())
+        .bind(&file.file_name)
+        .bind(&file.id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if exists.is_some() {
+            return Err(Error::new(ErrorKind::AlreadyExists).with_message(DUPLICATE_COMMITTED_FILE_MESSAGE));
+        }
+        Ok(())
+    }
+
+    pub async fn commit_file_with_blocks(&self, file: &PublishedCommittedFileRecord, blocks: &[PublishedCommittedBlockRecord]) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+
+        Self::ensure_committed_file_available(&mut tx, file).await?;
+        let row = PublishedCommittedFileRow::from(file)?;
+        sqlx::query(
+            r#"
+INSERT INTO committed_files (id, root_hash, file_name, size, block_size, attrs, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+"#,
+        )
+        .bind(&row.id)
+        .bind(&row.root_hash)
+        .bind(&row.file_name)
+        .bind(row.size)
+        .bind(row.block_size)
+        .bind(&row.attrs)
+        .bind(row.created_at)
+        .bind(row.updated_at)
+        .execute(&mut *tx)
+        .await?;
+
+        const CHUNK_SIZE: i64 = 100;
+
+        for chunk in blocks.chunks(CHUNK_SIZE as usize) {
+            let mut query_builder: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
+                r#"
+INSERT INTO committed_blocks (root_hash, block_hash, rank, `index`)
+"#,
+            );
+
+            let rows: Vec<PublishedCommittedBlockRow> = chunk.iter().filter_map(|item| PublishedCommittedBlockRow::from(item).ok()).collect();
+
+            query_builder.push_values(rows, |mut b, row| {
+                b.push_bind(row.root_hash);
+                b.push_bind(row.block_hash);
+                b.push_bind(row.rank);
+                b.push_bind(row.index);
+            });
+            query_builder.push(" ON CONFLICT DO NOTHING");
+            query_builder.build().execute(&mut *tx).await?;
+        }
+
+        sqlx::query(
+            r#"
+DELETE FROM uncommitted_files
+    WHERE id = ?
+"#,
+        )
+        .bind(&file.id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+DELETE FROM uncommitted_blocks
+    WHERE file_id = ?
+"#,
+        )
+        .bind(&file.id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(())
+    }
+
+    pub async fn commit_file_without_blocks(&self, file: &PublishedCommittedFileRecord) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+
+        Self::ensure_committed_file_available(&mut tx, file).await?;
+        let row = PublishedCommittedFileRow::from(file)?;
+        sqlx::query(
+            r#"
+INSERT INTO committed_files (id, root_hash, file_name, size, block_size, attrs, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+"#,
+        )
+        .bind(&row.id)
+        .bind(&row.root_hash)
+        .bind(&row.file_name)
+        .bind(row.size)
+        .bind(row.block_size)
+        .bind(&row.attrs)
+        .bind(row.created_at)
+        .bind(row.updated_at)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+DELETE FROM uncommitted_files
+    WHERE id = ?
+"#,
+        )
+        .bind(&file.id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+DELETE FROM uncommitted_blocks
+    WHERE file_id = ?
+"#,
+        )
+        .bind(&file.id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(())
+    }
+
+    pub async fn contains_uncommitted_file(&self, id: &str) -> Result<bool> {
+        let (res,): (i64,) = sqlx::query_as(
+            r#"
+SELECT COUNT(1)
+    FROM uncommitted_files
+    WHERE id = ?
+    LIMIT 1
+"#,
+        )
+        .bind(id)
+        .fetch_one(self.db.as_ref())
+        .await?;
+
+        Ok(res > 0)
+    }
+
+    pub async fn get_uncommitted_files(&self) -> Result<Vec<PublishedUncommittedFileRecord>> {
+        let res: Vec<PublishedUncommittedFileRow> = sqlx::query_as(
+            r#"
+SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source_owned, source_modified_at, priority, status, failed_reason, created_at, updated_at
+    FROM uncommitted_files
+"#,
+        )
+        .fetch_all(self.db.as_ref())
+        .await?;
+
+        let res: Vec<PublishedUncommittedFileRecord> = res.into_iter().filter_map(|r| r.into().ok()).collect();
+        Ok(res)
+    }
+
+    pub async fn find_uncommitted_file_by_encoding_next(&self) -> Result<Option<PublishedUncommittedFileRecord>> {
+        let res: Option<PublishedUncommittedFileRow> = sqlx::query_as(
+            r#"
+SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source_owned, source_modified_at, priority, status, failed_reason, created_at, updated_at
+    FROM uncommitted_files
+    WHERE status = 'Pending'
+    ORDER BY priority ASC, created_at ASC
+    LIMIT 1
+"#,
+        )
+        .fetch_optional(self.db.as_ref())
+        .await?;
+
+        res.map(|r| r.into()).transpose()
+    }
+
+    pub async fn find_uncommitted_file_by_id(&self, id: &str) -> Result<Option<PublishedUncommittedFileRecord>> {
+        let res: Option<PublishedUncommittedFileRow> = sqlx::query_as(
+            r#"
+SELECT id, file_path, file_name, size, received_bytes, block_size, attrs, source_owned, source_modified_at, priority, status, failed_reason, created_at, updated_at
+    FROM uncommitted_files
+    WHERE id = ?
+"#,
+        )
+        .bind(id)
+        .fetch_optional(self.db.as_ref())
+        .await?;
+
+        res.map(|r| r.into()).transpose()
+    }
+
+    pub async fn insert_uncommitted_file(&self, item: &PublishedUncommittedFileRecord) -> Result<()> {
+        let row = PublishedUncommittedFileRow::from(item)?;
+        sqlx::query(
+            r#"
+INSERT INTO uncommitted_files (id, file_path, file_name, size, received_bytes, block_size, attrs, source_owned, source_modified_at, priority, status, failed_reason, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"#,
+        )
+        .bind(row.id)
+        .bind(row.file_path)
+        .bind(row.file_name)
+        .bind(row.size)
+        .bind(row.received_bytes)
+        .bind(row.block_size)
+        .bind(row.attrs)
+        .bind(row.source_owned)
+        .bind(row.source_modified_at)
+        .bind(row.priority)
+        .bind(row.status)
+        .bind(row.failed_reason)
+        .bind(row.created_at)
+        .bind(row.updated_at)
+        .execute(self.db.as_ref())
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn update_uncommitted_file_status(&self, id: &str, expected: &PublishedUncommittedFileRecordStatus, status: &PublishedUncommittedFileRecordStatus) -> Result<bool> {
+        let changed = sqlx::query(
+            r#"
+UPDATE uncommitted_files
+    SET status = ?, updated_at = ?
+    WHERE id = ? AND status = ?
+"#,
+        )
+        .bind(status)
+        .bind(StoredTimestamp::from(self.clock.now()))
+        .bind(id)
+        .bind(expected)
+        .execute(self.db.as_ref())
+        .await?
+        .rows_affected()
+            != 0;
+
+        Ok(changed)
+    }
+
+    pub async fn update_uncommitted_file_as_failed(&self, id: &str, reason: &str) -> Result<()> {
+        sqlx::query(
+            r#"
+UPDATE uncommitted_files
+    SET status = ?, failed_reason = ?, updated_at = ?
+    WHERE id = ? AND status = 'Processing'
+"#,
+        )
+        .bind(PublishedUncommittedFileRecordStatus::Failed)
+        .bind(reason)
+        .bind(StoredTimestamp::from(self.clock.now()))
+        .bind(id)
+        .execute(self.db.as_ref())
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn delete_uncommitted_file(&self, id: &str) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+
+        sqlx::query(
+            r#"
+DELETE FROM uncommitted_files
+    WHERE id = ?
+"#,
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+DELETE FROM uncommitted_blocks
+    WHERE file_id = ?
+"#,
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(())
+    }
+
+    pub async fn update_received_bytes(&self, id: &str, expected: i64, next: i64) -> Result<bool> {
+        let changed = sqlx::query(
+            r#"
+UPDATE uncommitted_files
+    SET received_bytes = ?, updated_at = ?
+    WHERE id = ? AND status = 'Receiving' AND received_bytes = ?
+"#,
+        )
+        .bind(next)
+        .bind(StoredTimestamp::from(self.clock.now()))
+        .bind(id)
+        .bind(expected)
+        .execute(self.db.as_ref())
+        .await?
+        .rows_affected()
+            != 0;
+        Ok(changed)
+    }
+
+    pub async fn complete_receiving(&self, id: &str) -> Result<bool> {
+        let changed = sqlx::query(
+            r#"
+UPDATE uncommitted_files
+    SET status = 'Pending', updated_at = ?
+    WHERE id = ? AND status = 'Receiving' AND size IS NOT NULL AND received_bytes >= size
+"#,
+        )
+        .bind(StoredTimestamp::from(self.clock.now()))
+        .bind(id)
+        .execute(self.db.as_ref())
+        .await?
+        .rows_affected()
+            != 0;
+        Ok(changed)
+    }
+
+    pub async fn mark_canceled(&self, id: &str) -> Result<bool> {
+        let changed = sqlx::query(
+            r#"
+UPDATE uncommitted_files
+    SET status = 'Canceled', updated_at = ?
+    WHERE id = ? AND status IN ('Receiving', 'Pending', 'Processing')
+"#,
+        )
+        .bind(StoredTimestamp::from(self.clock.now()))
+        .bind(id)
+        .execute(self.db.as_ref())
+        .await?
+        .rows_affected()
+            != 0;
+        Ok(changed)
+    }
+
+    pub async fn find_uncommitted_blocks_by_file_id(&self, file_id: &str) -> Result<Vec<PublishedUncommittedBlockRecord>> {
+        let res: Vec<PublishedUncommittedBlockRow> = sqlx::query_as(
+            r#"
+SELECT file_id, block_hash, rank, `index`
+    FROM uncommitted_blocks
+    WHERE file_id = ?
+"#,
+        )
+        .bind(file_id)
+        .fetch_all(self.db.as_ref())
+        .await?;
+
+        let res: Vec<PublishedUncommittedBlockRecord> = res.into_iter().filter_map(|r| r.into().ok()).collect();
+        Ok(res)
+    }
+
+    pub async fn insert_or_ignore_uncommitted_block(&self, item: &PublishedUncommittedBlockRecord) -> Result<()> {
+        let row = PublishedUncommittedBlockRow::from(item)?;
+        sqlx::query(
+            r#"
+INSERT INTO uncommitted_blocks (file_id, block_hash, rank, `index`)
+    VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING
+"#,
+        )
+        .bind(row.file_id.to_string())
+        .bind(row.block_hash.to_string())
+        .bind(row.rank)
+        .bind(row.index)
+        .execute(self.db.as_ref())
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn delete_uncommitted_blocks(&self, blocks: &[PublishedUncommittedBlockRecord]) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+
+        let rows: Vec<PublishedUncommittedBlockRow> = blocks.iter().filter_map(|b| PublishedUncommittedBlockRow::from(b).ok()).collect();
+
+        for r in rows {
+            sqlx::query(
+                r#"
+DELETE FROM uncommitted_blocks
+    WHERE file_id = ? AND block_hash = ? AND rank = ? AND `index` = ?
+"#,
+            )
+            .bind(r.file_id)
+            .bind(r.block_hash)
+            .bind(r.rank)
+            .bind(r.index)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+
+        Ok(())
+    }
+}
+
+pub(super) const DUPLICATE_COMMITTED_FILE_MESSAGE: &str = "a committed file with the same root hash and file name already exists";
+
+#[derive(sqlx::FromRow)]
+struct PublishedCommittedFileRow {
+    id: String,
+    root_hash: String,
+    file_name: String,
+    size: i64,
+    block_size: u32,
+    attrs: Option<String>,
+    created_at: StoredTimestamp,
+    updated_at: StoredTimestamp,
+}
+
+impl PublishedCommittedFileRow {
+    pub fn into(self) -> Result<PublishedCommittedFileRecord> {
+        Ok(PublishedCommittedFileRecord {
+            id: self.id,
+            root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
+            file_name: self.file_name,
+            size: self.size,
+            block_size: self.block_size,
+            attrs: self.attrs,
+            created_at: self.created_at.into(),
+            updated_at: self.updated_at.into(),
+        })
+    }
+
+    #[allow(unused)]
+    pub fn from(item: &PublishedCommittedFileRecord) -> Result<Self> {
+        Ok(Self {
+            id: item.id.to_string(),
+            root_hash: item.root_hash.to_string(),
+            file_name: item.file_name.to_string(),
+            size: item.size,
+            block_size: item.block_size,
+            attrs: item.attrs.as_ref().map(|n| n.to_string()),
+            created_at: StoredTimestamp::from(item.created_at),
+            updated_at: StoredTimestamp::from(item.updated_at),
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+pub struct PublishedCommittedBlockRow {
+    pub root_hash: String,
+    pub block_hash: String,
+    pub rank: u32,
+    pub index: u32,
+}
+
+impl PublishedCommittedBlockRow {
+    #[allow(unused)]
+    pub fn into(self) -> Result<PublishedCommittedBlockRecord> {
+        Ok(PublishedCommittedBlockRecord {
+            root_hash: OmniHash::from_str(self.root_hash.as_str()).unwrap(),
+            block_hash: OmniHash::from_str(self.block_hash.as_str()).unwrap(),
+            rank: self.rank,
+            index: self.index,
+        })
+    }
+
+    #[allow(unused)]
+    pub fn from(item: &PublishedCommittedBlockRecord) -> Result<Self> {
+        Ok(Self {
+            root_hash: item.root_hash.to_string(),
+            block_hash: item.block_hash.to_string(),
+            rank: item.rank,
+            index: item.index,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PublishedUncommittedFileRow {
+    pub id: String,
+    pub file_path: String,
+    pub file_name: String,
+    pub size: Option<i64>,
+    pub received_bytes: i64,
+    pub block_size: u32,
+    pub attrs: Option<String>,
+    pub source_owned: bool,
+    pub source_modified_at: Option<i64>,
+    pub priority: i64,
+    pub status: PublishedUncommittedFileRecordStatus,
+    pub failed_reason: Option<String>,
+    pub created_at: StoredTimestamp,
+    pub updated_at: StoredTimestamp,
+}
+
+impl PublishedUncommittedFileRow {
+    pub fn into(self) -> Result<PublishedUncommittedFileRecord> {
+        Ok(PublishedUncommittedFileRecord {
+            id: self.id,
+            file_path: self.file_path,
+            file_name: self.file_name,
+            size: self.size,
+            received_bytes: self.received_bytes,
+            block_size: self.block_size,
+            attrs: self.attrs,
+            source_owned: self.source_owned,
+            source_modified_at: self.source_modified_at,
+            priority: self.priority,
+            status: self.status,
+            failed_reason: self.failed_reason,
+            created_at: self.created_at.into(),
+            updated_at: self.updated_at.into(),
+        })
+    }
+
+    #[allow(unused)]
+    pub fn from(item: &PublishedUncommittedFileRecord) -> Result<Self> {
+        Ok(Self {
+            id: item.id.to_string(),
+            file_path: item.file_path.to_string(),
+            file_name: item.file_name.to_string(),
+            size: item.size,
+            received_bytes: item.received_bytes,
+            block_size: item.block_size,
+            attrs: item.attrs.as_ref().map(|n| n.to_string()),
+            source_owned: item.source_owned,
+            source_modified_at: item.source_modified_at,
+            priority: item.priority,
+            status: item.status.clone(),
+            failed_reason: item.failed_reason.as_ref().map(|n| n.to_string()),
+            created_at: StoredTimestamp::from(item.created_at),
+            updated_at: StoredTimestamp::from(item.updated_at),
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+pub struct PublishedUncommittedBlockRow {
+    pub file_id: String,
+    pub block_hash: String,
+    pub rank: u32,
+    pub index: u32,
+}
+
+impl PublishedUncommittedBlockRow {
+    pub fn into(self) -> Result<PublishedUncommittedBlockRecord> {
+        Ok(PublishedUncommittedBlockRecord {
+            file_id: self.file_id,
+            block_hash: OmniHash::from_str(self.block_hash.as_str()).unwrap(),
+            rank: self.rank,
+            index: self.index,
+        })
+    }
+
+    #[allow(unused)]
+    pub fn from(item: &PublishedUncommittedBlockRecord) -> Result<Self> {
+        Ok(Self {
+            file_id: item.file_id.to_string(),
+            block_hash: item.block_hash.to_string(),
+            rank: item.rank,
+            index: item.index,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use jiff::Timestamp;
+    use testresult::TestResult;
+
+    use omnius_core_base::clock::{Clock, FakeClockUtc};
+    use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
+
+    use crate::core::file::publisher::published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus};
+
+    use super::FilePublisherRepo;
+
+    #[tokio::test]
+    async fn failed_replacement_is_atomic_and_requires_failed_status() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (repo, now) = create_repo(dir.path()).await?;
+        repo.insert_uncommitted_file(&uncommitted_file("old", "a", now)).await?;
+        let replacement = uncommitted_file("new", "a", now);
+        assert!(!repo.replace_failed_file("old", &replacement).await?);
+        assert!(repo.contains_uncommitted_file("old").await?);
+        assert!(!repo.contains_uncommitted_file("new").await?);
+        repo.update_uncommitted_file_status("old", &PublishedUncommittedFileRecordStatus::Pending, &PublishedUncommittedFileRecordStatus::Processing)
+            .await?;
+        repo.update_uncommitted_file_as_failed("old", "failure").await?;
+        let block = PublishedUncommittedBlockRecord {
+            file_id: "old".to_string(),
+            block_hash: hash(b"block"),
+            rank: 0,
+            index: 0,
+        };
+        repo.insert_or_ignore_uncommitted_block(&block).await?;
+        repo.insert_uncommitted_file(&uncommitted_file("new", "b", now)).await?;
+        assert!(repo.replace_failed_file("old", &replacement).await.is_err());
+        assert!(repo.contains_uncommitted_file("old").await?);
+        assert_eq!(repo.find_uncommitted_blocks_by_file_id("old").await?.len(), 1);
+        repo.delete_uncommitted_file("new").await?;
+        assert!(repo.replace_failed_file("old", &replacement).await?);
+        assert!(!repo.contains_uncommitted_file("old").await?);
+        assert!(repo.find_uncommitted_blocks_by_file_id("old").await?.is_empty());
+        assert!(repo.find_uncommitted_file_by_id("new").await?.unwrap().status == PublishedUncommittedFileRecordStatus::Pending);
+        Ok(())
+    }
+
+    // Data loss: without these settings a power failure can lose a committed row.
+    #[tokio::test]
+    async fn connections_use_durable_pragmas() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (repo, _) = create_repo(dir.path()).await?;
+        // Held at the same time, so the pool opens new connections as well.
+        let mut connections = Vec::new();
+        for _ in 0..3 {
+            connections.push(repo.db.acquire().await?);
+        }
+        for connection in &mut connections {
+            let mode: String = sqlx::query_scalar("PRAGMA journal_mode").fetch_one(&mut **connection).await?;
+            let synchronous: i64 = sqlx::query_scalar("PRAGMA synchronous").fetch_one(&mut **connection).await?;
+            assert_eq!(mode, "wal");
+            assert_eq!(synchronous, 2);
+            #[cfg(target_os = "macos")]
+            {
+                let fullfsync: i64 = sqlx::query_scalar("PRAGMA fullfsync").fetch_one(&mut **connection).await?;
+                assert_eq!(fullfsync, 1);
+            }
+        }
+        Ok(())
+    }
+
+    async fn create_repo(dir: &std::path::Path) -> TestResult<(FilePublisherRepo, Timestamp)> {
+        let clock = Arc::new(FakeClockUtc::new("2000-01-01T00:00:00Z".parse::<Timestamp>()?));
+        let now = clock.now();
+        Ok((FilePublisherRepo::new(dir, clock).await?, now))
+    }
+
+    fn uncommitted_file(id: &str, file_name: &str, now: Timestamp) -> PublishedUncommittedFileRecord {
+        PublishedUncommittedFileRecord {
+            id: id.to_string(),
+            file_path: format!("/tmp/{file_name}"),
+            file_name: file_name.to_string(),
+            size: None,
+            received_bytes: 0,
+            block_size: 1024,
+            attrs: Some("attrs".to_string()),
+            source_owned: false,
+            source_modified_at: None,
+            priority: 0,
+            status: PublishedUncommittedFileRecordStatus::Pending,
+            failed_reason: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn hash(value: &[u8]) -> OmniHash {
+        OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, value)
+    }
+}

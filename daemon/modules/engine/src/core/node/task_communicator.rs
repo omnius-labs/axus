@@ -1,0 +1,726 @@
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use async_trait::async_trait;
+use enumflags2::make_bitflags;
+use parking_lot::Mutex;
+use tokio::{
+    select,
+    sync::{Mutex as TokioMutex, mpsc},
+    time::{Instant, timeout_at},
+};
+use tracing::{debug, info, warn};
+
+use omnius_core_base::{clock::Clock, sleeper::Sleeper};
+
+use crate::{
+    base::{
+        connection::stream::packet::{FramedRecvExt as _, FramedSendExt as _},
+        lifecycle::{Shutdown, task_group::TaskGroup},
+    },
+    core::session::{
+        connector::SessionConnector,
+        model::{Session, SessionHandshakeType, SessionType},
+    },
+    model::{AssetKey, NodeProfile},
+    prelude::*,
+    protocol::node::NodeMessageCodec,
+};
+
+use super::{
+    announce_budget::AnnounceLocationsBudget,
+    location_cache::LocationCache,
+    lookup_registry::{LookupAnswer, LookupRegistry},
+    message::{AnnounceLocation, NodeFinderVersion, NodeMessage},
+    node_finder::NodeFinderOption,
+    node_finder_repo::NodeFinderRepo,
+    routing_table::RoutingTable,
+    session_registry::{Registration, SessionRegistry},
+    session_status::SessionStatus,
+};
+
+pub struct TaskCommunicator {
+    my_node_profile: Arc<Mutex<NodeProfile>>,
+    sessions: Arc<SessionRegistry>,
+    session_connector: Arc<SessionConnector>,
+    node_profile_repo: Arc<NodeFinderRepo>,
+    location_cache: Arc<Mutex<LocationCache>>,
+    lookup_registry: Arc<LookupRegistry>,
+    session_receiver: Arc<TokioMutex<mpsc::Receiver<SessionStatus>>>,
+    clock: Arc<dyn Clock + Send + Sync>,
+    sleeper: Arc<dyn Sleeper + Send + Sync>,
+    option: NodeFinderOption,
+    tasks: TaskGroup,
+}
+
+#[async_trait]
+impl Shutdown for TaskCommunicator {
+    async fn shutdown(&self) {
+        self.tasks.shutdown().await;
+    }
+}
+
+impl TaskCommunicator {
+    /// The nodes one advertisement is relayed to, and the nodes one lookup asks at a time.
+    pub const FAN_OUT: usize = 3;
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn new(
+        my_node_profile: Arc<Mutex<NodeProfile>>,
+        sessions: Arc<SessionRegistry>,
+        session_connector: Arc<SessionConnector>,
+        node_profile_repo: Arc<NodeFinderRepo>,
+        location_cache: Arc<Mutex<LocationCache>>,
+        lookup_registry: Arc<LookupRegistry>,
+        session_receiver: Arc<TokioMutex<mpsc::Receiver<SessionStatus>>>,
+        clock: Arc<dyn Clock + Send + Sync>,
+        sleeper: Arc<dyn Sleeper + Send + Sync>,
+        option: NodeFinderOption,
+    ) -> Result<Arc<Self>> {
+        let v = Arc::new(Self {
+            my_node_profile,
+            sessions,
+            session_connector,
+            node_profile_repo,
+            location_cache,
+            lookup_registry,
+            session_receiver,
+            clock,
+            sleeper,
+            option,
+            tasks: TaskGroup::new(),
+        });
+
+        v.clone().start().await?;
+
+        Ok(v)
+    }
+
+    async fn start(self: Arc<Self>) -> Result<()> {
+        let this = self.clone();
+        if !self.tasks.spawn(async move {
+            let token = this.tasks.token();
+            while !token.is_cancelled() {
+                let status = select! {
+                    status = async { this.session_receiver.lock().await.recv().await } => status,
+                    _ = token.cancelled() => break,
+                };
+                let Some(status) = status else {
+                    // The accept channel is closed for good; a missing reception is not recoverable.
+                    break;
+                };
+                let communicator = this.clone();
+                if !this.tasks.spawn(async move {
+                    let res = communicator.communicate(status).await;
+                    if let Err(e) = res {
+                        warn!(error_message = e.to_string(), "communicate failed");
+                    }
+                }) {
+                    break;
+                }
+            }
+        }) {
+            return Err(Error::new(ErrorKind::UnexpectedError).with_message("failed to start the communicate task"));
+        }
+
+        Ok(())
+    }
+
+    async fn communicate(self: Arc<Self>, status: SessionStatus) -> Result<()> {
+        // 確立後の後始末は supervisor が持つので、ここでは相手が閉じるまで待つ
+        let status = self.establish(status).await?;
+        status.cancellation_token.cancelled().await;
+
+        Ok(())
+    }
+
+    /// Dials a node and registers the established Session.
+    ///
+    /// The lookup uses this when the closest node it needs is not connected; the Session then behaves like one the connector dialed.
+    pub async fn connect(self: &Arc<Self>, node_profile: &NodeProfile) -> Result<Arc<SessionStatus>> {
+        // 上限は Connected の数で数える。connector と同じ規則なので、lookup も同じ枠を共有する
+        if self.sessions.count_by_handshake_type(&SessionHandshakeType::Connected).await >= self.option.max_connected_session_count {
+            return Err(Error::new(ErrorKind::NotConnected).with_message("the connected Session limit is reached"));
+        }
+
+        let mut last_error = None;
+        for addr in node_profile.addrs() {
+            let Ok(session) = self.session_connector.connect(addr, &SessionType::NodeFinder).await else {
+                continue;
+            };
+            // 公開済みの addr は古くなり得るため、別の node が応答した接続は採用しない
+            if !session.is_signed_by(node_profile) {
+                warn!(address = addr.to_string(), "the peer's key does not match the node profile");
+                continue;
+            }
+            match self.establish(SessionStatus::new(session)).await {
+                Ok(status) => return Ok(status),
+                // 既に同じ相手と繋がっているなら、その Session を使う
+                Err(e) if e.kind() == &ErrorKind::AlreadyExists => {
+                    if let Some((_, status)) = self.sessions.statuses().await.into_iter().find(|(id, _)| id == node_profile.id()) {
+                        return Ok(status);
+                    }
+                    last_error = Some(e);
+                }
+                // 1 つの addr で handshake が失敗しても、残りの addr は試す
+                Err(e) => last_error = Some(e),
+            }
+        }
+
+        self.node_profile_repo.mark_unreachable(node_profile.id()).await?;
+
+        Err(last_error.unwrap_or_else(|| Error::new(ErrorKind::NotConnected).with_message("no address of the node accepted a connection")))
+    }
+
+    /// Finishes the handshake, registers the Session, and starts its writer, reader, and cleanup.
+    async fn establish(self: &Arc<Self>, status: SessionStatus) -> Result<Arc<SessionStatus>> {
+        let my_node_profile = self.my_node_profile.lock().clone();
+        // 登録前なので、cancel されたら後始末なしで終える
+        let token = self.tasks.token();
+        let other_node_profile = select! {
+            res = Self::handshake(&status.session, &my_node_profile, self.option.intervals.receive_timeout()) => res?,
+            _ = token.cancelled() => return Err(Error::new(ErrorKind::NotConnected).with_message("shutdown")),
+        };
+
+        let other_node_profile_uri = other_node_profile.to_uri()?;
+        // handshake まで終えた相手だけが到達可能。profile を保存してから到達時刻を記録する
+        self.node_profile_repo.insert_or_update_node_profiles(&[&other_node_profile]).await?;
+        self.node_profile_repo.mark_reachable(other_node_profile.id()).await?;
+        *status.node_profile.lock() = Some(other_node_profile.clone());
+        let other_node_id = other_node_profile.id().to_vec();
+
+        let status = Arc::new(status);
+
+        match self.sessions.register(my_node_profile.id(), other_node_profile.id(), &status).await {
+            Registration::Added => {}
+            Registration::Replaced => info!(node_profile = other_node_profile_uri, "Session replaced"),
+            Registration::Rejected => return Err(Error::new(ErrorKind::AlreadyExists).with_message("Session already exists")),
+        }
+
+        info!(node_profile = other_node_profile_uri, "Session established");
+
+        let spawned_send = self.tasks.spawn({
+            let this = self.clone();
+            let status = status.clone();
+            async move {
+                this.send(status).await;
+            }
+        });
+        let spawned_receive = self.tasks.spawn({
+            let this = self.clone();
+            let status = status.clone();
+            let other_node_id = other_node_id.clone();
+            async move {
+                this.receive(status, other_node_id).await;
+            }
+        });
+        let spawned_supervise = self.tasks.spawn({
+            let this = self.clone();
+            let status = status.clone();
+            let other_node_id = other_node_id.clone();
+            async move {
+                this.supervise(status, other_node_id).await;
+            }
+        });
+        if !(spawned_send && spawned_receive && spawned_supervise) {
+            status.cancellation_token.cancel();
+            self.sessions.unregister(&other_node_id, &status).await;
+            return Err(Error::new(ErrorKind::NotConnected).with_message("shutdown"));
+        }
+
+        Ok(status)
+    }
+
+    /// Removes the Session once its writer or reader ends.
+    async fn supervise(self: Arc<Self>, status: Arc<SessionStatus>, other_node_id: Vec<u8>) {
+        let token = self.tasks.token();
+        select! {
+            _ = status.cancellation_token.cancelled() => {}
+            _ = token.cancelled() => status.cancellation_token.cancel(),
+        }
+        self.sessions.unregister(&other_node_id, &status).await;
+        info!("Session closed");
+    }
+
+    pub async fn handshake(session: &Session, node_profile: &NodeProfile, receive_timeout: Duration) -> Result<NodeProfile> {
+        session.stream.set_receive_idle_timeout(receive_timeout).await;
+        let send_hello_message = NodeMessage::Hello {
+            version: make_bitflags!(NodeFinderVersion::V1),
+        };
+        let received_hello_message = Self::exchange_message(session, &send_hello_message).await?;
+
+        let NodeMessage::Hello { version } = received_hello_message else {
+            return Err(Error::new(ErrorKind::InvalidFormat).with_message("expected the Hello message"));
+        };
+        let version = make_bitflags!(NodeFinderVersion::V1) & version;
+
+        if version.contains(NodeFinderVersion::V1) {
+            let send_profile_message = NodeMessage::Profile {
+                node_profile: node_profile.clone(),
+            };
+            let received_profile_message = Self::exchange_message(session, &send_profile_message).await?;
+            let NodeMessage::Profile { node_profile: received } = received_profile_message else {
+                return Err(Error::new(ErrorKind::InvalidFormat).with_message("expected the Profile message"));
+            };
+
+            if received.id() == node_profile.id() {
+                return Err(Error::new(ErrorKind::Reject).with_message("connected to self"));
+            }
+
+            // node ID は公開鍵から導出するため、Session で署名を確かめた鍵と一致すれば ID も相手のものと確定する
+            if received.public_key() != session.cert.public_key.as_slice() {
+                return Err(Error::new(ErrorKind::Reject).with_message("node profile does not match the session certificate"));
+            }
+
+            Ok(received)
+        } else {
+            Err(Error::new(ErrorKind::UnsupportedType).with_message(format!("invalid version: {}", version.bits())))
+        }
+    }
+
+    async fn exchange_message(session: &Session, message: &NodeMessage) -> Result<NodeMessage> {
+        session.stream.sender.lock().await.send_message_with::<NodeMessageCodec>(message).await?;
+        session.stream.receiver.lock().await.recv_message_with::<NodeMessageCodec>().await
+    }
+
+    async fn send(self: Arc<Self>, status: Arc<SessionStatus>) {
+        let token = self.tasks.token();
+        let mut outbox = status.take_outbox_receiver().await.expect("the writer owns the outbox");
+        let f = async {
+            loop {
+                // 送るものが無い周期は Status で生存を知らせる
+                let message = select! {
+                    message = outbox.recv() => match message {
+                        Some(message) => message,
+                        None => return Ok::<(), Error>(()),
+                    },
+                    _ = self.sleeper.sleep(self.option.intervals.communicate) => NodeMessage::Status,
+                };
+                status.session.stream.sender.lock().await.send_message_with::<NodeMessageCodec>(&message).await?;
+            }
+        };
+        if let Err(e) = select! {
+            res = f => res,
+            _ = token.cancelled() => Ok(()),
+            _ = status.cancellation_token.cancelled() => Ok(()),
+        } {
+            warn!(error_message = e.to_string(), "send failed");
+        }
+        status.cancellation_token.cancel();
+    }
+
+    async fn receive(self: Arc<Self>, status: Arc<SessionStatus>, peer_id: Vec<u8>) {
+        let token = self.tasks.token();
+        let f = async {
+            let communicate = self.option.intervals.communicate;
+            let receive_timeout = self.option.intervals.receive_timeout();
+            loop {
+                let res = async {
+                    let message = status.session.stream.receiver.lock().await.recv_message_with::<NodeMessageCodec>().await?;
+                    // 受信した時点を基準にし、保存処理にかかった時間で期限を延ばさない
+                    let received_at = Instant::now();
+                    let wrote = timeout_at(received_at + receive_timeout, self.dispatch(&status, &peer_id, message))
+                        .await
+                        .map_err(|e| Error::from_error(e, ErrorKind::NetworkError).with_message("NodeFinder receive timed out"))??;
+                    // 周期より速く送る相手に保存処理を繰り返させない。書き込まない Status と lookup は待たせない
+                    if wrote {
+                        self.sleeper.sleep(communicate.saturating_sub(received_at.elapsed())).await;
+                    }
+                    Ok::<(), Error>(())
+                }
+                .await;
+                if let Err(e) = res {
+                    warn!(error_message = e.to_string(), "receive failed");
+                    return;
+                }
+            }
+        };
+        select! {
+            _ = f => {}
+            _ = token.cancelled() => {}
+            _ = status.cancellation_token.cancelled() => {}
+        }
+        status.cancellation_token.cancel();
+    }
+
+    /// Returns whether the message wrote to the store or the cache, which decides whether the cycle wait applies.
+    async fn dispatch(&self, status: &Arc<SessionStatus>, peer_id: &[u8], message: NodeMessage) -> Result<bool> {
+        let mut wrote = false;
+        match message {
+            NodeMessage::Status => {}
+            NodeMessage::AnnounceProfiles { node_profiles } => {
+                let now = self.clock.now();
+                let node_profiles: Vec<&NodeProfile> = node_profiles
+                    .iter()
+                    .filter(|profile| profile.is_updated_within_skew(now))
+                    .map(|profile| profile.as_ref())
+                    .collect();
+                self.node_profile_repo.insert_or_update_node_profiles(&node_profiles).await?;
+                wrote = true;
+            }
+            NodeMessage::AnnounceLocations { locations } => {
+                // 空の広告は何も書かないので、周期待ちの対象にしない
+                wrote = !locations.is_empty();
+                let mut relayed: HashMap<Arc<AssetKey>, AnnounceLocation> = HashMap::new();
+                {
+                    let mut location_cache = self.location_cache.lock();
+                    for (asset_key, location) in locations {
+                        location_cache.insert(asset_key.clone(), location.node_profiles.iter().cloned());
+                        // A hop of zero ends the advertisement; otherwise relay it once to the nodes closest to the key.
+                        if location.hops > 0 {
+                            relayed.insert(
+                                asset_key,
+                                AnnounceLocation {
+                                    hops: location.hops - 1,
+                                    node_profiles: location.node_profiles,
+                                },
+                            );
+                        }
+                    }
+                }
+                self.relay_locations(relayed, peer_id).await;
+            }
+            NodeMessage::LookupRequest { lookup_id, asset_key } => {
+                let locations = self.location_cache.lock().get(&asset_key).to_vec();
+                let closer_nodes = self.closest_nodes(&asset_key).await?;
+                if let Err(e) = status
+                    .outbox
+                    .send(NodeMessage::LookupResponse {
+                        lookup_id,
+                        locations,
+                        closer_nodes,
+                    })
+                    .await
+                {
+                    debug!(error_message = e.to_string(), "dropped a lookup answer because the outbox is closed");
+                }
+            }
+            NodeMessage::LookupResponse {
+                lookup_id,
+                locations,
+                closer_nodes,
+            } => {
+                let answer = LookupAnswer { locations, closer_nodes };
+                self.lookup_registry.complete(peer_id, lookup_id, answer).await;
+            }
+            NodeMessage::Hello { .. } | NodeMessage::Profile { .. } => {
+                return Err(Error::new(ErrorKind::InvalidFormat).with_message("unexpected handshake message"));
+            }
+        }
+
+        Ok(wrote)
+    }
+
+    /// The known nodes closest to an AssetKey, which the answer tells the asker so the lookup can move toward the key.
+    pub async fn closest_nodes(&self, asset_key: &AssetKey) -> Result<Vec<Arc<NodeProfile>>> {
+        let known = self.node_profile_repo.fetch_node_profiles().await?;
+        let my_node_profile = self.my_node_profile.lock().clone();
+        Ok(RoutingTable::closest(
+            my_node_profile.id(),
+            &asset_key.hash.value,
+            &known,
+            NodeMessage::MAX_CLOSER_NODES,
+            my_node_profile.id(),
+        ))
+    }
+
+    /// Relays an advertisement to the connected nodes closest to the AssetKey, never back to the sender.
+    pub async fn relay_locations(&self, locations: HashMap<Arc<AssetKey>, AnnounceLocation>, from: &[u8]) {
+        if locations.is_empty() {
+            return;
+        }
+
+        let statuses = self.sessions.statuses().await;
+        // 送信元を除いてから近い順に選ぶ。選んでから除くと、送信元が近傍に入った分だけ配信先が減る
+        let ids: Vec<&[u8]> = statuses.iter().map(|(id, _)| id.as_slice()).filter(|id| *id != from).collect();
+        let my_node_profile = self.my_node_profile.lock().clone();
+
+        let mut per_session: HashMap<Vec<u8>, HashMap<Arc<AssetKey>, AnnounceLocation>> = HashMap::new();
+        for (asset_key, location) in locations {
+            for id in RoutingTable::closest_ids(my_node_profile.id(), &asset_key.hash.value, &ids, Self::FAN_OUT) {
+                per_session.entry(id.to_vec()).or_default().insert(asset_key.clone(), location.clone());
+            }
+        }
+
+        for (id, locations) in per_session {
+            if let Some((_, status)) = statuses.iter().find(|(session_id, _)| session_id == &id) {
+                let locations = AnnounceLocationsBudget::select(locations);
+                if let Err(e) = status.outbox.send(NodeMessage::AnnounceLocations { locations }).await {
+                    debug!(error_message = e.to_string(), "dropped an advertisement because the outbox is closed");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use jiff::Timestamp;
+    use rand::SeedableRng as _;
+    use testresult::TestResult;
+    use tokio::sync::Mutex as TokioMutex;
+
+    use omnius_core_base::{clock::ClockUtc, sleeper::SleeperImpl};
+    use omnius_core_omnikit::generated::omni_sign::{OmniSignType, OmniSigner};
+    use omnius_core_omnikit::model::omni_addr::OmniAddr;
+
+    use crate::{
+        base::connection::stream::framed::FramedStream,
+        core::{
+            node::{message::MAX_HOPS, node_finder::NodeFinderIntervals},
+            session::model::{Session, SessionHandshakeType, SessionType},
+        },
+        model::{AssetKey, NodeProfile},
+        protocol::node::MAX_FRAME_LENGTH,
+        test_support::{TEST_WATCHDOG, TestNodeProfile, Watchdog},
+    };
+
+    use super::*;
+
+    fn node_profile() -> NodeProfile {
+        TestNodeProfile::random(vec![OmniAddr::new("addr")])
+    }
+
+    fn asset_key(value: u8) -> Arc<AssetKey> {
+        Arc::new(AssetKey {
+            typ: "test".to_string(),
+            hash: omnius_core_omnikit::generated::omni_hash::OmniHash {
+                typ: omnius_core_omnikit::generated::omni_hash::OmniHashAlgorithmType::Sha3_256,
+                value: vec![value; 32],
+            },
+        })
+    }
+
+    /// A communicator with the peers of its Sessions held by the test.
+    struct Fixture {
+        task: Arc<TaskCommunicator>,
+        session_sender: mpsc::Sender<SessionStatus>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        /// The cycle is so long that only messages sent outside of it arrive.
+        async fn with_long_cycle() -> TestResult<Self> {
+            Self::new(Duration::from_secs(600)).await
+        }
+
+        async fn new(communicate: Duration) -> TestResult<Self> {
+            let dir = tempfile::tempdir()?;
+            let state_dir = dir.path().to_str().unwrap();
+            let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
+            let (session_sender, session_receiver) = mpsc::channel(20);
+            let signer = Arc::new(OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test")?);
+            let rng = Arc::new(Mutex::new(rand::rngs::ChaCha20Rng::from_rng(&mut rand_core::UnwrapErr(rand::rngs::SysRng))));
+            let session_connector = Arc::new(SessionConnector::new(
+                Arc::new(UnusedTcpConnector),
+                signer,
+                clock.clone(),
+                rng,
+                crate::core::session::model::SessionOption::default(),
+            ));
+            let task = TaskCommunicator::new(
+                Arc::new(Mutex::new(node_profile())),
+                Arc::new(SessionRegistry::new()),
+                session_connector,
+                Arc::new(NodeFinderRepo::new(state_dir, clock.clone()).await?),
+                Arc::new(Mutex::new(LocationCache::new(clock.clone()))),
+                Arc::new(LookupRegistry::new()),
+                Arc::new(TokioMutex::new(session_receiver)),
+                clock,
+                Arc::new(SleeperImpl),
+                NodeFinderOption {
+                    state_dir: state_dir.to_string(),
+                    max_connected_session_count: 3,
+                    max_accepted_session_count: 3,
+                    intervals: NodeFinderIntervals {
+                        communicate,
+                        ..NodeFinderIntervals::default()
+                    },
+                },
+            )
+            .await?;
+            Ok(Self { task, session_sender, _dir: dir })
+        }
+
+        /// Opens a Session, answers its handshake as the peer, and waits until the communicator uses it.
+        async fn connect(&self) -> TestResult<FramedStream> {
+            let before = self.task.sessions.statuses().await.len();
+            let (session, peer, peer_node_profile) = session_pair()?;
+            self.session_sender.send(SessionStatus::new(session)).await?;
+            tokio::time::timeout(TEST_WATCHDOG, answer_handshake(&peer, peer_node_profile)).await??;
+            Watchdog::wait_for("the new Session", || async { self.task.sessions.statuses().await.len() > before }).await?;
+            Ok(peer)
+        }
+    }
+
+    struct UnusedTcpConnector;
+
+    #[async_trait::async_trait]
+    impl crate::base::connection::tcp::connector::ConnectionTcpConnector for UnusedTcpConnector {
+        async fn connect(&self, _addr: &OmniAddr) -> Result<tokio::net::TcpStream> {
+            Err(Error::new(ErrorKind::NotConnected).with_message("the test does not dial"))
+        }
+    }
+
+    fn session_pair() -> Result<(Session, FramedStream, NodeProfile)> {
+        let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "peer")?;
+        let peer_cert = signer.sign(b"test")?;
+        let peer_node_profile = NodeProfile::sign(&signer, vec![], Timestamp::now())?;
+        let (local, peer) = tokio::io::duplex(64 * 1024);
+        let (local_reader, local_writer) = tokio::io::split(local);
+        let (peer_reader, peer_writer) = tokio::io::split(peer);
+        let session = Session {
+            typ: SessionType::NodeFinder,
+            address: OmniAddr::create_tcp("127.0.0.1".parse()?, 1),
+            handshake_type: SessionHandshakeType::Connected,
+            cert: peer_cert,
+            stream: FramedStream::new(local_reader, local_writer, MAX_FRAME_LENGTH),
+            _accept_permit: None,
+        };
+        Ok((session, FramedStream::new(peer_reader, peer_writer, MAX_FRAME_LENGTH), peer_node_profile))
+    }
+
+    async fn answer_handshake(peer: &FramedStream, node_profile: NodeProfile) -> Result<()> {
+        let hello: NodeMessage = peer.receiver.lock().await.recv_message_with::<NodeMessageCodec>().await?;
+        assert!(matches!(hello, NodeMessage::Hello { .. }));
+        peer.sender
+            .lock()
+            .await
+            .send_message_with::<NodeMessageCodec>(&NodeMessage::Hello {
+                version: make_bitflags!(NodeFinderVersion::V1),
+            })
+            .await?;
+        let profile: NodeMessage = peer.receiver.lock().await.recv_message_with::<NodeMessageCodec>().await?;
+        assert!(matches!(profile, NodeMessage::Profile { .. }));
+        peer.sender
+            .lock()
+            .await
+            .send_message_with::<NodeMessageCodec>(&NodeMessage::Profile { node_profile })
+            .await?;
+        Ok(())
+    }
+
+    async fn send(peer: &FramedStream, message: &NodeMessage) -> TestResult {
+        peer.sender.lock().await.send_message_with::<NodeMessageCodec>(message).await?;
+        Ok(())
+    }
+
+    async fn receive(peer: &FramedStream) -> TestResult<NodeMessage> {
+        Ok(tokio::time::timeout(TEST_WATCHDOG, peer.receiver.lock().await.recv_message_with::<NodeMessageCodec>()).await??)
+    }
+
+    /// Reads until the communicator closes the Session.
+    async fn wait_closed(peer: &FramedStream) -> TestResult {
+        let error = tokio::time::timeout(TEST_WATCHDOG, async {
+            loop {
+                if let Err(error) = peer.receiver.lock().await.recv().await {
+                    break error;
+                }
+            }
+        })
+        .await?;
+        assert_eq!(error.kind(), &omnius_core_omnikit::ErrorKind::EndOfStream);
+        Ok(())
+    }
+
+    /// Checks that nothing arrives for a while. A message that is late on a slow machine is missed, but never fails the test.
+    async fn assert_silent(peer: &FramedStream) {
+        let received = tokio::time::timeout(Duration::from_millis(300), peer.receiver.lock().await.recv()).await;
+        assert!(received.is_err(), "an unexpected message arrived");
+    }
+
+    fn announce_location(hops: u32, location: Arc<NodeProfile>) -> NodeMessage {
+        NodeMessage::AnnounceLocations {
+            locations: HashMap::from([(
+                asset_key(1),
+                AnnounceLocation {
+                    hops,
+                    node_profiles: vec![location],
+                },
+            )]),
+        }
+    }
+
+    /// Asks for `asset_key(1)` and returns the locations and the closer nodes of the answer.
+    async fn look_up(peer: &FramedStream) -> TestResult<(Vec<Arc<NodeProfile>>, Vec<Arc<NodeProfile>>)> {
+        let request = NodeMessage::LookupRequest {
+            lookup_id: 7,
+            asset_key: (*asset_key(1)).clone(),
+        };
+        send(peer, &request).await?;
+        let NodeMessage::LookupResponse {
+            lookup_id,
+            locations,
+            closer_nodes,
+        } = receive(peer).await?
+        else {
+            panic!("the request is answered");
+        };
+        assert_eq!(lookup_id, 7);
+        Ok((locations, closer_nodes))
+    }
+
+    #[tokio::test]
+    async fn an_idle_session_sends_a_status() -> TestResult {
+        let fixture = Fixture::new(Duration::from_millis(200)).await?;
+        let peer = fixture.connect().await?;
+        assert_eq!(receive(&peer).await?, NodeMessage::Status);
+        fixture.task.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_silent_peer_closes_after_the_receive_deadline() -> TestResult {
+        let fixture = Fixture::new(Duration::from_millis(200)).await?;
+        let peer = fixture.connect().await?;
+        wait_closed(&peer).await?;
+        fixture.task.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_relayed_announcement_carries_one_hop_less_to_the_other_session() -> TestResult {
+        let fixture = Fixture::with_long_cycle().await?;
+        let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
+        send(&sender, &announce_location(MAX_HOPS, Arc::new(node_profile()))).await?;
+        let NodeMessage::AnnounceLocations { locations } = receive(&other).await? else {
+            panic!("the other Session receives the relayed announcement");
+        };
+        assert_eq!(locations[&asset_key(1)].hops, MAX_HOPS - 1);
+        fixture.task.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_announcement_without_hops_is_kept_but_not_relayed() -> TestResult {
+        let fixture = Fixture::with_long_cycle().await?;
+        let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
+        let location = Arc::new(node_profile());
+        send(&sender, &announce_location(0, location.clone())).await?;
+
+        Watchdog::wait_for("the kept location", || async { look_up(&other).await.unwrap().0 == [location.clone()] }).await?;
+        assert_silent(&other).await;
+        fixture.task.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_profile_announcement_is_kept_but_not_relayed() -> TestResult {
+        let fixture = Fixture::with_long_cycle().await?;
+        let (sender, other) = (fixture.connect().await?, fixture.connect().await?);
+        let announced = Arc::new(node_profile());
+        send(
+            &sender,
+            &NodeMessage::AnnounceProfiles {
+                node_profiles: vec![announced.clone()],
+            },
+        )
+        .await?;
+
+        Watchdog::wait_for("the kept profile", || async { look_up(&other).await.unwrap().1.contains(&announced) }).await?;
+        assert_silent(&other).await;
+        fixture.task.shutdown().await;
+        Ok(())
+    }
+}

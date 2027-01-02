@@ -240,8 +240,8 @@ Concern-local deferred decisions live in the "Design decisions" sections of each
 
 Each detailed design document is the source of truth for the implementation status of its concern.
 The daemon connects to the configured bootstrap nodes and exposes publication and subscription through REST.
-The module boundaries and dependency checks in §3.3 are the target. Today `AxusService` combines startup and feature operations, and the daemon holds owner and Library state.
-The features of `core` are under `core/negotiator`, where the exchange workers and the local processing of a feature share one directory, and FileExchanger constructs and stops FilePublisher and FileSubscriber.
+The engine's `core` follows the module boundaries in §3.3. The other boundaries and the dependency checks there are the target.
+Today `AxusService` combines startup and feature operations, and the daemon holds owner and Library state.
 From file publishing to decoding, including P2P transfer between daemons over loopback TCP, is confirmed by engine-internal tests, and the browser flow confirms the same path through the REST API.
 The browser client in `ui-web/` covers the setup, login, published files, and subscribed files screens, and a Playwright flow tests it against two daemons.
 The Profile foundation is implemented.

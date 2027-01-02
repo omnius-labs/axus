@@ -16,7 +16,7 @@ use omnius_core_base::{
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
-pub use crate::core::negotiator::node::node_finder::NodeFinderIntervals;
+pub use crate::core::node::node_finder::NodeFinderIntervals;
 use crate::{
     base::{
         connection::tcp::{
@@ -26,23 +26,20 @@ use crate::{
         lifecycle::Shutdown,
     },
     core::{
+        file::{
+            exchanger::{FileExchanger, FileExchangerOption, file_exchanger_intervals::FileExchangerIntervals, location_finder::NodeFinderLocationFinder},
+            publisher::FilePublisher,
+            subscriber::FileSubscriber,
+        },
         identity::NodeIdentity,
-        negotiator::{
-            file::{
-                file_exchanger::{FileExchanger, FileExchangerOption},
-                file_exchanger_intervals::FileExchangerIntervals,
-                location_finder::NodeFinderLocationFinder,
-            },
-            node::{
-                node_finder::{NodeFinder, NodeFinderOption},
-                node_finder_repo::NodeFinderRepo,
-                node_profile_fetcher::NodeProfileFetcherImpl,
-            },
-            profile::{
-                location_finder::NodeFinderProfileLocationFinder,
-                profile_exchanger::{ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption},
-                profile_store::ProfileStore,
-            },
+        node::{
+            node_finder::{NodeFinder, NodeFinderOption},
+            node_finder_repo::NodeFinderRepo,
+            node_profile_fetcher::NodeProfileFetcherImpl,
+        },
+        profile::{
+            exchanger::{ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption, location_finder::NodeFinderProfileLocationFinder},
+            store::ProfileStore,
         },
         session::{
             accepter::SessionAccepter,
@@ -57,9 +54,31 @@ use crate::{
 
 pub struct AxusService {
     node_finder: Arc<NodeFinder>,
-    file_exchanger: FileExchanger,
+    file_publisher: Arc<FilePublisher>,
+    file_subscriber: Arc<FileSubscriber>,
     profile_store: Arc<ProfileStore>,
-    profile_exchanger: ProfileExchanger,
+    profile_exchanger: Arc<ProfileExchanger>,
+    started: StartedComponents,
+}
+
+/// The started components in the order they started.
+///
+/// A component starts after the components it uses, so stopping in the reverse order never takes a dependency away from a running one.
+#[derive(Default)]
+struct StartedComponents(Vec<Arc<dyn Shutdown + Send + Sync>>);
+
+impl StartedComponents {
+    /// Records the component and hands it back for its users.
+    fn add<T: Shutdown + Send + Sync + 'static>(&mut self, component: Arc<T>) -> Arc<T> {
+        self.0.push(component.clone());
+        component
+    }
+
+    async fn shutdown(&self) {
+        for component in self.0.iter().rev() {
+            component.shutdown().await;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -73,16 +92,16 @@ pub struct AxusServiceOption {
 
 impl AxusService {
     pub async fn new<S: AsRef<Path>, A: AsRef<str>, T: AsRef<Path>>(state_dir: S, listen_addr: A, _temp_dir: T, option: AxusServiceOption) -> Result<Self> {
-        let (node_finder, file_exchanger, profile_store, profile_exchanger) = Self::create_components(state_dir.as_ref(), listen_addr.as_ref(), option).await?;
-        Ok(AxusService {
-            node_finder,
-            file_exchanger,
-            profile_store,
-            profile_exchanger,
-        })
+        let mut started = StartedComponents::default();
+        let result = Self::start(state_dir.as_ref(), listen_addr.as_ref(), option, &mut started).await;
+        if result.is_err() {
+            started.shutdown().await;
+        }
+        result
     }
 
-    async fn create_components(state_dir: &Path, listen_addr: &str, option: AxusServiceOption) -> Result<(Arc<NodeFinder>, FileExchanger, Arc<ProfileStore>, ProfileExchanger)> {
+    /// Starts the components and records each one in `started`, so that the caller can stop them when a later one fails.
+    async fn start(state_dir: &Path, listen_addr: &str, option: AxusServiceOption, started: &mut StartedComponents) -> Result<Self> {
         // 明示設定の違反は、接続 worker の開始前に返す。
         for profile in &option.bootstrap_node_profiles {
             profile.to_uri()?;
@@ -110,7 +129,7 @@ impl AxusService {
         let sleeper: Arc<dyn Sleeper + Send + Sync> = Arc::new(SleeperImpl);
         let identity = NodeIdentity::load_or_create(&state_dir.join("identity")).await?;
         let signer = identity.signer();
-        let profile_store = Arc::new(ProfileStore::open(&state_dir.join("profile"), clock.clone()).await?);
+        let profile_store = started.add(Arc::new(ProfileStore::open(&state_dir.join("profile"), clock.clone()).await?));
         let mut my_addrs = my_addrs;
         if my_addrs.len() > NodeProfile::MAX_WIRE_ADDRS {
             warn!(
@@ -151,7 +170,7 @@ impl AxusService {
         tokio::fs::create_dir_all(&node_finder_dir).await?;
 
         let tsid_provider = Arc::new(Mutex::new(TsidProviderImpl::new(ClockUtc, ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)), 8)));
-        let node_finder = Arc::new(
+        let node_finder = started.add(Arc::new(
             NodeFinder::new(
                 my_node_profile,
                 session_connector.clone(),
@@ -169,125 +188,104 @@ impl AxusService {
                 },
             )
             .await?,
-        );
+        ));
 
         // 他の node の設定 p2p.bootstrap_nodes に書けるよう、起動時の制約を適用した NodeProfile を記録する
         info!(node_profile = node_finder.my_node_profile().to_uri()?, "node profile");
 
-        let file_exchanger = match FileExchanger::new(
-            session_connector.clone(),
-            session_accepter.clone(),
-            Arc::new(NodeFinderLocationFinder::new(node_finder.clone())),
-            tsid_provider,
-            clock.clone(),
-            sleeper.clone(),
-            rng.clone(),
-            FileExchangerOption::new(state_dir.join("file_exchanger")),
-            FileExchangerIntervals::default(),
-        )
-        .await
-        {
-            Ok(file_exchanger) => file_exchanger,
-            Err(error) => {
-                node_finder.shutdown().await;
-                return Err(error);
-            }
-        };
+        let file_dir = state_dir.join("file_exchanger");
+        let file_publisher = started.add(FilePublisher::new(&file_dir.join("file_publisher"), tsid_provider.clone(), clock.clone(), sleeper.clone()).await?);
+        let file_subscriber = started.add(FileSubscriber::new(&file_dir.join("file_subscriber"), tsid_provider, clock.clone(), sleeper.clone()).await?);
+        started.add(Arc::new(
+            FileExchanger::new(
+                file_publisher.clone(),
+                file_subscriber.clone(),
+                session_connector.clone(),
+                session_accepter.clone(),
+                Arc::new(NodeFinderLocationFinder::new(node_finder.clone())),
+                sleeper,
+                rng,
+                FileExchangerOption::default(),
+                FileExchangerIntervals::default(),
+            )
+            .await?,
+        ));
 
-        let profile_exchanger = match ProfileExchanger::new_with_slots(
-            profile_store.clone(),
-            session_connector,
-            session_accepter,
-            Arc::new(NodeFinderProfileLocationFinder::new(node_finder.clone())),
-            clock,
-            profile_slots,
-            ProfileExchangerIntervals::default(),
-        )
-        .await
-        {
-            Ok(profile_exchanger) => profile_exchanger,
-            Err(error) => {
-                file_exchanger.shutdown().await;
-                node_finder.shutdown().await;
-                profile_store.shutdown().await;
-                return Err(error);
-            }
-        };
+        let profile_exchanger = started.add(Arc::new(
+            ProfileExchanger::new_with_slots(
+                profile_store.clone(),
+                session_connector,
+                session_accepter,
+                Arc::new(NodeFinderProfileLocationFinder::new(node_finder.clone())),
+                clock,
+                profile_slots,
+                ProfileExchangerIntervals::default(),
+            )
+            .await?,
+        ));
 
-        Ok((node_finder, file_exchanger, profile_store, profile_exchanger))
+        Ok(Self {
+            node_finder,
+            file_publisher,
+            file_subscriber,
+            profile_store,
+            profile_exchanger,
+            started: std::mem::take(started),
+        })
     }
 
     pub async fn create_published_file(&self, staging_dir: &std::path::Path, file_name: &str, size: i64) -> Result<PublishedFile> {
-        let file = self
-            .file_exchanger
-            .file_publisher()
-            .create_published_file(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0)
-            .await?;
+        let file = self.file_publisher.create_published_file(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0).await?;
         Ok(file.into())
     }
 
     pub async fn create_published_file_from_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64) -> Result<PublishedFile> {
-        let file = self
-            .file_exchanger
-            .file_publisher()
-            .import_library(file_path, file_name, size, modified_at, MAX_BLOCK_LENGTH)
-            .await?;
+        let file = self.file_publisher.import_library(file_path, file_name, size, modified_at, MAX_BLOCK_LENGTH).await?;
         Ok(file.into())
     }
 
     pub async fn append_published_file_content(&self, id: &str, offset: i64, bytes: Bytes) -> Result<AppendContentResult> {
-        self.file_exchanger.file_publisher().append_content(id, offset, bytes).await
+        self.file_publisher.append_content(id, offset, bytes).await
     }
 
     pub async fn get_published_file(&self, id: &str) -> Result<Option<PublishedFile>> {
-        Ok(self.file_exchanger.file_publisher().get_published_file(id).await?.map(PublishedFile::from))
+        Ok(self.file_publisher.get_published_file(id).await?.map(PublishedFile::from))
     }
 
     pub async fn list_published_files(&self) -> Result<Vec<PublishedFile>> {
-        Ok(self
-            .file_exchanger
-            .file_publisher()
-            .list_published_files()
-            .await?
-            .into_iter()
-            .map(PublishedFile::from)
-            .collect())
+        Ok(self.file_publisher.list_published_files().await?.into_iter().map(PublishedFile::from).collect())
     }
 
     pub async fn cancel_published_file(&self, id: &str) -> Result<bool> {
-        self.file_exchanger.file_publisher().cancel_published_file(id).await
+        self.file_publisher.cancel_published_file(id).await
     }
 
     pub async fn remove_published_file(&self, id: &str) -> Result<PublishedFileRemoveResult> {
-        self.file_exchanger.file_publisher().remove_published_file(id).await
+        self.file_publisher.remove_published_file(id).await
     }
 
     pub async fn create_subscribed_file(&self, root_hash: &OmniHash, output_path: &str) -> Result<String> {
-        self.file_exchanger.file_subscriber().subscribe(root_hash, output_path, None, 0).await
+        self.file_subscriber.subscribe(root_hash, output_path, None, 0).await
     }
 
     pub async fn get_subscribed_file(&self, id: &str) -> Result<Option<SubscribedFile>> {
-        Ok(self.file_exchanger.file_subscriber().find_file(id).await?.map(SubscribedFile::from))
+        Ok(self.file_subscriber.find_file(id).await?.map(SubscribedFile::from))
     }
 
     pub async fn list_subscribed_files(&self) -> Result<Vec<SubscribedFile>> {
-        Ok(self.file_exchanger.file_subscriber().list_files().await?.into_iter().map(SubscribedFile::from).collect())
+        Ok(self.file_subscriber.list_files().await?.into_iter().map(SubscribedFile::from).collect())
     }
 
     pub async fn cancel_subscribed_file(&self, id: &str) -> Result<()> {
-        self.file_exchanger.file_subscriber().cancel(id).await
+        self.file_subscriber.cancel(id).await
     }
 
     pub async fn remove_subscribed_file(&self, id: &str) -> Result<()> {
-        self.file_exchanger.file_subscriber().remove(id).await
+        self.file_subscriber.remove(id).await
     }
 
     pub async fn shutdown(&self) {
-        // The exchangers use the Sessions NodeFinder keeps looking nodes up for, so they stop first.
-        self.profile_exchanger.shutdown().await;
-        self.file_exchanger.shutdown().await;
-        self.node_finder.shutdown().await;
-        self.profile_store.shutdown().await;
+        self.started.shutdown().await;
     }
 
     pub fn my_node_profile(&self) -> NodeProfile {
@@ -339,7 +337,7 @@ mod tests {
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use crate::{
-        core::negotiator::node::node_finder::NodeFinderIntervals,
+        core::node::node_finder::NodeFinderIntervals,
         model::{NodeProfile, Profile},
         protocol::{MessageCodec as _, node_profile::NodeProfileCodec},
         test_support::Watchdog,
@@ -358,6 +356,25 @@ mod tests {
         };
         assert!(AxusService::new(dir.path(), "127.0.0.1:0", dir.path(), option).await.is_err());
         assert!(!dir.path().join("identity").exists());
+        Ok(())
+    }
+
+    // Concurrency: a start that fails midway must stop the workers that already run and release their stores, or a retry in the same
+    // process finds the stores locked.
+    #[tokio::test]
+    async fn a_failed_start_releases_the_stores_for_a_retry() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let state_dir = dir.path().join("state");
+        // The subscriber starts after the Profile store, NodeFinder and the publisher, and a file in place of its directory makes it fail.
+        let subscriber_dir = state_dir.join("file_exchanger/file_subscriber");
+        tokio::fs::create_dir_all(subscriber_dir.parent().unwrap()).await?;
+        tokio::fs::write(&subscriber_dir, b"").await?;
+        assert!(AxusService::new(&state_dir, "127.0.0.1:0", dir.path(), fast_option(vec![])).await.is_err());
+        assert!(state_dir.join("file_exchanger/file_publisher/blocks/LOCK").is_file());
+
+        tokio::fs::remove_file(&subscriber_dir).await?;
+        let service = AxusService::new(&state_dir, "127.0.0.1:0", dir.path(), fast_option(vec![])).await?;
+        service.shutdown().await;
         Ok(())
     }
 

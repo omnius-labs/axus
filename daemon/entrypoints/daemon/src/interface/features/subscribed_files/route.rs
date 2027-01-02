@@ -103,7 +103,7 @@ mod tests {
     #[tokio::test]
     async fn two_daemons_transfer_a_file_through_the_api() -> TestResult {
         let publisher = TestDaemon::start().await?;
-        let subscriber = TestDaemon::start_with(vec![publisher.state.engine.axus_service.my_node_profile().clone()], None, vec![]).await?;
+        let subscriber = TestDaemon::start_with(vec![publisher.state.engine.node.my_node_profile().clone()], None, vec![]).await?;
         let content: Vec<u8> = (0..3 * 1024 * 1024 + 17).map(|i: u32| (i % 251) as u8).collect();
 
         let published_file = publisher.create_published_file("movie.bin", content.len()).await?;

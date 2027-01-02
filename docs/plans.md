@@ -16,5 +16,4 @@ Add a row when starting work, advance its state, and delete the row and child do
 
 | Plan | Purpose | Status | Prerequisite |
 | --- | --- | --- | --- |
-| [engine-services](./plans/engine-services.md) | Put the operations and rules of each feature behind a service of the engine | in progress | - |
 | [remove-testcontainers-audit-ignores](./plans/remove-testcontainers-audit-ignores.md) | The dependency audit drops the testcontainers ignores after its harness leaves the daemon workspace | not started | - |

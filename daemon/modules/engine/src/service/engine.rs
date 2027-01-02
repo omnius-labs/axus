@@ -47,7 +47,7 @@ use crate::{
     },
     model::NodeProfile,
     prelude::*,
-    service::{AxusService, auth::AuthService, file::FileService, library::LibraryService},
+    service::{auth::AuthService, file::FileService, library::LibraryService, node::NodeService, profile::ProfileService},
 };
 
 /// What the engine needs to open: where its state lives and how it joins the network.
@@ -74,7 +74,8 @@ pub struct Engine {
     pub auth: Arc<AuthService>,
     pub library: Arc<LibraryService>,
     pub file: FileService,
-    pub axus_service: AxusService,
+    pub profile: ProfileService,
+    pub node: NodeService,
     started: StartedComponents,
 }
 
@@ -249,11 +250,11 @@ impl Engine {
                 max_upload_size: conf.max_upload_size,
                 download_dir: conf.download_dir,
             },
-            axus_service: AxusService {
-                node_finder,
-                profile_store,
-                profile_exchanger,
+            profile: ProfileService {
+                store: profile_store,
+                exchanger: profile_exchanger,
             },
+            node: NodeService { node_finder },
             started: std::mem::take(started),
         })
     }
@@ -320,7 +321,7 @@ mod tests {
             ..TestEngine::config(dir.path().join("state"), vec![])
         };
         let engine = Engine::open(conf).await?;
-        let profile = engine.axus_service.my_node_profile();
+        let profile = engine.node.my_node_profile();
         assert_eq!(profile.addrs(), &addrs[..NodeProfile::MAX_WIRE_ADDRS]);
         assert_eq!(NodeProfileCodec::decode(&NodeProfileCodec::encode(&profile)?)?, profile);
         engine.shutdown().await;
@@ -331,8 +332,8 @@ mod tests {
     async fn profile_exchanger_fetches_a_profile_between_engines() -> TestResult {
         let dir = tempfile::tempdir()?;
         let owner = Engine::open(TestEngine::config(dir.path().join("owner"), vec![])).await?;
-        let owner_profile = owner.axus_service.active_profile().await?.expect("a fresh node has an active profile");
-        let seeker = Engine::open(TestEngine::config(dir.path().join("seeker"), vec![owner.axus_service.my_node_profile()])).await?;
+        let owner_profile = owner.profile.active_profile().await?.expect("a fresh node has an active profile");
+        let seeker = Engine::open(TestEngine::config(dir.path().join("seeker"), vec![owner.node.my_node_profile()])).await?;
 
         let fetched = Arc::new(Mutex::new(None::<Profile>));
         Watchdog::wait_for("the seeker fetches the owner's profile", || {
@@ -340,7 +341,7 @@ mod tests {
             let id = owner_profile.id();
             let fetched = fetched.clone();
             async move {
-                match seeker.axus_service.fetch_profile(id).await {
+                match seeker.profile.fetch_profile(id).await {
                     Ok(profile) => {
                         *fetched.lock() = Some(profile);
                         true
@@ -352,13 +353,13 @@ mod tests {
         .await?;
         let fetched = fetched.lock().take().expect("the fetch succeeded");
         assert_eq!(fetched, owner_profile);
-        assert_eq!(seeker.axus_service.stored_profile(owner_profile.id()).await?, Some(owner_profile.clone()));
+        assert_eq!(seeker.profile.stored_profile(owner_profile.id()).await?, Some(owner_profile.clone()));
 
         let seeker_dir = dir.path().join("seeker");
         seeker.shutdown().await;
         drop(seeker);
         let reopened = Engine::open(TestEngine::config(seeker_dir, vec![])).await?;
-        assert_eq!(reopened.axus_service.stored_profile(owner_profile.id()).await?, Some(owner_profile.clone()));
+        assert_eq!(reopened.profile.stored_profile(owner_profile.id()).await?, Some(owner_profile.clone()));
 
         reopened.shutdown().await;
         owner.shutdown().await;

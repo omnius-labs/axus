@@ -273,17 +273,10 @@ paths:
             summary: Remove a subscribed file
             description: |
                 Removes a terminal subscribed file and leaves the placed output.
-                `deleteOutput=true` also deletes the output file. An active
-                subscribed file must be canceled first.
+                An active subscribed file must be canceled first.
             operationId: deleteSubscribedFile
             parameters:
                 - $ref: "#/components/parameters/SubscribedFileIdPath"
-                - name: deleteOutput
-                  in: query
-                  required: false
-                  schema:
-                      type: boolean
-                      default: false
             responses:
                 "204":
                     description: The subscribed file is gone.

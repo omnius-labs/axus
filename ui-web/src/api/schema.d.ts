@@ -148,8 +148,7 @@ export interface paths {
         /**
          * Remove a subscribed file
          * @description Removes a terminal subscribed file and leaves the placed output.
-         *     `deleteOutput=true` also deletes the output file. An active
-         *     subscribed file must be canceled first.
+         *     An active subscribed file must be canceled first.
          */
         delete: operations["deleteSubscribedFile"];
         options?: never;
@@ -805,9 +804,7 @@ export interface operations {
     };
     deleteSubscribedFile: {
         parameters: {
-            query?: {
-                deleteOutput?: boolean;
-            };
+            query?: never;
             header?: never;
             path: {
                 subscribedFileId: components["parameters"]["SubscribedFileIdPath"];

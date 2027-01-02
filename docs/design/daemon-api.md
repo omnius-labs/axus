@@ -169,7 +169,7 @@ The subscription service places the output at `storage.download_dir` joined with
 `GET /subscribed-files/{id}/content` serves the output after `Completed` with `Range` and `ETag`, so a large download resumes without a second resource.
 
 `DELETE /subscribed-files/{id}` removes the subscribed file row and leaves the placed output in place, because the output belongs to the operator once it is placed.
-`DELETE /subscribed-files/{id}?deleteOutput=true` also deletes the output file; the daemon refuses the request while the row is not terminal.
+The API has no way to delete an output ([§9.2](#deleting-an-output-from-the-browser)).
 
 ### 5.5 Cancellation and deletion
 
@@ -485,6 +485,18 @@ What a node screen must show depends on the client's screens, and the first clie
 **Decision condition**
 Decide when a client screen shows the node's connections or when a share link is requested by a user.
 
+#### Deleting an output from the browser
+
+**Current state**
+No endpoint deletes an output file.
+An operator who wants the disk space back deletes the file on the host or through a share of the download directory.
+
+**Why not decided yet**
+No client screen offers it, and an output path is not a safe name for a file: after a subscribed file ends, another one can place its output at the same path.
+
+**Decision condition**
+Decide when an operator who can reach the node only through the browser needs to free its disk space; the request must then identify the file that the subscribed file placed.
+
 #### Streaming progress
 
 **Current state**
@@ -521,7 +533,7 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 ## 10. Current status and remaining work
 
 Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns AxusService and manages it until shutdown.
-[ApiServer](../../daemon/entrypoints/daemon/src/server.rs) still combines routing with path selection, transfer checks and output deletion.
+[ApiServer](../../daemon/entrypoints/daemon/src/server.rs) still combines routing with path selection and transfer checks.
 [OwnerStore](../../daemon/entrypoints/daemon/src/owner.rs) and [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) live in the daemon.
 The API and P2P have separate listen addresses.
 The published file and subscribed file resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.

@@ -1770,14 +1770,10 @@ where
 }
 
 #[tracing::instrument(skip_all)]
-fn delete_subscribed_file_validation(
-    path_params: models::DeleteSubscribedFilePathParams,
-    query_params: models::DeleteSubscribedFileQueryParams,
-) -> std::result::Result<(models::DeleteSubscribedFilePathParams, models::DeleteSubscribedFileQueryParams), ValidationErrors> {
+fn delete_subscribed_file_validation(path_params: models::DeleteSubscribedFilePathParams) -> std::result::Result<(models::DeleteSubscribedFilePathParams,), ValidationErrors> {
     path_params.validate()?;
-    query_params.validate()?;
 
-    Ok((path_params, query_params))
+    Ok((path_params,))
 }
 /// DeleteSubscribedFile - DELETE /api/v1/subscribed-files/{subscribedFileId}
 #[tracing::instrument(skip_all)]
@@ -1786,7 +1782,6 @@ async fn delete_subscribed_file<I, A, E>(
     TypedHeader(host): TypedHeader<Host>,
     cookies: CookieJar,
     Path(path_params): Path<models::DeleteSubscribedFilePathParams>,
-    QueryExtra(query_params): QueryExtra<models::DeleteSubscribedFileQueryParams>,
     State(api_impl): State<I>,
 ) -> Result<Response, StatusCode>
 where
@@ -1795,18 +1790,16 @@ where
     E: std::fmt::Debug + Send + Sync + 'static,
 {
     #[allow(clippy::redundant_closure)]
-    let validation = tokio::task::spawn_blocking(move || delete_subscribed_file_validation(path_params, query_params))
-        .await
-        .unwrap();
+    let validation = tokio::task::spawn_blocking(move || delete_subscribed_file_validation(path_params)).await.unwrap();
 
-    let Ok((path_params, query_params)) = validation else {
+    let Ok((path_params,)) = validation else {
         return Response::builder()
             .status(StatusCode::BAD_REQUEST)
             .body(Body::from(validation.unwrap_err().to_string()))
             .map_err(|_| StatusCode::BAD_REQUEST);
     };
 
-    let result = api_impl.as_ref().delete_subscribed_file(&method, &host, &cookies, &path_params, &query_params).await;
+    let result = api_impl.as_ref().delete_subscribed_file(&method, &host, &cookies, &path_params).await;
 
     let mut response = Response::builder();
 

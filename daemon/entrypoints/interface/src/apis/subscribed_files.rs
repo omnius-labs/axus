@@ -130,7 +130,6 @@ pub trait SubscribedFiles<E: std::fmt::Debug + Send + Sync + 'static = ()>: supe
         host: &Host,
         cookies: &CookieJar,
         path_params: &models::DeleteSubscribedFilePathParams,
-        query_params: &models::DeleteSubscribedFileQueryParams,
     ) -> Result<DeleteSubscribedFileResponse, E>;
 
     /// Get a subscribed file.

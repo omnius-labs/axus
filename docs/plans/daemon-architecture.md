@@ -34,8 +34,8 @@ Keep the generator, schema, generated crate, P2P protocol and Web client unchang
 
 ## 3. Current State
 
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L23) imports the generated models. The same module [selects publication sources](../../daemon/entrypoints/daemon/src/server.rs#L262), builds output paths in [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L474) and deletes files in [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L562).
-The [router](../../daemon/entrypoints/daemon/src/server.rs#L631) combines generated handlers with handwritten auth and content routes.
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L23) imports the generated models. The same module [selects publication sources](../../daemon/entrypoints/daemon/src/server.rs#L262) and builds output paths in [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L474).
+The [router](../../daemon/entrypoints/daemon/src/server.rs#L622) combines generated handlers with handwritten auth and content routes.
 These decisions cannot be exercised independently of HTTP through the current handlers.
 
 ## 4. Change Approach
@@ -69,13 +69,13 @@ Run `cargo make test` in `daemon/` after each step. Keep the build green and upd
 ### Step 1. Capture the HTTP contract
 
 **Locations to change**
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L1185) (router tests).
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L1176) (router tests).
 
 **What to do**
-Use [OpenAPI](../../daemon/openapi.yaml#L14) as the contract. Extend router tests with malformed and partial uploads, offset mismatch, full and ranged output, ETag revalidation and both values of `deleteOutput`. Capture status, body fields and headers before moving code.
+Use [OpenAPI](../../daemon/openapi.yaml#L14) as the contract. Extend router tests with malformed and partial uploads, offset mismatch, full and ranged output, ETag revalidation and deletion. Capture status, body fields and headers before moving code.
 
 **Completion criterion**
-The tests pass on the original handlers, including a conflict with `receivedBytes` and an unchanged output after default deletion.
+The tests pass on the original handlers, including a conflict with `receivedBytes` and an unchanged output after deletion.
 
 <a id="s-2"></a>
 ### Step 2. Move the router and enforce dependencies
@@ -93,7 +93,7 @@ The daemon starts through the moved router. Each negative fixture fails its rule
 ### Step 3. Separate transport concerns
 
 **Locations to change**
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L61), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L665) and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L896). Add `interface/error.rs`, `middleware/`, `session.rs` and `web.rs`.
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L61), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L656) and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L887). Add `interface/error.rs`, `middleware/`, `session.rs` and `web.rs`.
 
 **What to do**
 Centralize HTTP errors and credential extraction. Preserve middleware order, session transport, static fallback outside the API and the shared router used by tests and production.
@@ -105,10 +105,10 @@ Cross-origin writes using a Cookie remain forbidden. Bearer login, static fallba
 ### Step 4. Group routes by tag and extract workflows
 
 **Locations to change**
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L254), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L418) and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L767). Add `interface/features/` and `usecase/`.
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L254), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L418) and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L758). Add `interface/features/` and `usecase/`.
 
 **What to do**
-Group authentication, health, Library, publication and subscription handlers by tag. Keep stream parsing and response headers beside their handlers. Move source resolution with publication creation and output cleanup with subscription removal into callable workflows. Pass engine results through to the interface for HTTP mapping.
+Group authentication, health, Library, publication and subscription handlers by tag. Keep stream parsing and response headers beside their handlers. Move source resolution with publication creation into a callable workflow. Pass engine results through to the interface for HTTP mapping.
 
 **Completion criterion**
 A test invokes each extracted workflow without a router. The router suite passes with no direct filesystem deletion in a handler.

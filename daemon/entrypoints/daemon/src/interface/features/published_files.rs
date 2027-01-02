@@ -6,7 +6,7 @@ use axum_extra::extract::CookieJar;
 use bytes::Bytes;
 use headers::Host;
 
-use omnius_axus_engine::model::{PublishedFile, PublishedFileCancelResult, PublishedFileRemoveResult, PublishedFileStatus};
+use omnius_axus_engine::model::{PublishedFile, PublishedFileRemoveResult, PublishedFileStatus};
 use omnius_axus_interface::{apis::published_files as published_files_api, models};
 
 use crate::interface::{
@@ -26,7 +26,6 @@ impl_from_api_error!(published_files_api::GetPublishedFileResponse {
 });
 impl_from_api_error!(published_files_api::CancelPublishedFileResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
-    StatusCode::CONFLICT => Status409_TheRequestConflictsWithTheCurrentState,
 });
 impl_from_api_error!(published_files_api::DeletePublishedFileResponse {
     StatusCode::NOT_FOUND => Status404_TheResourceDoesNotExist,
@@ -125,11 +124,10 @@ impl published_files_api::PublishedFiles for ApiServer {
         path_params: &models::CancelPublishedFilePathParams,
     ) -> std::result::Result<published_files_api::CancelPublishedFileResponse, ()> {
         Ok(match self.state.engine.file.cancel_published_file(&path_params.published_file_id).await {
-            Ok(PublishedFileCancelResult::Canceled(published_file)) => {
+            Ok(Some(published_file)) => {
                 published_files_api::CancelPublishedFileResponse::Status200_ThePublishedFileStateAfterTheRequest(PublishedFileModel::from_engine(published_file))
             }
-            Ok(PublishedFileCancelResult::Committed) => ApiError::conflict("the published file is already committed").into(),
-            Ok(PublishedFileCancelResult::NotFound) => ApiError::not_found("no such published file").into(),
+            Ok(None) => ApiError::not_found("no such published file").into(),
             Err(error) => ApiError::from(error).into(),
         })
     }
@@ -159,5 +157,29 @@ impl published_files_api::PublishedFiles for ApiServer {
         body: &Bytes,
     ) -> std::result::Result<published_files_api::WritePublishedFileContentResponse, ()> {
         Err(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use http::StatusCode;
+    use testresult::TestResult;
+
+    use crate::interface::test_support::TestDaemon;
+
+    #[tokio::test]
+    async fn a_cancel_returns_a_committed_published_file_unchanged() -> TestResult {
+        let daemon = TestDaemon::start().await?;
+        let id = daemon.create_published_file("empty.bin", 0).await?["id"].as_str().unwrap().to_string();
+        let uri = format!("/api/v1/published-files/{id}");
+        let committed = daemon.wait_status(&uri, "Committed").await?;
+
+        let (status, canceled) = daemon.request("POST", &format!("{uri}/cancel"), Body::empty()).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&canceled)?, committed);
+        assert_eq!(daemon.get_json(&uri).await?, (StatusCode::OK, committed));
+        daemon.stop().await;
+        Ok(())
     }
 }

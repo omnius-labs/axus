@@ -355,6 +355,18 @@ A resource that exists on one side only makes the client special-case that side 
 A separate upload collection beside the published files, which was the shape of the rejected browser API, gives the API two ways to create a published file, a second in-memory lifecycle that disappears on restart, and an operation with no counterpart.
 A job resource that only reports progress duplicates the state the engine already persists.
 
+#### Name the resources after what the owner did with the file
+
+**Decision**
+The resources are `/published-files` and `/subscribed-files`. A published file has this name from its creation, while it still receives content and no peer can fetch it.
+
+**Rationale**
+The names match the screens, the glossary and the operations of the engine's file service, so one word follows a file from the browser to the store.
+The `status` tells whether peers can fetch the file, so the name does not have to.
+
+**Rejected**
+One `/files` resource would hold two sets of states and two units of progress, and every client would have to tell them apart before reading either.
+
 #### Send content as a sub-resource and commit on the last byte
 
 **Decision**
@@ -489,19 +501,6 @@ What a node screen must show depends on the client's screens, and the first clie
 
 **Decision condition**
 Decide when a client screen shows the node's connections or when a share link is requested by a user.
-
-#### The names of the file resources
-
-**Current state**
-The API names the resources `/published-files` and `/subscribed-files`.
-A published file has this name from its creation, while it still receives content and no peer can fetch it.
-
-**Why not decided yet**
-The names describe the resources, and no client has been misled by them.
-Another name would also have to change the glossary, the screens and the stored identifiers.
-
-**Decision condition**
-Decide after the engine exposes its feature services, before a client outside this repository depends on the paths.
 
 #### Deleting an output from the browser
 

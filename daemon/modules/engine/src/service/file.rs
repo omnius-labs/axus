@@ -6,13 +6,13 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     core::file::{
-        publisher::{FilePublisher, published_file_record::PublishedFileRecord},
+        publisher::FilePublisher,
         subscriber::{FileSubscriber, subscribed_file_record::SubscribedFileRecordStatus},
     },
     generated::axus::file::MAX_BLOCK_LENGTH,
     model::{
-        AppendContentResult, FileName, PublishedFile, PublishedFileCancelResult, PublishedFileRemoveResult, SubscribedFile, SubscribedFileCancelResult, SubscribedFileContent,
-        SubscribedFileOpenResult, SubscribedFileRemoveResult,
+        AppendContentResult, FileName, PublishedFile, PublishedFileRemoveResult, SubscribedFile, SubscribedFileCancelResult, SubscribedFileContent, SubscribedFileOpenResult,
+        SubscribedFileRemoveResult,
     },
     prelude::*,
     service::library::LibraryService,
@@ -75,12 +75,9 @@ impl FileService {
         Ok(self.publisher.list_published_files().await?.into_iter().map(PublishedFile::from).collect())
     }
 
-    pub async fn cancel_published_file(&self, id: &str) -> Result<PublishedFileCancelResult> {
-        Ok(match self.publisher.cancel_published_file(id).await? {
-            None => PublishedFileCancelResult::NotFound,
-            Some(PublishedFileRecord::Committed(_)) => PublishedFileCancelResult::Committed,
-            Some(file) => PublishedFileCancelResult::Canceled(file.into()),
-        })
+    /// Returns the state after the request. A published file that has ended, a committed one included, is unchanged.
+    pub async fn cancel_published_file(&self, id: &str) -> Result<Option<PublishedFile>> {
+        Ok(self.publisher.cancel_published_file(id).await?.map(PublishedFile::from))
     }
 
     pub async fn remove_published_file(&self, id: &str) -> Result<PublishedFileRemoveResult> {

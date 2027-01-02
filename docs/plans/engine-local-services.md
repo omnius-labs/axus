@@ -2,7 +2,7 @@
 
 ## 1. About This Plan
 
-Move owner authentication, Library resolution and configured transfer paths behind the engine services.
+Move owner authentication, Library resolution, configured transfer paths and output removal behind the engine services.
 
 ### 1.1 Document Responsibilities
 
@@ -15,6 +15,7 @@ Move owner authentication, Library resolution and configured transfer paths behi
 ### 1.2 Creation Date and Target Commit
 
 Created 2026-12-16 against `69269767987a2351f20cad24682b26ec5fa2773c`.
+Step 5 and its current state were added 2027-01-02 against `eeb38133b1b1785aafbd5a9bef2330b1e8225aae`.
 Source links identify the starting code. Follow moved symbols by name during the migration.
 
 ## 2. Purpose and Completion Criteria
@@ -27,6 +28,7 @@ An operator can keep existing sessions and Library selections across the upgrade
 2. Listing and publication agree on Library containment and preserve opaque root IDs.
 3. Direct transfer calls enforce filename, source and configured size constraints. No request can override staging or output directories.
 4. The two-daemon browser flow still transfers the file.
+5. Direct and HTTP callers observe the same cancellation, removal and output retention rules.
 
 ### 2.2 Non-goals
 
@@ -36,7 +38,8 @@ Keep client authentication separate from P2P Session authentication. Preserve th
 
 [owner.rs](../../daemon/entrypoints/daemon/src/owner.rs#L21) opens SQLite and [owner.rs](../../daemon/entrypoints/daemon/src/owner.rs#L89) verifies credentials and creates sessions.
 [library.rs](../../daemon/entrypoints/daemon/src/library.rs#L90) resolves source files. [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L281) checks upload names and sizes, while [service.rs](../../daemon/modules/engine/src/service.rs#L262) accepts an output path.
-A direct caller can supply paths without passing through those daemon checks.
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L540) also checks the status of a subscribed file and deletes its output separately from [store.rs](../../daemon/modules/engine/src/core/negotiator/file/file_subscriber/store.rs#L196), and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L826) opens the output by path.
+A direct caller can supply paths without passing through those daemon checks, and has to know the cleanup sequence.
 
 ## 4. Change Approach
 
@@ -50,6 +53,8 @@ Pass configuration values into engine construction. Give each operation a constr
 | Each owner keeps its repository private. | [design.md](../design.md#keep-persistence-private-to-the-feature-that-changes-it) |
 | HTTP conversion belongs to the interface. | [daemon-api.md](../design/daemon-api.md#keep-http-conversion-at-the-edge) |
 | Preserve configured path boundaries. | [daemon-api.md](../design/daemon-api.md#82-the-directories-and-names-the-api-touches) |
+| Cancellation and deletion are separate, and an active row must be canceled first. | [daemon-api.md](../design/daemon-api.md#55-cancellation-and-deletion) |
+| Do not cancel during finalization. | [file-transfer.md](../design/file-transfer.md#do-not-overwrite-outputs-and-do-not-cancel-during-finalization) |
 | Retain existing session lifetime and transport. | [daemon-api.md](../design/daemon-api.md#62-session-transport-and-storage) |
 
 ### 4.2 Scope of Impact
@@ -63,7 +68,8 @@ Move authentication dependencies and tests between crates. Preserve the owner da
 | [1](#s-1) | Move owner authentication |  | not started |
 | [2](#s-2) | Move Library resolution |  | not started |
 | [3](#s-3) | Constrain publication and subscription inputs | 2 | not started |
-| [4](#s-4) | Exercise the daemon with existing state | 1, 3 | not started |
+| [5](#s-5) | Move output access and removal | 3 | not started |
+| [4](#s-4) | Exercise the daemon with existing state | 1, 3, 5 | not started |
 
 Run `cargo make test` in `daemon/` after each step. Keep the build green and update design references when their targets move.
 
@@ -103,6 +109,18 @@ Accept upload declarations or a root ID and relative Library path. Derive stagin
 **Completion criterion**
 Names of 255 bytes pass the length check and 256 bytes fail. Library publication retains the size and modification checks. No public transfer constructor takes a staging directory or an arbitrary output path.
 
+<a id="s-5"></a>
+### Step 5. Move output access and removal
+
+**Locations to change**
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L514), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L540), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L826) and [file_subscriber.rs](../../daemon/modules/engine/src/core/negotiator/file/file_subscriber.rs#L53). Update the subscription service.
+
+**What to do**
+Put the status checks of cancellation and removal, and the optional output deletion, behind the subscription service. Return an open reader and its metadata for the HTTP range handling. Keep per-destination locking, non-replacing placement and cleanup retries in the Store. Remove the temporary deletion workflow of the daemon. Exercise cancellation and deletion through both the service and the router.
+
+**Completion criterion**
+Finalization rejects cancellation and deletion. An output deletion error other than a missing file leaves the row available for retry. The router does not open or delete output paths.
+
 <a id="s-4"></a>
 ### Step 4. Exercise the daemon with existing state
 
@@ -125,6 +143,7 @@ Run from the repository root with Web dependencies and the Playwright Chromium b
 | 2 | `cd daemon && cargo make test` | Engine tests cover stable IDs, a valid nested file, absolute paths, parent traversal and links into and out of a root. |
 | 3 | `cd daemon && cargo make test` | Service and router tests reject invalid names, oversized uploads and escaping Library sources. Valid Library files are read in place. Uploads stay under the configured staging directory and subscriptions reserve only configured destinations even when a caller attempts an override. |
 | 4 | `(cd daemon && cargo build -p omnius-axus-daemon) && (cd ui-web && npm run test:e2e)` | The browser flow passes against the rebuilt daemon. |
+| 5 | `cd daemon && cargo make test` | Service and router tests agree on cancellation and deletion for unknown, active, finalizing and terminal rows. Both retain the output by default and remove it on explicit request. |
 
 ## 7. Risks and Rollback
 

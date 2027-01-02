@@ -1,9 +1,9 @@
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
 
-use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
+use omnius_core_base::sleeper::Sleeper;
 
 use crate::{
     base::lifecycle::Shutdown,
@@ -18,7 +18,6 @@ use super::{
 
 #[derive(Debug, Clone)]
 pub struct FileExchangerOption {
-    pub state_dir: PathBuf,
     /// Sessions dialed for the root hashes of Downloading subscribed files.
     pub max_connected_session_for_fetch_count: usize,
     /// Sessions dialed for the other provided root hashes.
@@ -29,10 +28,9 @@ pub struct FileExchangerOption {
     pub unchoke_count: usize,
 }
 
-impl FileExchangerOption {
-    pub fn new(state_dir: PathBuf) -> Self {
+impl Default for FileExchangerOption {
+    fn default() -> Self {
         Self {
-            state_dir,
             max_connected_session_for_fetch_count: 16,
             max_connected_session_for_serve_count: 8,
             max_accepted_session_count: 16,
@@ -61,50 +59,27 @@ impl Shutdown for FileExchanger {
         self.task_accepter.shutdown().await;
         self.task_upkeep.shutdown().await;
         self.ctx.tasks.shutdown().await;
-        self.ctx.file_publisher.shutdown().await;
-        self.ctx.file_subscriber.shutdown().await;
     }
 }
 
 impl FileExchanger {
     const CONNECTOR_COUNT: usize = 3;
 
-    pub fn file_publisher(&self) -> &Arc<FilePublisher> {
-        &self.ctx.file_publisher
-    }
-
-    pub fn file_subscriber(&self) -> &Arc<FileSubscriber> {
-        &self.ctx.file_subscriber
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub async fn new(
+        file_publisher: Arc<FilePublisher>,
+        file_subscriber: Arc<FileSubscriber>,
         session_connector: Arc<SessionConnector>,
         session_accepter: Arc<SessionAccepter>,
         location_finder: Arc<dyn LocationFinder>,
-        tsid_provider: Arc<Mutex<dyn TsidProvider + Send + Sync>>,
-        clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
         rng: Arc<Mutex<dyn rand::Rng + Send + Sync>>,
         option: FileExchangerOption,
         intervals: FileExchangerIntervals,
     ) -> Result<Self> {
-        let file_publisher = FilePublisher::new(&option.state_dir.join("file_publisher"), tsid_provider.clone(), clock.clone(), sleeper.clone()).await?;
-        let file_subscriber = match FileSubscriber::new(&option.state_dir.join("file_subscriber"), tsid_provider, clock, sleeper.clone()).await {
-            Ok(file_subscriber) => file_subscriber,
-            Err(error) => {
-                file_publisher.shutdown().await;
-                return Err(error);
-            }
-        };
-
         let ctx = Arc::new(ExchangeContext::new(file_publisher, file_subscriber, location_finder, rng.clone(), option, intervals));
         // The first refresh makes the provided root hashes known before any task decides on them.
-        if let Err(error) = ctx.refresh_root_hashes().await {
-            ctx.file_publisher.shutdown().await;
-            ctx.file_subscriber.shutdown().await;
-            return Err(error);
-        }
+        ctx.refresh_root_hashes().await?;
 
         let task_connectors = (0..Self::CONNECTOR_COUNT)
             .map(|_| TaskConnector::new(ctx.clone(), session_connector.clone(), sleeper.clone(), rng.clone()))
@@ -280,8 +255,10 @@ mod tests {
         }
     }
 
-    /// A FileExchanger node. Its peers are told by the test, or found through a real NodeFinder.
+    /// A node with a publisher, a subscriber and a FileExchanger. Its peers are told by the test, or found through a real NodeFinder.
     struct TestNode {
+        publisher: Arc<FilePublisher>,
+        subscriber: Arc<FileSubscriber>,
         exchanger: FileExchanger,
         endpoint: Endpoint,
         locations: Option<Arc<FixedLocationFinder>>,
@@ -302,14 +279,15 @@ mod tests {
             let dir = tempfile::tempdir()?;
             let endpoint = Endpoint::new(dir.path(), &[SessionType::FileExchanger]).await?;
             let locations = Arc::new(FixedLocationFinder::new(endpoint.profile.id().to_vec()));
-            let mut option = FileExchangerOption::new(dir.path().join("exchanger"));
+            let (publisher, subscriber) = Self::open_stores(dir.path()).await?;
+            let mut option = FileExchangerOption::default();
             adjust(&mut option);
             let exchanger = FileExchanger::new(
+                publisher.clone(),
+                subscriber.clone(),
                 endpoint.session_connector.clone(),
                 endpoint.session_accepter.clone(),
                 locations.clone(),
-                tsid_provider(),
-                Arc::new(ClockUtc),
                 Arc::new(SleeperImpl),
                 Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
                 option,
@@ -318,6 +296,8 @@ mod tests {
             .await?;
 
             Ok(Self {
+                publisher,
+                subscriber,
                 exchanger,
                 endpoint,
                 locations: Some(locations),
@@ -364,26 +344,37 @@ mod tests {
                 )
                 .await?,
             );
+            let (publisher, subscriber) = Self::open_stores(dir.path()).await?;
             let exchanger = FileExchanger::new(
+                publisher.clone(),
+                subscriber.clone(),
                 endpoint.session_connector.clone(),
                 endpoint.session_accepter.clone(),
                 Arc::new(NodeFinderLocationFinder::new(node_finder.clone())),
-                tsid_provider(),
-                clock,
                 sleeper,
                 rng,
-                FileExchangerOption::new(dir.path().join("exchanger")),
+                FileExchangerOption::default(),
                 fast_intervals(),
             )
             .await?;
 
             Ok(Self {
+                publisher,
+                subscriber,
                 exchanger,
                 endpoint,
                 locations: None,
                 node_finder: Some(node_finder),
                 dir,
             })
+        }
+
+        async fn open_stores(dir: &Path) -> Result<(Arc<FilePublisher>, Arc<FileSubscriber>)> {
+            let clock: Arc<dyn Clock + Send + Sync> = Arc::new(ClockUtc);
+            let sleeper: Arc<dyn Sleeper + Send + Sync> = Arc::new(SleeperImpl);
+            let publisher = FilePublisher::new(&dir.join("file_publisher"), tsid_provider(), clock.clone(), sleeper.clone()).await?;
+            let subscriber = FileSubscriber::new(&dir.join("file_subscriber"), tsid_provider(), clock, sleeper).await?;
+            Ok((publisher, subscriber))
         }
 
         fn id(&self) -> Vec<u8> {
@@ -480,6 +471,8 @@ mod tests {
 
         async fn shutdown(&self) {
             self.exchanger.shutdown().await;
+            self.publisher.shutdown().await;
+            self.subscriber.shutdown().await;
             if let Some(node_finder) = &self.node_finder {
                 node_finder.shutdown().await;
             }
@@ -1140,35 +1133,34 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the exchanger does not own the local processing, so stopping it must leave the encoder and the decoder running.
     #[tokio::test]
-    async fn new_shuts_down_publisher_when_subscriber_start_fails() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let endpoint = Endpoint::new(dir.path(), &[SessionType::FileExchanger]).await?;
-        // The publisher starts first, and the subscriber's directory is a file so that its start fails.
-        let state_dir = dir.path().join("state");
-        tokio::fs::create_dir_all(&state_dir).await?;
-        tokio::fs::write(state_dir.join("file_subscriber"), b"").await?;
-        let tsid_provider = tsid_provider();
+    async fn the_publisher_and_the_subscriber_keep_working_after_the_exchanger_stops() -> TestResult {
+        let node = TestNode::new().await?;
+        let content = content(BLOCK_SIZE as usize * 2);
+        let source = node.dir.path().join("source.bin");
+        tokio::fs::write(&source, &content).await?;
+        node.exchanger.shutdown().await;
 
-        let result = FileExchanger::new(
-            endpoint.session_connector.clone(),
-            endpoint.session_accepter.clone(),
-            Arc::new(FixedLocationFinder::new(endpoint.profile.id().to_vec())),
-            tsid_provider.clone(),
-            Arc::new(ClockUtc),
-            Arc::new(SleeperImpl),
-            Arc::new(Mutex::new(ChaCha20Rng::from_rng(&mut UnwrapErr(SysRng)))),
-            FileExchangerOption::new(state_dir.clone()),
-            fast_intervals(),
-        )
-        .await;
+        node.publisher.import(source.to_str().unwrap(), "source.bin", BLOCK_SIZE, None, 0).await?;
+        Watchdog::wait_for("the published root hash appears", || async {
+            !node.publisher.get_published_root_hashes().await.unwrap().is_empty()
+        })
+        .await?;
+        let root_hash = node.publisher.get_published_root_hashes().await?.pop().unwrap();
 
-        endpoint.session_accepter.shutdown().await;
-        assert!(result.is_err());
-        assert!(state_dir.join("file_publisher/blocks/LOCK").is_file());
-        // The encoder ended and released its store, so the same RocksDB can be opened again.
-        let publisher = FilePublisher::new(&state_dir.join("file_publisher"), tsid_provider, Arc::new(ClockUtc), Arc::new(SleeperImpl)).await?;
-        publisher.shutdown().await;
+        let (id, output) = node.subscribe(&root_hash, "output.bin").await?;
+        Watchdog::wait_for("the subscribed file completes", || async {
+            for (block_hash, _) in node.subscriber.get_missing_blocks(&root_hash).await.unwrap() {
+                let value = node.publisher.read_block(&root_hash, &block_hash).await.unwrap().unwrap();
+                node.subscriber.write_block(&root_hash, &block_hash, value).await.unwrap();
+            }
+            node.subscriber.find_file(&id).await.unwrap().unwrap().status == SubscribedFileRecordStatus::Completed
+        })
+        .await?;
+
+        assert_eq!(tokio::fs::read(&output).await?, content);
+        node.shutdown().await;
         Ok(())
     }
 }

@@ -1,10 +1,12 @@
 use std::{path::Path, sync::Arc};
 
+use async_trait::async_trait;
 use jiff::Timestamp;
 
 use omnius_core_base::clock::Clock;
 
 use crate::{
+    base::lifecycle::Shutdown,
     model::{Profile, ProfileDraft, ProfileId},
     prelude::*,
 };
@@ -28,6 +30,14 @@ pub struct ProfileStore {
     clock: Arc<dyn Clock + Send + Sync>,
     /// Serializes updates so two drafts cannot sign from the same snapshot.
     update_lock: TokioMutex<()>,
+}
+
+#[async_trait]
+impl Shutdown for ProfileStore {
+    /// Closes the database pool so the owner releases its state directory.
+    async fn shutdown(&self) {
+        self.repo.shutdown().await;
+    }
 }
 
 impl ProfileStore {
@@ -112,11 +122,6 @@ impl ProfileStore {
 
     pub async fn activate(&self, id: &ProfileId) -> Result<()> {
         self.repo.activate(id).await
-    }
-
-    /// Closes the database pool so the service releases its state directory.
-    pub async fn shutdown(&self) {
-        self.repo.shutdown().await;
     }
 
     /// Signs and stores a complete draft as the next version of `id`.

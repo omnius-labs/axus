@@ -144,8 +144,9 @@ stateDiagram-v2
 
 The hash set of the next rank obtained during decoding becomes the fetch target of the next Downloading.
 cancel turns Downloading and Decoding into Canceled, keeping the rows and the blocks.
-remove deletes the rows of subscribed files other than Finalizing, and when no subscribed file references the root hash anymore, also deletes the block rows and bodies.
-cancel and remove of Finalizing are rejected. cancel of Completed, Failed, and Canceled does not change state.
+remove deletes the row of a subscribed file that is Completed, Failed, or Canceled, and when no subscribed file references the root hash anymore, also deletes the block rows and bodies.
+remove of Downloading, Decoding, and Finalizing is rejected and leaves the decoder running, so an active subscribed file has to be canceled first.
+cancel of Finalizing is rejected. cancel of Completed, Failed, and Canceled does not change state.
 
 Multiple subscribed files may reference the same root hash, and the block rows and bodies are shared per root hash.
 Saving a block updates the progress of all Downloading subscribed files that reference that root hash.
@@ -465,8 +466,8 @@ Serializing with a per-file lock requires managing a lock table, and cancel wait
 
 **Decision**
 cancel turns a subscribed file that is fetching or decoding into Canceled, keeping the row and blocks.
-remove deletes rows other than Finalizing and deletes blocks that have lost their references.
-Both are rejected during finalization, and output files are not deletion targets.
+remove deletes the row of a subscribed file that has ended and deletes blocks that have lost their references. It is rejected while the subscribed file is active.
+cancel is rejected during finalization, and output files are not deletion targets.
 
 **Rationale**
 To keep a cancelled subscribed file as a record while still having a way to delete every row including Completed and Failed.

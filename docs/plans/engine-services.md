@@ -37,9 +37,7 @@ The names of the API resources are a [deferred decision](../design/daemon-api.md
 
 ## 3. Current State
 
-[AxusService](../../daemon/modules/engine/src/service.rs#L21) holds the operations on subscribed files, Profiles and the node, and nearly all of them forward to `core` in one line.
-The handlers for [subscribed files](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L67) in the daemon build output paths.
-[FileSubscriberStore](../../daemon/modules/engine/src/core/file/subscriber/store.rs#L196) cancels an active subscribed file before removing it, while the API answers `409`; only the handler keeps the two apart.
+[AxusService](../../daemon/modules/engine/src/service.rs#L18) holds the operations on Profiles and the node, and nearly all of them forward to `core` in one line.
 
 ## 4. Change Approach
 
@@ -66,7 +64,7 @@ The Rust API of the engine changes for direct callers. HTTP clients, peers, conf
 | --- | --- | --- | --- |
 | [1](#s-1) | `Engine` and owner authentication |  | done |
 | [2](#s-2) | Library and published files | 1 | done |
-| [3](#s-3) | Subscribed files | 2 | not started |
+| [3](#s-3) | Subscribed files | 2 | done |
 | [4](#s-4) | Profile and node, and the end of `AxusService` | 3 | not started |
 
 Each step keeps the build green, compares the HTTP responses of the daemon before and after, and updates the design documents whose targets it reaches.
@@ -91,9 +89,6 @@ A direct caller is rejected for an invalid name, an oversized upload and a path 
 
 <a id="s-3"></a>
 ### Step 3. Subscribed files
-
-**Locations to change**
-[subscribed_files.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L67), its [download route](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files/route.rs#L29) and [store.rs](../../daemon/modules/engine/src/core/file/subscriber/store.rs#L196).
 
 **What to do**
 Create a subscribed file from a root hash and a file name, and return an opened output with its metadata. Let the store refuse to remove an active row, as the publisher's store does. Rename `OutputPublication` to `FileOutputPlacement`.

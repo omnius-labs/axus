@@ -171,7 +171,7 @@ The finalization order is fixed as follows.
 
 1. The Store deletes an existing file at the temporary output name, creates a new one, and hands a writer to the Task. If it cannot be created, such as when the name is too long, it becomes Failed. The Task decodes only into the temporary output.
 2. After the writer's `flush`, the Store `sync_all`s the temporary output.
-3. In one SQLite transaction, conditionally update Decoding to Finalizing. If cancel/remove is already finalized, do not place and delete the temporary output. This is where finalization begins.
+3. In one SQLite transaction, conditionally update Decoding to Finalizing. If a cancel is already finalized, do not place and delete the temporary output. This is where finalization begins.
 4. Place the temporary output at the destination with a rename that does not replace an existing entry, and sync the directory entry per §4.2.
 5. Persist Completed in SQLite. Success is returned after this.
 
@@ -198,7 +198,7 @@ Only this subscribed file remains Finalizing, and it does not stop other subscri
 Cancel before finalization first performs a conditional update from Downloading or Decoding to Canceled, then waits for the Task's writer to stop and deletes the temporary output.
 Because the update is finalized first, the Task does not advance to Finalizing and does not try to place a deleted temporary output.
 Even if the temporary output deletion fails, Canceled is not returned, and the leftover temporary output is deleted by the sweep.
-Remove before finalization runs the same conditional update to Canceled, deletes the temporary output, and then deletes the row. If the deletion fails, it leaves the Canceled row and fails the remove. As long as the row remains, the temporary output's name can be derived from the row.
+Remove rejects a row that is Downloading, Decoding, or Finalizing. For a row that has ended, it deletes a leftover temporary output and then deletes the row. If the deletion fails, it leaves the row and fails the remove. As long as the row remains, the temporary output's name can be derived from the row.
 The subscriber sweep deletes, in addition to the bodies of unreferenced roots, the temporary outputs pointed to by Canceled and Failed rows.
 For those rows, a destination directory that no longer exists counts as the temporary output already being gone, so neither remove nor the sweep waits for a directory that may never return.
 When such a disk returns, the startup sweep deletes the temporary output of a row that remains. If the row was already removed, the sweep cannot derive the temporary filename and leaves the file in place until the user deletes it.
@@ -348,7 +348,7 @@ The destination is stored as the resolved parent directory's absolute path and t
 Reserved temporary output names are rejected at registration without distinguishing ASCII letter case.
 Rank 0 is decoded into the temporary output, and after the writer's `flush` and the file's `sync_all`, Finalizing is recorded with a conditional update.
 Placement uses the per-OS non-replacing rename, and Completed is recorded after the parent directory's `sync_all` on Linux and macOS and after `MOVEFILE_WRITE_THROUGH` on Windows succeeds.
-Finalizing recovery and temporary output reclamation by cancel/remove before finalization are implemented.
+Finalizing recovery and temporary output reclamation by a cancel before finalization are implemented.
 The subscriber's runtime sweep reclaims unreferenced roots and the temporary outputs of Canceled and Failed.
 I/O failures during Finalizing placement and the sweep are retried by TaskDecoder with increasing intervals.
 The retry wait responds to CancellationToken cancellation and shutdown.

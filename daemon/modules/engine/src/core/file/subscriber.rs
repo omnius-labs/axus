@@ -7,15 +7,15 @@ use tokio_util::bytes::Bytes;
 use omnius_core_base::{clock::Clock, sleeper::Sleeper, tsid::TsidProvider};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
-use crate::{base::lifecycle::Shutdown, prelude::*};
+use crate::{base::lifecycle::Shutdown, model::SubscribedFileRemoveResult, prelude::*};
 
 use self::{
-    output_publication::OutputPublication, store::FileSubscriberStore, subscribed_file_record::SubscribedFileRecord, task_decoder::TaskDecoder,
+    output_placement::FileOutputPlacement, store::FileSubscriberStore, subscribed_file_record::SubscribedFileRecord, task_decoder::TaskDecoder,
     write_block_result::WriteBlockResult,
 };
 
 mod output_locks;
-mod output_publication;
+mod output_placement;
 mod repo;
 mod store;
 pub(crate) mod subscribed_file_record;
@@ -43,7 +43,7 @@ impl FileSubscriber {
         clock: Arc<dyn Clock + Send + Sync>,
         sleeper: Arc<dyn Sleeper + Send + Sync>,
     ) -> Result<Arc<Self>> {
-        let store = FileSubscriberStore::open(state_dir, Arc::new(OutputPublication), tsid_provider, clock.clone()).await?;
+        let store = FileSubscriberStore::open(state_dir, Arc::new(FileOutputPlacement), tsid_provider, clock.clone()).await?;
         let task_decoder = TaskDecoder::new(store.clone(), clock, sleeper).await?;
         Ok(Arc::new(Self { store, task_decoder }))
     }
@@ -52,14 +52,22 @@ impl FileSubscriber {
         self.task_decoder.wake();
         Ok(id)
     }
-    pub async fn cancel(&self, id: &str) -> Result<()> {
-        self.store.cancel(id).await?;
-        self.task_decoder.cancel(id).await;
-        self.store.discard_output(id).await
+    /// Stops the work and returns the subscribed file after the request. One that is Finalizing or has ended is unchanged.
+    pub async fn cancel(&self, id: &str) -> Result<Option<SubscribedFileRecord>> {
+        let Some(file) = self.store.cancel(id).await? else {
+            return Ok(None);
+        };
+        if !file.status.is_active() {
+            self.task_decoder.cancel(id).await;
+            self.store.discard_output(id).await?;
+        }
+        Ok(Some(file))
     }
-    pub async fn remove(&self, id: &str) -> Result<()> {
-        self.store.cancel(id).await?;
-        self.task_decoder.cancel(id).await;
+    pub async fn remove(&self, id: &str) -> Result<SubscribedFileRemoveResult> {
+        // The decoder of a canceled row can still be running when the cancel was interrupted. An active row keeps its decoder.
+        if self.store.find_file(id).await?.is_some_and(|file| !file.status.is_active()) {
+            self.task_decoder.cancel(id).await;
+        }
         self.store.remove(id).await
     }
     pub async fn write_block(&self, root_hash: &OmniHash, block_hash: &OmniHash, bytes: Bytes) -> Result<WriteBlockResult> {

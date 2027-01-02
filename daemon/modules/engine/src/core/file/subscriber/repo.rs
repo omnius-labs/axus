@@ -166,19 +166,17 @@ SELECT DISTINCT blocks.block_hash, blocks.rank
             != 0)
     }
 
-    pub async fn cancel(&self, id: &str) -> Result<()> {
+    /// Cancels the row when it is Downloading or Decoding, and returns it as it is after that.
+    pub async fn cancel(&self, id: &str) -> Result<Option<SubscribedFileRecord>> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("UPDATE files SET status = 'Canceled', updated_at = ? WHERE id = ? AND status IN ('Downloading', 'Decoding')")
             .bind(StoredTimestamp::from(self.clock.now()))
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let status: Option<SubscribedFileRecordStatus> = sqlx::query_scalar("SELECT status FROM files WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
-        if status == Some(SubscribedFileRecordStatus::Finalizing) {
-            return Err(Error::new(ErrorKind::Reject).with_message("subscribed file is finalizing"));
-        }
+        let row: Option<SubscribedFileRow> = sqlx::query_as("SELECT * FROM files WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
-        Ok(())
+        row.map(SubscribedFileRow::into).transpose()
     }
 
     pub async fn find_finalizing_files(&self) -> Result<Vec<SubscribedFileRecord>> {
@@ -323,8 +321,8 @@ SELECT *
         };
 
         let file = res.into()?;
-        if file.status == SubscribedFileRecordStatus::Finalizing {
-            return Err(Error::new(ErrorKind::Reject).with_message("subscribed file is finalizing"));
+        if file.status.is_active() {
+            return Err(Error::new(ErrorKind::Reject).with_message("subscribed file is active"));
         }
 
         sqlx::query(
@@ -616,6 +614,8 @@ mod tests {
             let current = repo.find_file_by_id("first").await?.unwrap();
             assert!(repo.transition("first", &current.status, &terminal, None).await?);
             repo.insert_file_and_blocks(&second, &[]).await?;
+            assert!(repo.delete_file("second").await.is_err());
+            repo.cancel("second").await?;
             repo.delete_file("second").await?;
         }
         repo.delete_file("first").await?;

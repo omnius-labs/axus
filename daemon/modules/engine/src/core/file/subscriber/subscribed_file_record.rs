@@ -75,7 +75,6 @@ impl From<SubscribedFileRecord> for SubscribedFile {
             SubscribedFileRecordStatus::Failed | SubscribedFileRecordStatus::Unknown => SubscribedFileStatus::Failed,
         };
         Self {
-            output_path: file.output_path(),
             id: file.id,
             root_hash: file.root_hash,
             output_name: file.output_name,
@@ -99,6 +98,13 @@ pub enum SubscribedFileRecordStatus {
     Completed,
     Failed,
     Canceled,
+}
+
+impl SubscribedFileRecordStatus {
+    /// Whether the row still has work to do. A row that has ended never becomes active again.
+    pub fn is_active(&self) -> bool {
+        matches!(self, Self::Downloading | Self::Decoding | Self::Finalizing)
+    }
 }
 
 impl sqlx::Type<sqlx::Sqlite> for SubscribedFileRecordStatus {

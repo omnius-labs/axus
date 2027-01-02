@@ -5,47 +5,23 @@ pub mod library;
 
 use std::sync::Arc;
 
-use omnius_core_omnikit::generated::omni_hash::OmniHash;
-
 use crate::{
     core::{
-        file::subscriber::FileSubscriber,
         node::node_finder::NodeFinder,
         profile::{exchanger::ProfileExchanger, store::ProfileStore},
     },
-    model::{NodeProfile, Profile, ProfileDraft, ProfileId, SubscribedFile},
+    model::{NodeProfile, Profile, ProfileDraft, ProfileId},
     prelude::*,
 };
 
 /// The operations that have no service of their own yet. [`Engine`](engine::Engine) starts and stops the components behind them.
 pub struct AxusService {
     node_finder: Arc<NodeFinder>,
-    file_subscriber: Arc<FileSubscriber>,
     profile_store: Arc<ProfileStore>,
     profile_exchanger: Arc<ProfileExchanger>,
 }
 
 impl AxusService {
-    pub async fn create_subscribed_file(&self, root_hash: &OmniHash, output_path: &str) -> Result<String> {
-        self.file_subscriber.subscribe(root_hash, output_path, None, 0).await
-    }
-
-    pub async fn get_subscribed_file(&self, id: &str) -> Result<Option<SubscribedFile>> {
-        Ok(self.file_subscriber.find_file(id).await?.map(SubscribedFile::from))
-    }
-
-    pub async fn list_subscribed_files(&self) -> Result<Vec<SubscribedFile>> {
-        Ok(self.file_subscriber.list_files().await?.into_iter().map(SubscribedFile::from).collect())
-    }
-
-    pub async fn cancel_subscribed_file(&self, id: &str) -> Result<()> {
-        self.file_subscriber.cancel(id).await
-    }
-
-    pub async fn remove_subscribed_file(&self, id: &str) -> Result<()> {
-        self.file_subscriber.remove(id).await
-    }
-
     pub fn my_node_profile(&self) -> NodeProfile {
         self.node_finder.my_node_profile()
     }

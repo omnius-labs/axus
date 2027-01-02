@@ -9,7 +9,7 @@ use axum::{
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio_util::io::ReaderStream;
 
-use omnius_axus_engine::model::SubscribedFileStatus;
+use omnius_axus_engine::model::SubscribedFileOpenResult;
 
 use crate::{interface::error::ApiError, state::DaemonState};
 
@@ -27,22 +27,19 @@ impl DownloadContentRoute {
     }
 
     async fn send(state: &DaemonState, id: &str, headers: &HeaderMap) -> std::result::Result<Response, ApiError> {
-        let Some(subscribed_file) = state.service().get_subscribed_file(id).await? else {
-            return Err(ApiError::not_found("no such subscribed file"));
+        let content = match state.engine.file.open_subscribed_file_content(id).await? {
+            SubscribedFileOpenResult::Opened(content) => content,
+            SubscribedFileOpenResult::NotCompleted => return Err(ApiError::conflict("the subscribed file is not completed")),
+            SubscribedFileOpenResult::NotFound => return Err(ApiError::not_found("no such subscribed file")),
         };
-        if subscribed_file.status != SubscribedFileStatus::Completed {
-            return Err(ApiError::conflict("the subscribed file is not completed"));
-        }
-        let path = subscribed_file.output_path;
-        let metadata = tokio::fs::metadata(&path).await?;
-        let size = metadata.len();
-        let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let size = content.size;
+        let modified = content.modified_at.unwrap_or(SystemTime::UNIX_EPOCH);
         let modified = modified.duration_since(SystemTime::UNIX_EPOCH).map(|value| value.as_secs()).unwrap_or(0);
         let etag = format!("\"{size}-{modified}\"");
 
         let mut builder = Response::builder()
             .header(header::CONTENT_TYPE, "application/octet-stream")
-            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", subscribed_file.output_name))
+            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", content.file_name))
             .header("x-content-type-options", "nosniff")
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::ETAG, etag.clone());
@@ -51,7 +48,7 @@ impl DownloadContentRoute {
             return Ok(builder.status(StatusCode::NOT_MODIFIED).body(Body::empty()).unwrap());
         }
 
-        let mut file = tokio::fs::File::open(&path).await?;
+        let mut file = content.file;
         let (status, start, length) = match headers.get(header::RANGE).and_then(|value| value.to_str().ok()) {
             Some(value) => {
                 let (start, end) = Self::parse_range(value, size)?;
@@ -106,7 +103,7 @@ mod tests {
     #[tokio::test]
     async fn two_daemons_transfer_a_file_through_the_api() -> TestResult {
         let publisher = TestDaemon::start().await?;
-        let subscriber = TestDaemon::start_with(vec![publisher.state.service().my_node_profile().clone()], None, vec![]).await?;
+        let subscriber = TestDaemon::start_with(vec![publisher.state.engine.axus_service.my_node_profile().clone()], None, vec![]).await?;
         let content: Vec<u8> = (0..3 * 1024 * 1024 + 17).map(|i: u32| (i % 251) as u8).collect();
 
         let published_file = publisher.create_published_file("movie.bin", content.len()).await?;

@@ -1,7 +1,4 @@
-use omnius_axus_engine::service::{
-    AxusService,
-    engine::{Engine, EngineConfig},
-};
+use omnius_axus_engine::service::engine::{Engine, EngineConfig};
 
 use crate::{config::DaemonConfig, prelude::*};
 
@@ -20,7 +17,6 @@ impl DaemonState {
     pub(crate) async fn build(conf: DaemonConfig, engine_conf: EngineConfig) -> Result<Self> {
         let state_dir = conf.core.state_dir.clone();
         tokio::fs::create_dir_all(&state_dir).await?;
-        tokio::fs::create_dir_all(&conf.storage.download_dir).await?;
 
         let engine = Engine::open(engine_conf).await?;
 
@@ -29,10 +25,6 @@ impl DaemonState {
 
     pub async fn shutdown(&self) {
         self.engine.shutdown().await;
-    }
-
-    pub fn service(&self) -> &AxusService {
-        &self.engine.axus_service
     }
 }
 

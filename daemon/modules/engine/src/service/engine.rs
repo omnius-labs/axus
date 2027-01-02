@@ -58,6 +58,8 @@ pub struct EngineConfig {
     pub library_roots: Vec<PathBuf>,
     /// Largest declared size of an upload in bytes. Zero means no limit.
     pub max_upload_size: i64,
+    /// Receives the output of every subscribed file, and is created when it does not exist.
+    pub download_dir: PathBuf,
     /// The `host:port` of the P2P listener.
     pub listen_addr: String,
     /// 空なら、待ち受けアドレスから広告するアドレスを決める
@@ -204,6 +206,7 @@ impl Engine {
 
         let staging_dir = state_dir.join("uploads");
         tokio::fs::create_dir_all(&staging_dir).await?;
+        tokio::fs::create_dir_all(&conf.download_dir).await?;
         let file_dir = state_dir.join("file_exchanger");
         let file_publisher = started.add(FilePublisher::new(&file_dir.join("file_publisher"), tsid_provider.clone(), clock.clone(), sleeper.clone()).await?);
         let file_subscriber = started.add(FileSubscriber::new(&file_dir.join("file_subscriber"), tsid_provider, clock.clone(), sleeper.clone()).await?);
@@ -240,13 +243,14 @@ impl Engine {
             library: library.clone(),
             file: FileService {
                 publisher: file_publisher,
+                subscriber: file_subscriber,
                 library,
                 staging_dir,
                 max_upload_size: conf.max_upload_size,
+                download_dir: conf.download_dir,
             },
             axus_service: AxusService {
                 node_finder,
-                file_subscriber,
                 profile_store,
                 profile_exchanger,
             },

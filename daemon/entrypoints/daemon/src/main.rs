@@ -6,7 +6,6 @@ mod config;
 mod error;
 mod executor;
 mod interface;
-mod library;
 mod prelude;
 mod result;
 mod state;

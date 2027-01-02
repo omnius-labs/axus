@@ -36,7 +36,6 @@ http = { workspace = true }
 bytes = { workspace = true }
 axum = { workspace = true }
 axum-extra = { workspace = true }
-sha3 = { workspace = true }
 futures-util = { workspace = true }
 tower = { workspace = true }
 

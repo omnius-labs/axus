@@ -47,13 +47,17 @@ use crate::{
     },
     model::NodeProfile,
     prelude::*,
-    service::{AxusService, auth::AuthService},
+    service::{AxusService, auth::AuthService, file::FileService, library::LibraryService},
 };
 
 /// What the engine needs to open: where its state lives and how it joins the network.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub state_dir: PathBuf,
+    /// The directories files may be published from.
+    pub library_roots: Vec<PathBuf>,
+    /// Largest declared size of an upload in bytes. Zero means no limit.
+    pub max_upload_size: i64,
     /// The `host:port` of the P2P listener.
     pub listen_addr: String,
     /// 空なら、待ち受けアドレスから広告するアドレスを決める
@@ -66,6 +70,8 @@ pub struct EngineConfig {
 /// One node: the feature services and the components they share, started and stopped together.
 pub struct Engine {
     pub auth: Arc<AuthService>,
+    pub library: Arc<LibraryService>,
+    pub file: FileService,
     pub axus_service: AxusService,
     started: StartedComponents,
 }
@@ -108,6 +114,7 @@ impl Engine {
             profile.to_uri()?;
         }
         NodeProfile::validate_addr_byte_lengths(&conf.advertise_addrs)?;
+        let library = Arc::new(LibraryService::open(&conf.library_roots).await?);
         let tcp_accepter = ConnectionTcpAccepterImpl::new(&OmniAddr::from_host_and_port_str(&conf.listen_addr)?, conf.use_upnp).await?;
         let my_addrs = if conf.advertise_addrs.is_empty() {
             tcp_accepter.get_advertised_addrs().await?
@@ -195,6 +202,8 @@ impl Engine {
         // 他の node の設定 p2p.bootstrap_nodes に書けるよう、起動時の制約を適用した NodeProfile を記録する
         info!(node_profile = node_finder.my_node_profile().to_uri()?, "node profile");
 
+        let staging_dir = state_dir.join("uploads");
+        tokio::fs::create_dir_all(&staging_dir).await?;
         let file_dir = state_dir.join("file_exchanger");
         let file_publisher = started.add(FilePublisher::new(&file_dir.join("file_publisher"), tsid_provider.clone(), clock.clone(), sleeper.clone()).await?);
         let file_subscriber = started.add(FileSubscriber::new(&file_dir.join("file_subscriber"), tsid_provider, clock.clone(), sleeper.clone()).await?);
@@ -228,9 +237,15 @@ impl Engine {
 
         Ok(Self {
             auth,
+            library: library.clone(),
+            file: FileService {
+                publisher: file_publisher,
+                library,
+                staging_dir,
+                max_upload_size: conf.max_upload_size,
+            },
             axus_service: AxusService {
                 node_finder,
-                file_publisher,
                 file_subscriber,
                 profile_store,
                 profile_exchanger,
@@ -247,8 +262,6 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::PathBuf, time::Duration};
-
     use testresult::TestResult;
 
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
@@ -256,7 +269,7 @@ mod tests {
     use crate::{
         model::{NodeProfile, Profile},
         protocol::{MessageCodec as _, node_profile::NodeProfileCodec},
-        test_support::Watchdog,
+        test_support::{TestEngine, Watchdog},
     };
 
     use super::*;
@@ -268,7 +281,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let conf = EngineConfig {
             advertise_addrs: vec![OmniAddr::new("a".repeat(513))],
-            ..config(dir.path().to_path_buf(), vec![])
+            ..TestEngine::config(dir.path().to_path_buf(), vec![])
         };
         assert!(Engine::open(conf).await.is_err());
         assert!(!dir.path().join("identity").exists());
@@ -285,11 +298,11 @@ mod tests {
         let subscriber_dir = state_dir.join("file_exchanger/file_subscriber");
         tokio::fs::create_dir_all(subscriber_dir.parent().unwrap()).await?;
         tokio::fs::write(&subscriber_dir, b"").await?;
-        assert!(Engine::open(config(state_dir.clone(), vec![])).await.is_err());
+        assert!(Engine::open(TestEngine::config(state_dir.clone(), vec![])).await.is_err());
         assert!(state_dir.join("file_exchanger/file_publisher/blocks/LOCK").is_file());
 
         tokio::fs::remove_file(&subscriber_dir).await?;
-        let engine = Engine::open(config(state_dir.clone(), vec![])).await?;
+        let engine = Engine::open(TestEngine::config(state_dir.clone(), vec![])).await?;
         engine.shutdown().await;
         Ok(())
     }
@@ -300,7 +313,7 @@ mod tests {
         let addrs: Vec<_> = (0..12).map(|i| OmniAddr::create_tcp("127.0.0.1".parse().unwrap(), 1000 + i)).collect();
         let conf = EngineConfig {
             advertise_addrs: addrs.clone(),
-            ..config(dir.path().join("state"), vec![])
+            ..TestEngine::config(dir.path().join("state"), vec![])
         };
         let engine = Engine::open(conf).await?;
         let profile = engine.axus_service.my_node_profile();
@@ -313,9 +326,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn profile_exchanger_fetches_a_profile_between_engines() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let owner = Engine::open(config(dir.path().join("owner"), vec![])).await?;
+        let owner = Engine::open(TestEngine::config(dir.path().join("owner"), vec![])).await?;
         let owner_profile = owner.axus_service.active_profile().await?.expect("a fresh node has an active profile");
-        let seeker = Engine::open(config(dir.path().join("seeker"), vec![owner.axus_service.my_node_profile()])).await?;
+        let seeker = Engine::open(TestEngine::config(dir.path().join("seeker"), vec![owner.axus_service.my_node_profile()])).await?;
 
         let fetched = Arc::new(Mutex::new(None::<Profile>));
         Watchdog::wait_for("the seeker fetches the owner's profile", || {
@@ -340,28 +353,11 @@ mod tests {
         let seeker_dir = dir.path().join("seeker");
         seeker.shutdown().await;
         drop(seeker);
-        let reopened = Engine::open(config(seeker_dir, vec![])).await?;
+        let reopened = Engine::open(TestEngine::config(seeker_dir, vec![])).await?;
         assert_eq!(reopened.axus_service.stored_profile(owner_profile.id()).await?, Some(owner_profile.clone()));
 
         reopened.shutdown().await;
         owner.shutdown().await;
         Ok(())
-    }
-
-    fn config(state_dir: PathBuf, bootstrap_node_profiles: Vec<NodeProfile>) -> EngineConfig {
-        EngineConfig {
-            state_dir,
-            listen_addr: "127.0.0.1:0".to_string(),
-            advertise_addrs: vec![],
-            use_upnp: false,
-            bootstrap_node_profiles,
-            node_finder_intervals: NodeFinderIntervals {
-                connect: Duration::from_millis(100),
-                compute: Duration::from_millis(100),
-                // The peer has three cycles to answer the handshake, which has to outlast the wait of its accept worker of one second.
-                communicate: Duration::from_millis(500),
-                lookup: Duration::from_millis(100),
-            },
-        }
     }
 }

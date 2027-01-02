@@ -35,7 +35,7 @@ impl UploadContentRoute {
             .and_then(|value| value.to_str().ok())
             .ok_or_else(|| ApiError::invalid_request("Content-Range is required"))?;
         let range = ContentRange::parse(range)?;
-        let Some(current) = state.service().get_published_file(id).await? else {
+        let Some(current) = state.engine.file.get_published_file(id).await? else {
             return Err(ApiError::not_found("no such published file"));
         };
         if current.status != PublishedFileStatus::Receiving {
@@ -54,7 +54,7 @@ impl UploadContentRoute {
             if total > range.end - range.start + 1 {
                 return Err(ApiError::payload_too_large("the body is longer than Content-Range"));
             }
-            let result = state.service().append_published_file_content(id, offset, chunk).await?;
+            let result = state.engine.file.append_published_file_content(id, offset, chunk).await?;
             match result {
                 AppendContentResult::Accepted { received_bytes } => offset = received_bytes,
                 AppendContentResult::OffsetMismatch { received_bytes } => {
@@ -71,7 +71,7 @@ impl UploadContentRoute {
         if total != range.end - range.start + 1 {
             return Err(ApiError::invalid_request("the body is shorter than Content-Range"));
         }
-        let Some(published_file) = state.service().get_published_file(id).await? else {
+        let Some(published_file) = state.engine.file.get_published_file(id).await? else {
             return Err(ApiError::not_found("no such published file"));
         };
         Ok(published_file)

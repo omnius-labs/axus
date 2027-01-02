@@ -1,6 +1,6 @@
 //! Test-only helpers shared by the engine's integration tests.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, path::PathBuf, time::Duration};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -14,7 +14,10 @@ use omnius_core_omnikit::{
     model::omni_addr::OmniAddr,
 };
 
-use crate::model::NodeProfile;
+use crate::{
+    model::NodeProfile,
+    service::engine::{EngineConfig, NodeFinderIntervals},
+};
 
 /// The safety net of a wait in an integration test. It exists to catch a hang, not to assert speed, so it is far
 /// larger than any operation the tests perform.
@@ -115,5 +118,29 @@ impl TestNodeProfile {
     pub(crate) fn random(addrs: Vec<OmniAddr>) -> NodeProfile {
         let signer = OmniSigner::new(OmniSignType::Ed25519_Sha3_256_Base64Url, "test").unwrap();
         NodeProfile::sign(&signer, addrs, Timestamp::now()).unwrap()
+    }
+}
+
+/// The configuration of an engine that listens on loopback and looks for peers without the production delays.
+pub(crate) struct TestEngine;
+
+impl TestEngine {
+    pub(crate) fn config(state_dir: PathBuf, bootstrap_node_profiles: Vec<NodeProfile>) -> EngineConfig {
+        EngineConfig {
+            state_dir,
+            library_roots: vec![],
+            max_upload_size: 0,
+            listen_addr: "127.0.0.1:0".to_string(),
+            advertise_addrs: vec![],
+            use_upnp: false,
+            bootstrap_node_profiles,
+            node_finder_intervals: NodeFinderIntervals {
+                connect: Duration::from_millis(100),
+                compute: Duration::from_millis(100),
+                // The peer has three cycles to answer the handshake, which has to outlast the wait of its accept worker of one second.
+                communicate: Duration::from_millis(500),
+                lookup: Duration::from_millis(100),
+            },
+        }
     }
 }

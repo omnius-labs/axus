@@ -34,6 +34,13 @@ pub enum AppendContentResult {
     NotReceiving,
 }
 
+pub enum PublishedFileCancelResult {
+    /// The state after the request. A published file that had already failed or been canceled is unchanged.
+    Canceled(PublishedFile),
+    Committed,
+    NotFound,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum PublishedFileRemoveResult {
     Removed,

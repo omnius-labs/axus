@@ -35,7 +35,7 @@ File search, writing messages, renaming or deleting a Profile, and a mode that r
 
 ## 3. Current State
 
-The REST API reaches the Profiles of the owner through [ProfileService](../../daemon/modules/engine/src/service/profile.rs), but no screen does.
+The browser and the REST API reach the Profiles of the owner through [ProfileService](../../daemon/modules/engine/src/service/profile.rs).
 No code adds a published file to a Profile, and nothing evaluates the trust lists or refreshes a fetched Profile.
 
 ## 4. Change Approach
@@ -60,7 +60,7 @@ Step 1 adds REST resources and screens and changes the Rust API of the Profile u
 
 | No. | Content | Depends on | Status |
 | --- | --- | --- | --- |
-| [1](#s-1) | Profiles in the REST API and the browser |  | in progress |
+| [1](#s-1) | Profiles in the REST API and the browser |  | done |
 | 2 | Published files in the active Profile | 1 | not started |
 | 3 | The evaluation and the refresh of followed Profiles | 1 | not started |
 | 4 | The author and the trust state in the browser | 2, 3 | not started |
@@ -89,4 +89,4 @@ Run from the repository root with Web dependencies and the Playwright Chromium b
 
 A publish that completes while the detail screen is open makes its next save fail from step 2 on. The screen then reads the Profile again, and the owner repeats the edit.
 The REST contract refuses a string that contains HTML, which includes a file name such as `<b>.txt`. Step 2 has to settle this before it adds the names of Library files to a Profile, because such a name would make every later save of that Profile fail.
-Each pull request of step 1 can be reverted on its own, because no stored format changes.
+The pull requests of step 1 build on each other, so they are reverted from the last to the first. No data has to be converted, because no stored format changes.

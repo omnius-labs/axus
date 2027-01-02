@@ -299,9 +299,13 @@ mod tests {
         let (_, unchanged) = daemon.get_json(&uri).await?;
         assert_eq!(unchanged["version"], 1);
 
+        let update = json!({"version": 1, "trusted": [], "blocked": [], "fileRefs": [], "messages": []});
         for id in ["unknown", &friend] {
-            let (status, _) = daemon.get_json(&format!("{PROFILES}/{id}")).await?;
-            assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+            let uri = format!("{PROFILES}/{id}");
+            let (read, _) = daemon.get_json(&uri).await?;
+            let (updated, _) = daemon.request_json("PUT", &uri, &update).await?;
+            let (activated, _) = daemon.request("POST", &format!("{uri}/activate"), Body::empty()).await?;
+            assert_eq!([read, updated, activated], [StatusCode::NOT_FOUND; 3], "{id}");
         }
         daemon.stop().await;
         Ok(())

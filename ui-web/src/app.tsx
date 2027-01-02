@@ -23,6 +23,9 @@ export function AppLayout() {
                 <Link to="/subscribed-files" className={linkClass}>
                     {messages.nav.subscribedFiles}
                 </Link>
+                <Link to="/profiles" className={linkClass}>
+                    {messages.nav.profiles}
+                </Link>
                 <button type="button" className="ml-auto" onClick={logout}>
                     {messages.nav.logout}
                 </button>

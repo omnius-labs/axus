@@ -3,6 +3,7 @@ import { createRootRoute, createRoute, createRouter, Outlet, redirect } from "@t
 import { ApiError, setUnauthorizedHandler } from "./api";
 import { AppLayout, NotFound } from "./app";
 import { LoginScreen, SetupScreen, setupStatusQuery } from "./auth";
+import { ProfileDetailScreen, ProfilesScreen } from "./profiles";
 import { NewPublishedFileScreen, PublishedFileDetailScreen, PublishedFilesScreen } from "./published-files";
 import { safeRedirect } from "./status";
 import { SubscribedFileDetailScreen, SubscribedFilesScreen } from "./subscribed-files";
@@ -84,6 +85,19 @@ const subscribedFileRoute = createRoute({
     },
 });
 
+const profilesRoute = createRoute({
+    getParentRoute: () => appRoute,
+    path: "/profiles",
+    component: ProfilesScreen,
+});
+const profileRoute = createRoute({
+    getParentRoute: () => appRoute,
+    path: "/profiles/$profileId",
+    component: function ProfileDetail() {
+        return <ProfileDetailScreen id={profileRoute.useParams().profileId} />;
+    },
+});
+
 const routeTree = rootRoute.addChildren([
     indexRoute,
     setupRoute,
@@ -94,6 +108,8 @@ const routeTree = rootRoute.addChildren([
         publishedFileRoute,
         subscribedFilesRoute,
         subscribedFileRoute,
+        profilesRoute,
+        profileRoute,
     ]),
 ]);
 

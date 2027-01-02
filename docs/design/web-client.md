@@ -42,8 +42,10 @@ It does not read or write the host's filesystem, does not construct a path, and 
 | `/published-files/{id}` | Published file detail, progress, cancel, delete, share text |
 | `/subscribed-files` | Subscribed files, with the form to start one |
 | `/subscribed-files/{id}` | Subscribed file detail, progress, cancel, delete, download |
+| `/profiles` | Profiles of the owner, with the form to create one |
+| `/profiles/{id}` | Profile detail, activation, trust and block lists |
 
-The routes are the client's own. The resources each screen uses are described in §3.1 to §3.4, and their authoritative paths are declared in [openapi.yaml](../../daemon/openapi.yaml).
+The routes are the client's own. The resources each screen uses are described in §3.1 to §3.5, and their authoritative paths are declared in [openapi.yaml](../../daemon/openapi.yaml).
 The literal segment `new` takes precedence over an ID, and a generated published file ID never equals it.
 
 ### 3.1 Setup and login
@@ -81,9 +83,21 @@ The detail shows the progress and, after `Completed`, a download link that point
 The client does not let the user type a path.
 The library browser is a read-only view of the configured roots; an entry outside the root is not offered.
 
-### 3.5 Navigation and shared state
+### 3.5 Profiles
 
-The header shows a link to the published files and subscribed files and a logout action.
+The list shows the ID of each Profile this node owns, which one is active, and the time of the last update.
+The create form takes the name part of the ID. A new Profile is not active until the owner activates it.
+
+The detail shows the ID with a copy action, so the owner can hand it to others, and edits the trust and block lists.
+Adding an ID to one list removes it from the other, because the daemon refuses an ID in both.
+The screen shows only the number of FileRefs and messages.
+
+Each edit is saved at once. The client sends every list with the version it read, including the FileRefs and messages it does not edit ([daemon-api.md §5.8](./daemon-api.md#58-profiles)).
+When the daemon answers `409`, the client reads the Profile again and tells the owner that the change was not saved. It does not repeat the edit, because the owner has not seen the lists it would apply to.
+
+### 3.6 Navigation and shared state
+
+The header shows a link to the published files, the subscribed files and the Profiles, and a logout action.
 Server state lives in the query cache; the client keeps no global store.
 A mutation invalidates the list it changes, so a screen never shows a state the daemon has already left.
 
@@ -282,10 +296,10 @@ Decide when an operator publishes a directory rather than a file, and the per-fi
 
 ## 7. Current status and remaining work
 
-`ui-web/` implements the setup and login screens, the published files list, detail, upload, and library picker, and the subscribed files list, detail, and download, on TanStack Router and Query.
+`ui-web/` implements the setup and login screens, the published files list, detail, upload, and library picker, the subscribed files list, detail, and download, and the Profiles list and detail, on TanStack Router and Query.
 The daemon serves the build from `web.dir` ([daemon-api.md §10](./daemon-api.md#10-current-status-and-remaining-work)).
-Vitest covers the upload, the polling rules, and the redirect guard, and a Playwright flow starts two daemons and drives setup, login, upload, publishing from the library, subscribing, download, and deletion through the build.
+Vitest covers the upload, the polling rules, the redirect guard, and the edits of the Profile lists, and a Playwright flow starts two daemons and drives setup, login, upload, publishing from the library, subscribing, download, deletion, and the Profile screens through the build.
 The setup procedure is in the [README](../../README.md).
-Profiles and the trust state of an author are not part of the client yet ([profile.md §9](./profile.md#9-current-status-and-remaining-work)).
+The author of a file and the trust state of an author are not part of the client yet ([profile.md §9](./profile.md#9-current-status-and-remaining-work)).
 
 For confirmed bugs, see [issues.md](../issues.md).

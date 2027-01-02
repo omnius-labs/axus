@@ -168,4 +168,47 @@ test.describe
             await expect(first.getByRole("link", { name: UPLOAD_NAME })).toHaveCount(0);
             await expect(first.getByRole("link", { name: LIBRARY_FILE_NAME })).toBeVisible();
         });
+
+        test("a profile is created, made active, and keeps an ID in one of its two lists", async () => {
+            const friend = `friend@u${"A".repeat(43)}`;
+            const stranger = `stranger@u${"A".repeat(43)}`;
+            await first.goto(`${firstUrl}/profiles`);
+            await expect(first.getByRole("link", { name: /^Anonymous@/ })).toBeVisible();
+            await first.getByLabel(messages.profiles.name).fill("work");
+            await first.getByRole("button", { name: messages.profiles.create }).click();
+            await expect(first.getByRole("heading", { name: "work" })).toBeVisible();
+            await first.getByRole("button", { name: messages.profiles.activate }).click();
+            await expect(first.getByText(messages.profiles.active, { exact: true })).toBeVisible();
+
+            const trusted = first.getByRole("region", { name: messages.profiles.trusted.title });
+            const blocked = first.getByRole("region", { name: messages.profiles.blocked.title });
+            await trusted.getByLabel(messages.profiles.id).fill(friend);
+            await trusted.getByRole("button", { name: messages.profiles.trusted.add }).click();
+            await expect(trusted.getByRole("listitem")).toContainText(friend);
+            await trusted.getByRole("button", { name: messages.profiles.blocked.add }).click();
+            await expect(blocked.getByRole("listitem")).toContainText(friend);
+            await expect(trusted.getByRole("listitem")).toHaveCount(0);
+
+            // Another tab saves after this screen read the Profile.
+            const status = await first.evaluate(async (stranger) => {
+                const uri = `/api/v1${location.pathname}`;
+                const { version, blocked, fileRefs, messages } = await (await fetch(uri)).json();
+                const body = JSON.stringify({ version, trusted: [stranger], blocked, fileRefs, messages });
+                return (await fetch(uri, { method: "PUT", headers: { "content-type": "application/json" }, body }))
+                    .status;
+            }, stranger);
+            expect(status).toBe(200);
+            await blocked.getByRole("button", { name: messages.profiles.remove }).click();
+            await expect(first.getByRole("alert")).toContainText("The change was not saved");
+            await expect(trusted.getByRole("listitem")).toContainText(stranger);
+            await expect(blocked.getByRole("listitem")).toContainText(friend);
+
+            await blocked.getByRole("button", { name: messages.profiles.remove }).click();
+            await expect(blocked.getByRole("listitem")).toHaveCount(0);
+            await expect(trusted.getByRole("listitem")).toContainText(stranger);
+
+            await first.goto(`${firstUrl}/profiles`);
+            await expect(first.getByRole("row", { name: /work@/ })).toContainText(messages.profiles.active);
+            await expect(first.getByRole("row", { name: /Anonymous@/ })).not.toContainText(messages.profiles.active);
+        });
     });

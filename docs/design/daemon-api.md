@@ -196,8 +196,8 @@ The following statuses carry a convention that crosses resources; the per-path l
 | `400` | A malformed request, an invalid file name, or an unknown source kind |
 | `401` | The session is missing, expired, or revoked |
 | `403` | A cookie request from another origin (§6.3) |
-| `404` | The published file or subscribed file ID is unknown |
-| `409` | An offset mismatch, a state that forbids the operation, or an import that is already active |
+| `404` | The published file, subscribed file or Profile ID is unknown |
+| `409` | An offset mismatch, a state that forbids the operation, an import that is already active, or a Profile update made from an old version |
 | `413` | Content beyond the declared size or beyond the configured limit |
 | `507` | The destination has insufficient space |
 
@@ -224,7 +224,7 @@ The Profiles of this API are the ones the owner holds the key of ([profile.md](.
 
 The list carries the ID, the active flag and the update time of each Profile. A Profile can reach 1 MiB, so its lists are read one Profile at a time.
 
-`PUT` sends all four lists and the `version` they were read from. When the Profile has moved on, the answer is `409` and nothing changes; the client reads the Profile again and repeats the edit ([profile.md §5.4](./profile.md#54-local-updates)).
+`PUT` sends all four lists and the `version` they were read from. When the Profile has moved on, the answer is `409` and nothing changes; the client has to read the Profile again before the edit can be repeated ([profile.md §5.4](./profile.md#54-local-updates)). The browser client leaves the repetition to the owner ([web-client.md §3.5](./web-client.md#35-profiles)).
 A client that edits one list sends the other three back as it read them.
 An entry of a trust or block list is checked for its form only, because its owner can be offline.
 

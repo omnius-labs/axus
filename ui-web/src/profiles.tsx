@@ -137,6 +137,8 @@ export function ProfileDetailScreen({ id }: { id: string }) {
         );
 
     // Both operations report in one place, so each one clears what the other reported before.
+    // A reset also drops the result of a running operation, so only one runs at a time.
+    const pending = activate.isPending || save.isPending;
     const change = (lists: ProfileLists) => {
         activate.reset();
         return save.mutateAsync({ profile: data, lists }).then(
@@ -166,7 +168,7 @@ export function ProfileDetailScreen({ id }: { id: string }) {
                     <button
                         type="button"
                         className={buttonClass}
-                        disabled={activate.isPending || save.isPending}
+                        disabled={pending}
                         onClick={() => {
                             save.reset();
                             activate.mutate();
@@ -183,8 +185,8 @@ export function ProfileDetailScreen({ id }: { id: string }) {
             ) : (
                 <ErrorText error={save.error ?? activate.error} />
             )}
-            <ProfileListSection name="trusted" lists={data} pending={save.isPending} change={change} />
-            <ProfileListSection name="blocked" lists={data} pending={save.isPending} change={change} />
+            <ProfileListSection name="trusted" lists={data} pending={pending} change={change} />
+            <ProfileListSection name="blocked" lists={data} pending={pending} change={change} />
         </section>
     );
 }

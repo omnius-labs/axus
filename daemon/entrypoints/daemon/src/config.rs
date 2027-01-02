@@ -137,6 +137,7 @@ impl DaemonConfig {
             state_dir: self.core.state_dir.clone(),
             library_roots: self.storage.library_roots.clone(),
             max_upload_size: self.api.max_upload_size,
+            download_dir: self.storage.download_dir.clone(),
             listen_addr: self.p2p.listen_addr.clone(),
             advertise_addrs: self
                 .p2p

@@ -7,9 +7,9 @@ pub trait OutputPlacement: Send + Sync {
 }
 
 /// 購読の一時出力を、既存 entry を置き換えずに配置する。
-pub struct OutputPublication;
+pub struct FileOutputPlacement;
 
-impl OutputPlacement for OutputPublication {
+impl OutputPlacement for FileOutputPlacement {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn rename(&self, source: &Path, destination: &Path) -> io::Result<()> {
         use std::{ffi::CString, os::unix::ffi::OsStrExt as _};
@@ -43,7 +43,7 @@ impl OutputPlacement for OutputPublication {
     }
 }
 
-impl OutputPublication {
+impl FileOutputPlacement {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn sync_directory(directory: &Path) -> io::Result<()> {
         std::fs::File::open(directory)?.sync_all()
@@ -102,13 +102,13 @@ mod tests {
 
     // Data loss: whatever is at the destination must survive the placement of an output.
     #[test]
-    fn rename_publishes_without_replacing_an_existing_entry() -> TestResult {
+    fn rename_does_not_replace_an_existing_entry() -> TestResult {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("source");
         let destination = dir.path().join("destination");
         std::fs::write(&source, b"new")?;
-        OutputPublication.rename(&source, &destination)?;
-        OutputPublication::sync_directory(dir.path())?;
+        FileOutputPlacement.rename(&source, &destination)?;
+        FileOutputPlacement::sync_directory(dir.path())?;
         assert!(!source.exists());
         assert_eq!(std::fs::read(&destination)?, b"new");
 
@@ -124,7 +124,7 @@ mod tests {
         }
         for entry in existing {
             let before = std::fs::symlink_metadata(&entry)?.file_type();
-            assert!(OutputPublication.rename(&source, &entry).is_err(), "{}", entry.display());
+            assert!(FileOutputPlacement.rename(&source, &entry).is_err(), "{}", entry.display());
             assert_eq!(std::fs::symlink_metadata(&entry)?.file_type(), before, "{}", entry.display());
             assert_eq!(std::fs::read(&source)?, b"next", "{}", entry.display());
         }

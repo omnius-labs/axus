@@ -21,13 +21,14 @@ use crate::{
         write_block_result::WriteBlockResult,
     },
     generated::axus::file::MerkleLayer,
+    model::SubscribedFileRemoveResult,
     prelude::*,
 };
 
 use super::util;
 use super::{
     output_locks::OutputLocks,
-    output_publication::{OutputPlacement, OutputPublication},
+    output_placement::{FileOutputPlacement, OutputPlacement},
     repo::FileSubscriberRepo,
 };
 
@@ -189,17 +190,24 @@ impl FileSubscriberStore {
         self.repo.find_missing_blocks(root_hash).await
     }
 
-    pub async fn cancel(&self, id: &str) -> Result<()> {
+    /// Returns the row after the request. A Finalizing row and a row that has ended are unchanged.
+    pub async fn cancel(&self, id: &str) -> Result<Option<SubscribedFileRecord>> {
         self.repo.cancel(id).await
     }
 
-    pub async fn remove(&self, id: &str) -> Result<()> {
-        self.cancel(id).await?;
+    /// Removes a row that has ended. An active row is left untouched, and has to be canceled first.
+    pub async fn remove(&self, id: &str) -> Result<SubscribedFileRemoveResult> {
+        let Some(file) = self.repo.find_file_by_id(id).await? else {
+            return Ok(SubscribedFileRemoveResult::NotFound);
+        };
+        if file.status.is_active() {
+            return Ok(SubscribedFileRemoveResult::Active);
+        }
         self.discard_output(id).await?;
         let _guard = self.lock.write().await;
-        let Some(file) = self.repo.find_file_by_id(id).await? else {
-            return Ok(());
-        };
+        if self.repo.find_file_by_id(id).await?.is_none() {
+            return Ok(SubscribedFileRemoveResult::NotFound);
+        }
         self.repo.delete_file(id).await?;
         if self.repo.find_file_by_root_hash(&file.root_hash).await?.is_none() {
             let prefix = format!("{}/", file.root_hash);
@@ -211,7 +219,7 @@ impl FileSubscriberStore {
                 }
             }
         }
-        Ok(())
+        Ok(SubscribedFileRemoveResult::Removed)
     }
 
     pub async fn find_file(&self, id: &str) -> Result<Option<SubscribedFileRecord>> {
@@ -349,8 +357,8 @@ impl FileSubscriberStore {
                         }
                         return self.fail_finalizing(&file, "temporary output is missing").await;
                     }
-                    if OutputPublication::is_existing_destination(&error)
-                        || OutputPublication::is_unsupported(&error)
+                    if FileOutputPlacement::is_existing_destination(&error)
+                        || FileOutputPlacement::is_unsupported(&error)
                         || (Self::entry_exists(&file.output_path()).await? && Self::entry_exists(&file.temporary_output_path()).await?)
                     {
                         return self.fail_finalizing(&file, &error.to_string()).await;
@@ -371,7 +379,7 @@ impl FileSubscriberStore {
 
     async fn complete_finalizing(&self, file: &SubscribedFileRecord) -> Result<()> {
         let directory = std::path::PathBuf::from(&file.output_directory);
-        tokio::task::spawn_blocking(move || OutputPublication::sync_directory(&directory)).await??;
+        tokio::task::spawn_blocking(move || FileOutputPlacement::sync_directory(&directory)).await??;
         if !self
             .repo
             .transition(&file.id, &SubscribedFileRecordStatus::Finalizing, &SubscribedFileRecordStatus::Completed, None)
@@ -577,7 +585,7 @@ mod tests {
         }
 
         async fn open(&self) -> Result<Arc<FileSubscriberStore>> {
-            self.open_with(OutputPublication).await
+            self.open_with(FileOutputPlacement).await
         }
 
         async fn open_with(&self, placement: impl OutputPlacement + 'static) -> Result<Arc<FileSubscriberStore>> {
@@ -682,7 +690,7 @@ mod tests {
                 "an external entry appears before the rename",
                 |source, destination| {
                     std::fs::write(destination, b"external")?;
-                    OutputPublication.rename(source, destination)
+                    FileOutputPlacement.rename(source, destination)
                 },
                 Some(b"external"),
             ),
@@ -691,7 +699,7 @@ mod tests {
                 "the temporary output is gone before the rename",
                 |source, destination| {
                     std::fs::remove_file(source)?;
-                    OutputPublication.rename(source, destination)
+                    FileOutputPlacement.rename(source, destination)
                 },
                 None,
             ),
@@ -722,8 +730,8 @@ mod tests {
 
         assert!(!store.fail(&id, "unknown commit outcome").await?);
         store.discard_output(&id).await?;
-        assert!(store.cancel(&id).await.is_err());
-        assert!(store.remove(&id).await.is_err());
+        assert!(store.cancel(&id).await?.unwrap().status == SubscribedFileRecordStatus::Finalizing);
+        assert_eq!(store.remove(&id).await?, SubscribedFileRemoveResult::Active);
 
         let file = store.find_file(&id).await?.unwrap();
         assert!(file.status == SubscribedFileRecordStatus::Finalizing);
@@ -737,36 +745,34 @@ mod tests {
     // Data loss: a cleanup that fails must keep the row until its temporary output is gone, and must not touch the file at the destination.
     #[tokio::test]
     async fn a_failed_cleanup_keeps_the_canceled_row_until_a_sweep_deletes_the_temporary() -> TestResult {
-        for remove in [false, true] {
-            let fixture = Fixture::new()?;
-            let store = fixture.open().await?;
-            let output = fixture.output();
-            let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
-            let id = store.subscribe(&root, output.to_str().unwrap(), None, 0).await?;
-            let temporary = store.find_file(&id).await?.unwrap().temporary_output_path();
-            // A directory in its place cannot be deleted as a file.
-            tokio::fs::create_dir(&temporary).await?;
-            tokio::fs::write(&output, b"external").await?;
+        let fixture = Fixture::new()?;
+        let store = fixture.open().await?;
+        let output = fixture.output();
+        let root = OmniHash::compute_hash(OmniHashAlgorithmType::Sha3_256, b"root");
+        let id = store.subscribe(&root, output.to_str().unwrap(), None, 0).await?;
+        let temporary = store.find_file(&id).await?.unwrap().temporary_output_path();
+        // A directory in its place cannot be deleted as a file.
+        tokio::fs::create_dir(&temporary).await?;
+        tokio::fs::write(&output, b"external").await?;
 
-            let subscriber = FileSubscriber {
-                store: store.clone(),
-                task_decoder: fixture.start_decoder(&store).await?,
-            };
-            let result = if remove { subscriber.remove(&id).await } else { subscriber.cancel(&id).await };
-            subscriber.shutdown().await;
-            assert!(result.is_err(), "remove: {remove}");
-            assert!(status(&store, &id).await? == SubscribedFileRecordStatus::Canceled, "remove: {remove}");
+        let subscriber = FileSubscriber {
+            store: store.clone(),
+            task_decoder: fixture.start_decoder(&store).await?,
+        };
+        let canceled = subscriber.cancel(&id).await;
+        let removed = subscriber.remove(&id).await;
+        subscriber.shutdown().await;
+        assert!(canceled.is_err());
+        assert!(removed.is_err());
+        assert!(status(&store, &id).await? == SubscribedFileRecordStatus::Canceled);
 
-            tokio::fs::remove_dir(&temporary).await?;
-            tokio::fs::write(&temporary, b"partial").await?;
-            store.sweep().await?;
-            assert!(!temporary.exists(), "remove: {remove}");
-            assert_eq!(tokio::fs::read(&output).await?, b"external", "remove: {remove}");
-            if remove {
-                store.remove(&id).await?;
-                assert!(store.find_file(&id).await?.is_none());
-            }
-        }
+        tokio::fs::remove_dir(&temporary).await?;
+        tokio::fs::write(&temporary, b"partial").await?;
+        store.sweep().await?;
+        assert!(!temporary.exists());
+        assert_eq!(tokio::fs::read(&output).await?, b"external");
+        assert_eq!(store.remove(&id).await?, SubscribedFileRemoveResult::Removed);
+        assert!(store.find_file(&id).await?.is_none());
         Ok(())
     }
 
@@ -846,8 +852,9 @@ mod tests {
             store: store.clone(),
             task_decoder: task,
         };
-        assert!(tokio::time::timeout(TEST_WATCHDOG, subscriber.cancel(&id)).await?.is_err());
-        assert!(tokio::time::timeout(TEST_WATCHDOG, subscriber.remove(&id)).await?.is_err());
+        let canceled = tokio::time::timeout(TEST_WATCHDOG, subscriber.cancel(&id)).await??.unwrap();
+        assert!(canceled.status == SubscribedFileRecordStatus::Finalizing);
+        assert_eq!(tokio::time::timeout(TEST_WATCHDOG, subscriber.remove(&id)).await??, SubscribedFileRemoveResult::Active);
         tokio::time::timeout(TEST_WATCHDOG, subscriber.shutdown()).await?;
         assert!(status(&store, &id).await? == SubscribedFileRecordStatus::Finalizing);
 
@@ -915,14 +922,6 @@ mod tests {
         drop(writer);
         waiting.await?;
         assert!(status(&store, &writing).await? == SubscribedFileRecordStatus::Completed);
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn stopping_a_decode_deletes_the_partial_output_and_leaves_an_external_entry() -> TestResult {
-        for remove in [false, true] {
-            interrupt_decode(remove).await?;
-        }
         Ok(())
     }
 
@@ -1253,8 +1252,10 @@ mod tests {
         store.remove(&first).await?;
         assert!(store.read_block(&root, &root).await?.is_some());
         assert!(!store.fail(&first, "late failure").await?);
-        store.remove(&second).await?;
-        store.remove(&third).await?;
+        for id in [&second, &third] {
+            store.cancel(id).await?;
+            store.remove(id).await?;
+        }
         assert!(store.blocks(&root, SubscribedFileRecord::UNKNOWN_ROOT_RANK).await?.is_empty());
         assert!(store.read_block(&root, &root).await?.is_none());
         assert!(!store.advance_layer(&stale, MerkleLayer { rank: 0, hashes: vec![] }).await?);
@@ -1281,7 +1282,9 @@ mod tests {
         Ok(())
     }
 
-    async fn interrupt_decode(remove: bool) -> TestResult {
+    // Data loss: a decode that stops must delete only its own temporary output. The state is read to catch the decode in the middle.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_decode_stops_on_a_cancel_but_not_on_a_refused_removal() -> TestResult {
         let fixture = Fixture::new()?;
         let output = fixture.output();
         let store = fixture.open().await?;
@@ -1315,21 +1318,20 @@ mod tests {
         .await?;
         assert!(subscriber.store.find_file(&id).await?.unwrap().status == SubscribedFileRecordStatus::Decoding);
         tokio::fs::write(&output, b"external").await?;
-        if remove {
-            subscriber.remove(&id).await?;
-        } else {
-            subscriber.cancel(&id).await?;
-        }
+        assert_eq!(subscriber.remove(&id).await?, SubscribedFileRemoveResult::Active);
+        assert!(temporary.exists());
+        assert!(status(&subscriber.store, &id).await? == SubscribedFileRecordStatus::Decoding);
+
+        let canceled = subscriber.cancel(&id).await?.unwrap();
+        assert!(canceled.status == SubscribedFileRecordStatus::Canceled);
+        assert!(!temporary.exists());
+        assert!(subscriber.store.read_block(&root, &hash).await?.is_some());
+
+        assert_eq!(subscriber.remove(&id).await?, SubscribedFileRemoveResult::Removed);
         subscriber.shutdown().await;
-        assert_eq!(tokio::fs::read(&output).await?, b"external", "remove: {remove}");
-        assert!(!temporary.exists(), "remove: {remove}");
-        if remove {
-            assert!(subscriber.store.find_file(&id).await?.is_none());
-            assert!(subscriber.store.blocks_storage.get_keys()?.next().is_none());
-        } else {
-            assert!(subscriber.store.find_file(&id).await?.unwrap().status == SubscribedFileRecordStatus::Canceled);
-            assert!(subscriber.store.read_block(&root, &hash).await?.is_some());
-        }
+        assert!(subscriber.store.find_file(&id).await?.is_none());
+        assert!(subscriber.store.blocks_storage.get_keys()?.next().is_none());
+        assert_eq!(tokio::fs::read(&output).await?, b"external");
         Ok(())
     }
 }

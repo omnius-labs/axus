@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use axum_extra::extract::CookieJar;
 use headers::Host;
 
-use omnius_axus_engine::model::{FileName, SubscribedFile, SubscribedFileStatus};
+use omnius_axus_engine::model::{SubscribedFile, SubscribedFileCancelResult, SubscribedFileRemoveResult, SubscribedFileStatus};
 use omnius_axus_interface::{apis::subscribed_files as subscribed_files_api, models};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
@@ -72,17 +72,8 @@ impl subscribed_files_api::SubscribedFiles for ApiServer {
         body: &models::CreateSubscribedFileRequest,
     ) -> std::result::Result<subscribed_files_api::CreateSubscribedFileResponse, ()> {
         let result: std::result::Result<models::SubscribedFile, ApiError> = async {
-            FileName::parse(&body.file_name)?;
             let root_hash = OmniHash::from_str(&body.root_hash).map_err(|_| ApiError::invalid_request("the root hash is invalid"))?;
-            let output_path = self.state.conf.storage.download_dir.join(&body.file_name);
-            let output_path = output_path.to_str().ok_or_else(|| ApiError::invalid_request("the file name is not valid UTF-8"))?;
-            let id = self.state.service().create_subscribed_file(&root_hash, output_path).await?;
-            let subscribed_file = self
-                .state
-                .service()
-                .get_subscribed_file(&id)
-                .await?
-                .ok_or_else(|| ApiError::internal(&"the subscribed file disappeared"))?;
+            let subscribed_file = self.state.engine.file.create_subscribed_file(&root_hash, &body.file_name).await?;
             Ok(SubscribedFileModel::from_engine(subscribed_file))
         }
         .await;
@@ -93,7 +84,7 @@ impl subscribed_files_api::SubscribedFiles for ApiServer {
     }
 
     async fn list_subscribed_files(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<subscribed_files_api::ListSubscribedFilesResponse, ()> {
-        match self.state.service().list_subscribed_files().await {
+        match self.state.engine.file.list_subscribed_files().await {
             Ok(subscribed_files) => Ok(subscribed_files_api::ListSubscribedFilesResponse::Status200_KnownSubscribedFiles(
                 models::SubscribedFileList::new(subscribed_files.into_iter().map(SubscribedFileModel::from_engine).collect()),
             )),
@@ -108,7 +99,7 @@ impl subscribed_files_api::SubscribedFiles for ApiServer {
         cookies: &CookieJar,
         path_params: &models::GetSubscribedFilePathParams,
     ) -> std::result::Result<subscribed_files_api::GetSubscribedFileResponse, ()> {
-        match self.state.service().get_subscribed_file(&path_params.subscribed_file_id).await {
+        match self.state.engine.file.get_subscribed_file(&path_params.subscribed_file_id).await {
             Ok(Some(subscribed_file)) => Ok(subscribed_files_api::GetSubscribedFileResponse::Status200_SubscribedFileState(
                 SubscribedFileModel::from_engine(subscribed_file),
             )),
@@ -124,19 +115,12 @@ impl subscribed_files_api::SubscribedFiles for ApiServer {
         cookies: &CookieJar,
         path_params: &models::CancelSubscribedFilePathParams,
     ) -> std::result::Result<subscribed_files_api::CancelSubscribedFileResponse, ()> {
-        let id = &path_params.subscribed_file_id;
-        let result = async {
-            let Some(current) = self.state.service().get_subscribed_file(id).await? else {
-                return Err(ApiError::not_found("no such subscribed file"));
-            };
-            if matches!(current.status, SubscribedFileStatus::Finalizing) {
-                return Err(ApiError::conflict("the subscribed file is finalizing"));
-            }
-            self.state.service().cancel_subscribed_file(id).await?;
-            let updated = self.state.service().get_subscribed_file(id).await?.unwrap_or(current);
-            Ok(SubscribedFileModel::from_engine(updated))
-        }
-        .await;
+        let result = match self.state.engine.file.cancel_subscribed_file(&path_params.subscribed_file_id).await {
+            Ok(SubscribedFileCancelResult::Canceled(subscribed_file)) => Ok(SubscribedFileModel::from_engine(subscribed_file)),
+            Ok(SubscribedFileCancelResult::Finalizing) => Err(ApiError::conflict("the subscribed file is finalizing")),
+            Ok(SubscribedFileCancelResult::NotFound) => Err(ApiError::not_found("no such subscribed file")),
+            Err(error) => Err(error.into()),
+        };
         Ok(match result {
             Ok(subscribed_file) => subscribed_files_api::CancelSubscribedFileResponse::Status200_TheSubscribedFileStateAfterTheRequest(subscribed_file),
             Err(error) => error.into(),
@@ -150,24 +134,11 @@ impl subscribed_files_api::SubscribedFiles for ApiServer {
         cookies: &CookieJar,
         path_params: &models::DeleteSubscribedFilePathParams,
     ) -> std::result::Result<subscribed_files_api::DeleteSubscribedFileResponse, ()> {
-        let id = &path_params.subscribed_file_id;
-        let result = async {
-            let Some(current) = self.state.service().get_subscribed_file(id).await? else {
-                return Err(ApiError::not_found("no such subscribed file"));
-            };
-            if matches!(
-                current.status,
-                SubscribedFileStatus::Downloading | SubscribedFileStatus::Decoding | SubscribedFileStatus::Finalizing
-            ) {
-                return Err(ApiError::conflict("cancel the subscribed file first"));
-            }
-            self.state.service().remove_subscribed_file(id).await?;
-            Ok(())
-        }
-        .await;
-        Ok(match result {
-            Ok(()) => subscribed_files_api::DeleteSubscribedFileResponse::Status204_TheSubscribedFileIsGone,
-            Err(error) => error.into(),
+        Ok(match self.state.engine.file.remove_subscribed_file(&path_params.subscribed_file_id).await {
+            Ok(SubscribedFileRemoveResult::Removed) => subscribed_files_api::DeleteSubscribedFileResponse::Status204_TheSubscribedFileIsGone,
+            Ok(SubscribedFileRemoveResult::Active) => ApiError::conflict("cancel the subscribed file first").into(),
+            Ok(SubscribedFileRemoveResult::NotFound) => ApiError::not_found("no such subscribed file").into(),
+            Err(error) => ApiError::from(error).into(),
         })
     }
 

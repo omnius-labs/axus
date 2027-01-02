@@ -551,8 +551,7 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 ## 10. Current status and remaining work
 
 Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns the [Engine](../../daemon/modules/engine/src/service/engine.rs) and stops it at shutdown.
-The handlers for [subscribed files](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs) still build output paths and check the state of a transfer before they call the engine.
-The engine authenticates the owner, resolves Library files, and checks the names and sizes of uploads.
+The engine authenticates the owner, resolves Library files, checks file names and upload sizes, and builds and opens output paths.
 The API and P2P have separate listen addresses.
 The published file and subscribed file resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.

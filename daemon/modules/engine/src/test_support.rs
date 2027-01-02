@@ -127,6 +127,7 @@ pub(crate) struct TestEngine;
 impl TestEngine {
     pub(crate) fn config(state_dir: PathBuf, bootstrap_node_profiles: Vec<NodeProfile>) -> EngineConfig {
         EngineConfig {
+            download_dir: state_dir.join("downloads"),
             state_dir,
             library_roots: vec![],
             max_upload_size: 0,

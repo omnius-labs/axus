@@ -349,6 +349,6 @@ ProfileExchanger now looks a Profile up by ID, fetches and verifies the body, se
 The periodic refresh and followed set, appending and removing FileRefs at a publish commit, the Web of Trust, and the Profile REST API and UI remain.
 The client has no Profile screen.
 
-The next work is [web-of-trust.md](./web-of-trust.md#1-about-this-document), in the order of [design.md §6.2](../design.md#62-roadmap).
+The remaining work and its order are in [plans/profile-trust.md](../plans/profile-trust.md).
 
 For confirmed bugs, see [issues.md](../issues.md).

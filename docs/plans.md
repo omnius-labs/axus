@@ -19,5 +19,4 @@ Add a row when starting work, advance its state, and delete the row and child do
 | [daemon-architecture](./plans/daemon-architecture.md) | Preserve HTTP responses while isolating transport code | not started | - |
 | [engine-services](./plans/engine-services.md) | Run feature services under one engine lifetime | in progress | daemon-architecture |
 | [engine-local-services](./plans/engine-local-services.md) | Enforce authentication and path rules for direct callers | not started | engine-services |
-| [engine-core-modules](./plans/engine-core-modules.md) | Local file processing starts, runs and stops without peer exchange | not started | - |
 | [remove-testcontainers-audit-ignores](./plans/remove-testcontainers-audit-ignores.md) | The dependency audit drops the testcontainers ignores after its harness leaves the daemon workspace | not started | - |

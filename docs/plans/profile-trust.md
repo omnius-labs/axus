@@ -35,7 +35,7 @@ File search, writing messages, renaming or deleting a Profile, and a mode that r
 
 ## 3. Current State
 
-The REST API reaches the Profiles of the owner through [ProfileService](../../daemon/modules/engine/src/service/profile.rs), but no screen does.
+The browser and the REST API reach the Profiles of the owner through [ProfileService](../../daemon/modules/engine/src/service/profile.rs).
 No code adds a published file to a Profile, and nothing evaluates the trust lists or refreshes a fetched Profile.
 
 ## 4. Change Approach
@@ -60,7 +60,7 @@ Step 1 adds REST resources and screens and changes the Rust API of the Profile u
 
 | No. | Content | Depends on | Status |
 | --- | --- | --- | --- |
-| [1](#s-1) | Profiles in the REST API and the browser |  | in progress |
+| [1](#s-1) | Profiles in the REST API and the browser |  | done |
 | 2 | Published files in the active Profile | 1 | not started |
 | 3 | The evaluation and the refresh of followed Profiles | 1 | not started |
 | 4 | The author and the trust state in the browser | 2, 3 | not started |

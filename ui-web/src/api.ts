@@ -4,6 +4,7 @@ import { messages } from "./messages";
 
 export type PublishedFile = components["schemas"]["PublishedFile"];
 export type SubscribedFile = components["schemas"]["SubscribedFile"];
+export type Profile = components["schemas"]["Profile"];
 export type ErrorResponse = components["schemas"]["ErrorResponse"];
 
 export const api = createClient<paths>({ baseUrl: "/api/v1" });

@@ -1,7 +1,12 @@
 // Every user-visible string lives here, so a second language does not touch the components.
 export const messages = {
     appName: "Axus",
-    nav: { publishedFiles: "Published files", subscribedFiles: "Subscribed files", logout: "Log out" },
+    nav: {
+        publishedFiles: "Published files",
+        subscribedFiles: "Subscribed files",
+        profiles: "Profiles",
+        logout: "Log out",
+    },
     common: {
         name: "Name",
         status: "Status",
@@ -72,6 +77,26 @@ export const messages = {
         cancelFailed: "The subscribed file could not be canceled.",
         deleteFailed: "The subscribed file could not be deleted.",
         deleteConfirm: "Delete this entry? A downloaded file stays in place.",
+    },
+    profiles: {
+        title: "Profiles",
+        id: "Profile ID",
+        name: "Name of the new Profile",
+        nameHint: "1 to 32 letters, digits, dots, underscores or hyphens.",
+        create: "Create",
+        active: "Active",
+        inactive: "Not active",
+        activate: "Make active",
+        fileRefs: "Files",
+        messages: "Messages",
+        trusted: { title: "Trusted", add: "Trust" },
+        blocked: { title: "Blocked", add: "Block" },
+        remove: "Remove",
+        conflict: (reason: string) =>
+            `The change was not saved: ${reason}. The lists below are the latest ones; repeat the change.`,
+        createFailed: "The Profile could not be created.",
+        activateFailed: "The Profile could not be made active.",
+        saveFailed: "The lists could not be saved.",
     },
     library: {
         chooseRoot: "Choose a library root",

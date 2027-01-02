@@ -12,10 +12,7 @@ use tempfile::TempDir;
 use testresult::TestResult;
 use tower::ServiceExt as _;
 
-use omnius_axus_engine::{
-    model::NodeProfile,
-    service::{AxusServiceOption, NodeFinderIntervals},
-};
+use omnius_axus_engine::{model::NodeProfile, service::engine::NodeFinderIntervals};
 
 use crate::{
     config::{ApiConfig, CoreConfig, DaemonConfig, LoggingConfig, P2pConfig, StorageConfig, WebConfig},
@@ -75,17 +72,14 @@ impl TestDaemon {
                 insecure_cookie: true,
             },
         };
-        let option = AxusServiceOption {
-            node_finder_intervals: NodeFinderIntervals {
-                connect: Duration::from_millis(100),
-                compute: Duration::from_millis(100),
-                communicate: Duration::from_millis(500),
-                lookup: Duration::from_millis(100),
-            },
-            bootstrap_node_profiles: bootstrap_nodes,
-            ..Default::default()
+        let mut engine_conf = conf.engine()?;
+        engine_conf.node_finder_intervals = NodeFinderIntervals {
+            connect: Duration::from_millis(100),
+            compute: Duration::from_millis(100),
+            communicate: Duration::from_millis(500),
+            lookup: Duration::from_millis(100),
         };
-        let state = Arc::new(DaemonState::build(conf, option).await?);
+        let state = Arc::new(DaemonState::build(conf, engine_conf).await?);
         let router = ApiServer::router(state.clone());
         Ok(Self {
             _dir: dir,
@@ -110,7 +104,7 @@ impl TestDaemon {
     }
 
     pub async fn restart(dir: TempDir, conf: DaemonConfig, cookie: Option<String>) -> TestResult<Self> {
-        let state = Arc::new(DaemonState::build(conf, AxusServiceOption::default()).await?);
+        let state = Arc::new(DaemonState::new(conf).await?);
         let router = ApiServer::router(state.clone());
         Ok(Self { _dir: dir, state, router, cookie })
     }

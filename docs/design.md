@@ -85,7 +85,7 @@ flowchart TD
     HTTP --> Web[Static assets]
     HTTP --> Services[Engine services]
     Services --> Local[Owner and Library]
-    Services --> Transfers[Publication and Subscription]
+    Services --> Transfers[File publisher and subscriber]
     Services --> Profiles[Profile]
     Services --> Nodes[Node]
     Local --> SQLite[(SQLite)]
@@ -118,7 +118,7 @@ daemon/entrypoints/daemon/src/
     state.rs      DaemonState and application assembly
     executor.rs   process lifetime
 daemon/modules/engine/src/
-    service/      auth, library, publication, subscription, profile and node
+    service/      Engine, and the auth, library, file, profile and node services
     model/        shared values, constraints and public outcomes
     core/         identity, session and the features below
         node/     lookup and routing
@@ -132,7 +132,10 @@ daemon/modules/engine/src/
 The interface calls a service directly, even when the service needs several storage operations.
 The daemon has no layer between them: once the services resolve Library sources and output paths, no request needs coordination in the daemon.
 
-Callers reach every operation through `service/`. The publication, subscription, Profile and node services delegate to `core`, while owner authentication and Library access keep their implementation under `service/`.
+Callers reach every operation through `service/`. `Engine` exposes one service per feature as a field, such as `engine.auth`.
+The `file`, `profile` and `node` services build on the `core` module of the same name, while `auth` and `library` keep their implementation under `service/`.
+A rule that needs the configuration or judges an input belongs to the service: credentials, containment in a Library root, file names, size limits and the directories to write to.
+A rule that depends on the state of a transfer belongs to `core`, which checks it together with the change.
 In `core/file`, the publisher owns staging and encoding, and the subscriber owns decoding and placement. In `core/profile`, the store owns keys and signed snapshots.
 The exchangers own the traffic with peers. NodeFinder owns lookup and routing.
 
@@ -181,13 +184,13 @@ Keep the daemon, generated interface and engine as the three Axus crates. The da
 A second caller must be able to publish or cancel a transfer without reproducing HTTP handler logic. Module visibility and crate dependencies allow this separation within one workspace.
 
 **Rejected**
-Separate crates for every layer would require public interfaces for internal collaborators. A use case layer in the daemon would mostly forward calls. The one step that spans features, resolving a Library source before a publication, belongs in the engine, where a caller without HTTP gets it too.
+Separate crates for every layer would require public interfaces for internal collaborators. A use case layer in the daemon would mostly forward calls. The one step that spans features, resolving a Library source before publishing it, belongs in the engine, where a caller without HTTP gets it too.
 A lint for the reference to the generated crate would need its own checker and fixtures to guard one directory of one crate.
 
 #### Give the engine one lifetime and several service interfaces
 
 **Decision**
-`Engine` owns startup, shared resources and shutdown. Callers select a feature service for each operation.
+`Engine` owns startup, shared resources and shutdown. Callers select a feature service for each operation, and the service owns the rules that hold for every caller.
 The engine constructs shared clocks, sleepers and random sources at startup and passes each consumer only the dependencies it needs.
 It also constructs FilePublisher, FileSubscriber and ProfileStore and passes them to the exchangers. It stops the exchangers before the components they use.
 Security-sensitive randomness retains its production entropy source.
@@ -198,6 +201,7 @@ Encoding, decoding and local storage do not need a peer, so their lifetime does 
 
 **Rejected**
 Keeping every operation on `AxusService` would couple each new feature to the common runtime API.
+Services that only forward to `core`, with the rules left in the daemon, would add a layer without giving a second caller the rules.
 Independent runtimes per feature would duplicate listeners and split the node identity.
 
 #### Group the engine core by feature
@@ -236,13 +240,13 @@ Concern-local deferred decisions live in the "Design decisions" sections of each
 ### 6.1 Current status
 
 Each detailed design document is the source of truth for the implementation status of its concern.
-The daemon connects to the configured bootstrap nodes and exposes publication and subscription through REST.
-The daemon's `interface` and the engine's `core` follow the module boundaries in §3.3. The engine's `service` is the target.
-Today `AxusService` combines startup and feature operations, and the daemon holds owner and Library state.
+The daemon connects to the configured bootstrap nodes and publishes and subscribes to files through REST.
+The daemon's `interface` and the engine's `core` follow the module boundaries in §3.3. In `service`, `Engine` and `auth` follow them too.
+The file, Profile and node operations are still on `AxusService`, and the daemon still resolves Library sources and output paths.
 From file publishing to decoding, including P2P transfer between daemons over loopback TCP, is confirmed by engine-internal tests, and the browser flow confirms the same path through the REST API.
 The browser client in `ui-web/` covers the setup, login, published files, and subscribed files screens, and a Playwright flow tests it against two daemons.
 The Profile foundation is implemented.
-ProfileExchanger lookup, exchange, serving, and on-demand fetch are implemented; its periodic refresh and followed set, the Web of Trust, publication integration, and the Profile API and UI remain.
+ProfileExchanger lookup, exchange, serving, and on-demand fetch are implemented; its periodic refresh and followed set, the Web of Trust, publishing under a Profile, and the Profile API and UI remain.
 Their status is in their own documents.
 
 ### 6.2 Roadmap

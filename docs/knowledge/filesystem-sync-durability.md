@@ -31,4 +31,4 @@ No device-cache or power-loss hardware tests were run.
 ## Implications
 
 [storage.md §4.2](../design/storage.md#42-durability-guarantees-and-boundaries) and [§4.5](../design/storage.md#45-output-finalization-and-recovery) make the `sync_all` of the temporary output and the `sync_all` of the parent directory on Linux and macOS a prerequisite of Completed.
-On Windows, the directory entry is persisted with the `MOVEFILE_WRITE_THROUGH` of the [non-replacing rename](./filesystem-output-publication.md), not with std's `sync_all`.
+On Windows, the directory entry is persisted with the `MOVEFILE_WRITE_THROUGH` of the [non-replacing rename](./filesystem-output-placement.md), not with std's `sync_all`.

@@ -2592,7 +2592,6 @@ dependencies = [
 name = "omnius-axus-daemon"
 version = "0.1.0"
 dependencies = [
- "argon2",
  "async-trait",
  "axum",
  "axum-extra",
@@ -2607,16 +2606,13 @@ dependencies = [
  "omnius-axus-engine",
  "omnius-axus-interface",
  "omnius-core-base",
- "omnius-core-migration",
  "omnius-core-omnikit",
  "omnius-core-rocketpack",
  "parking_lot 0.13.0",
- "rand",
  "reqwest",
  "serde",
  "serde_json",
  "sha3",
- "sqlx",
  "strum",
  "tempfile",
  "testresult",
@@ -2634,6 +2630,7 @@ dependencies = [
 name = "omnius-axus-engine"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "async-trait",
  "base64 0.23.1",
  "crc",
@@ -2657,6 +2654,7 @@ dependencies = [
  "reqwest",
  "rocksdb",
  "rupnp",
+ "sha3",
  "sqlx",
  "strum",
  "tempfile",

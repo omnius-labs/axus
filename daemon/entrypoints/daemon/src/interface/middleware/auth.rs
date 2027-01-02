@@ -28,7 +28,7 @@ impl SessionCheck {
         let Some(token) = credentials.token() else {
             return Self::unauthorized();
         };
-        match state.owner().authenticate(token).await {
+        match state.engine.auth.authenticate(token).await {
             Ok(true) => {}
             Ok(false) => return Self::unauthorized(),
             Err(error) => return ApiError::internal(&error).into_response(),

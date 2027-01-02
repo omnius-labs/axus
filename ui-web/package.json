@@ -14,8 +14,8 @@
         "test:e2e": "npm run build && tsc -p e2e && playwright test"
     },
     "dependencies": {
-        "@tanstack/react-query": "^5.108.9",
-        "@tanstack/react-router": "^1.171.0",
+        "@tanstack/react-query": "^5.109.0",
+        "@tanstack/react-router": "^1.172.1",
         "openapi-fetch": "^0.17.0",
         "react": "^19.2.0",
         "react-dom": "^19.2.0"
@@ -30,7 +30,7 @@
         "@vitejs/plugin-react": "^6.4.0",
         "tailwindcss": "^4.1.0",
         "typescript": "~7.1.2",
-        "vite": "^8.4.5",
+        "vite": "^8.4.6",
         "vitest": "^5.1.2"
     }
 }

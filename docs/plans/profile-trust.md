@@ -35,7 +35,7 @@ File search, writing messages, renaming or deleting a Profile, and a mode that r
 
 ## 3. Current State
 
-[ProfileService](../../daemon/modules/engine/src/service/profile.rs) creates, activates, updates and fetches Profiles, but no HTTP handler or screen reaches it.
+The REST API reaches the Profiles of the owner through [ProfileService](../../daemon/modules/engine/src/service/profile.rs), but no screen does.
 No code adds a published file to a Profile, and nothing evaluates the trust lists or refreshes a fetched Profile.
 
 ## 4. Change Approach
@@ -88,4 +88,5 @@ Run from the repository root with Web dependencies and the Playwright Chromium b
 ## 7. Risks and Rollback
 
 A publish that completes while the detail screen is open makes its next save fail from step 2 on. The screen then reads the Profile again, and the owner repeats the edit.
+The REST contract refuses a string that contains HTML, which includes a file name such as `<b>.txt`. Step 2 has to settle this before it adds the names of Library files to a Profile, because such a name would make every later save of that Profile fail.
 Each pull request of step 1 can be reverted on its own, because no stored format changes.

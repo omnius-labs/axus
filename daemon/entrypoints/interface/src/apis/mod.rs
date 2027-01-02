@@ -1,6 +1,7 @@
 pub mod authentication;
 pub mod health;
 pub mod library;
+pub mod profiles;
 pub mod published_files;
 pub mod subscribed_files;
 

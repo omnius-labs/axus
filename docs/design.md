@@ -245,7 +245,7 @@ The daemon and the engine follow the module boundaries in §3.3.
 From file publishing to decoding, including P2P transfer between daemons over loopback TCP, is confirmed by engine-internal tests, and the browser flow confirms the same path through the REST API.
 The browser client in `ui-web/` covers the setup, login, published files, and subscribed files screens, and a Playwright flow tests it against two daemons.
 The Profile foundation is implemented.
-ProfileExchanger lookup, exchange, serving, and on-demand fetch are implemented; its periodic refresh and followed set, the Web of Trust, publishing under a Profile, and the Profile API and UI remain.
+ProfileExchanger lookup, exchange, serving, and on-demand fetch are implemented; its periodic refresh and followed set, the Web of Trust, publishing under a Profile, and the Profile UI remain.
 Their status is in their own documents.
 
 ### 6.2 Roadmap
@@ -260,6 +260,6 @@ The steps of the remaining work on items 2 and 3 are in [plans/profile-trust.md]
 | 2 | Implement ProfileExchanger lookup, exchange, and refresh | 1 |
 | 3 | Implement the Web of Trust evaluation and the trust display | 1, 2 |
 
-Item 1 is implemented as the Profile foundation. Item 2 is implemented for lookup, exchange, serving, and on-demand fetch; periodic refresh and the followed set remain. Appending and removing FileRefs at a publish commit, the Web of Trust, and the Profile API and UI remain.
+Item 1 is implemented as the Profile foundation. Item 2 is implemented for lookup, exchange, serving, and on-demand fetch; periodic refresh and the followed set remain. Appending and removing FileRefs at a publish commit, the Web of Trust, and the Profile UI remain.
 
 For confirmed bugs and fix directions, see [issues.md](./issues.md).

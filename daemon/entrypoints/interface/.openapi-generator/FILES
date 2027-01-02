@@ -6,6 +6,7 @@ src/apis/authentication.rs
 src/apis/health.rs
 src/apis/library.rs
 src/apis/mod.rs
+src/apis/profiles.rs
 src/apis/published_files.rs
 src/apis/subscribed_files.rs
 src/header.rs

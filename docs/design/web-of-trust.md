@@ -253,9 +253,9 @@ Decide when real introductions at distance 2 do not cover the common case.
 
 ## 8. Current status and remaining work
 
-The design is not implemented.
-The daemon has no Profile, no ProfileExchanger, and no trust evaluation; the client has no trust display.
+The evaluation and the trust display are not implemented.
+The Profiles they read and the on-demand fetch exist ([profile.md §9](./profile.md#9-current-status-and-remaining-work), [profile-exchanger.md §8](./profile-exchanger.md#8-current-status-and-remaining-work)).
 
-The implementation order is in [design.md §6.2](../design.md#62-roadmap).
+The implementation order is in [plans/profile-trust.md](../plans/profile-trust.md).
 
 For confirmed bugs, see [issues.md](../issues.md).

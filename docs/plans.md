@@ -16,4 +16,5 @@ Add a row when starting work, advance its state, and delete the row and child do
 
 | Plan | Purpose | Status | Prerequisite |
 | --- | --- | --- | --- |
+| [profile-trust](./plans/profile-trust.md) | Let the owner state whom they trust and see the trust state of the author of a file | in progress | - |
 | [remove-testcontainers-audit-ignores](./plans/remove-testcontainers-audit-ignores.md) | The dependency audit drops the testcontainers ignores after its harness leaves the daemon workspace | not started | - |

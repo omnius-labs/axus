@@ -144,7 +144,8 @@ The receiver cannot tell which one the owner meant, and choosing the later arriv
 
 An owner update takes a complete draft of the FileRefs, trust and block lists, and messages, increments the version, sets the update time to the current time, signs the whole body, and stores it.
 If the current time is earlier than the stored update time, the update is rejected and the owner must wait.
-Updates of one Profile are serialized so two updates cannot sign from the same snapshot.
+The update also names the version the draft was made from, and is rejected when the stored Profile has another version.
+Updates of one Profile are serialized, so of two drafts made from one version only the first is stored.
 
 ## 6. Publishing through a Profile
 
@@ -271,6 +272,18 @@ The trust display attributes a file through FileRefs, so a relay's advertisement
 
 **Rejected**
 Advertising only the root hashes named by local Profiles was considered and rejected because a node that already holds the blocks of a subscribed file would become invisible until it re-shared the file.
+
+#### Update a Profile with a complete draft and the version it was made from
+
+**Decision**
+An owner update replaces all four lists at once and names the version it started from. A stale version is rejected without a change, and the caller reads the Profile again.
+
+**Rationale**
+The signature covers the whole body, so a complete draft is the unit that is signed, and the caller keeps one value instead of a list of pending changes.
+Without the version, a draft made before another update would silently drop the entries that update added.
+
+**Rejected**
+An operation per entry would merge independent changes without a conflict, but it needs a pair of operations for each list and signs a version for every entry.
 
 #### Tie authorship to committed changes
 

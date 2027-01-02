@@ -252,20 +252,21 @@ impl FilePublisherStore {
         Ok(AppendContentResult::Accepted { received_bytes: end })
     }
 
-    pub async fn cancel_published_file(&self, id: &str) -> Result<bool> {
+    /// Cancels the published file unless it has already ended, and returns its state after the call.
+    pub async fn cancel_published_file(&self, id: &str) -> Result<Option<PublishedFileRecord>> {
         let _guard = self.lock.lock().await;
         let Some(file) = self.repo.find_uncommitted_file_by_id(id).await? else {
-            return Ok(false);
+            return self.get_published_file(id).await;
         };
         if !self.repo.mark_canceled(id).await? {
-            return Ok(false);
+            return Ok(Some(PublishedFileRecord::Uncommitted(file)));
         }
         self.delete_source(&file).await;
         if let Err(error) = self.cleanup_blocks_locked(id).await {
             warn!(?error, "canceled published file block cleanup failed");
             self.sweep_after_failure_locked().await;
         }
-        Ok(true)
+        self.get_published_file(id).await
     }
 
     pub async fn get_published_file(&self, id: &str) -> Result<Option<PublishedFileRecord>> {
@@ -1184,6 +1185,27 @@ mod tests {
         Ok(())
     }
 
+    // Concurrency: the refused removal races the encoder, which must not stop for it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_refused_removal_does_not_stop_the_encoder() -> TestResult {
+        let fixture = Fixture::new()?;
+        let source = fixture.path().join("source");
+        tokio::fs::write(&source, vec![42; 64 * 1024]).await?;
+        let publisher = fixture.publisher().await?;
+        let id = publisher.import(source.to_str().unwrap(), "source", 256, None, 0).await?;
+        tokio::time::timeout(TEST_WATCHDOG, async {
+            while publisher.store.repo.find_uncommitted_blocks_by_file_id(&id).await?.is_empty() {
+                tokio::task::yield_now().await;
+            }
+            Result::Ok(())
+        })
+        .await??;
+        assert_eq!(publisher.remove_published_file(&id).await?, PublishedFileRemoveResult::Active);
+        wait_published(&publisher).await?;
+        publisher.shutdown().await;
+        Ok(())
+    }
+
     // Concurrency: the encoder has to wake again after a failure, and only the row shows that it failed.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn failed_import_uses_new_id_and_wakes_encoder() -> TestResult {
@@ -1244,7 +1266,7 @@ mod tests {
             PublishedUncommittedFileRecordStatus::Pending
         );
         assert_eq!(tokio::fs::read(staging.join(&file.id)).await?, b"abcd");
-        assert!(store.cancel_published_file(&file.id).await?);
+        store.cancel_published_file(&file.id).await?;
         assert_eq!(
             store.repo.find_uncommitted_file_by_id(&file.id).await?.unwrap().status,
             PublishedUncommittedFileRecordStatus::Canceled

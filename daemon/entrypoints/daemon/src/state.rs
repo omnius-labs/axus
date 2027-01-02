@@ -3,12 +3,11 @@ use omnius_axus_engine::service::{
     engine::{Engine, EngineConfig},
 };
 
-use crate::{config::DaemonConfig, library::LibraryRoots, prelude::*};
+use crate::{config::DaemonConfig, prelude::*};
 
 pub struct DaemonState {
     pub conf: DaemonConfig,
     pub engine: Engine,
-    library: LibraryRoots,
 }
 
 impl DaemonState {
@@ -21,13 +20,11 @@ impl DaemonState {
     pub(crate) async fn build(conf: DaemonConfig, engine_conf: EngineConfig) -> Result<Self> {
         let state_dir = conf.core.state_dir.clone();
         tokio::fs::create_dir_all(&state_dir).await?;
-        tokio::fs::create_dir_all(state_dir.join("uploads")).await?;
         tokio::fs::create_dir_all(&conf.storage.download_dir).await?;
 
-        let library = LibraryRoots::open(&conf.storage.library_roots).await?;
         let engine = Engine::open(engine_conf).await?;
 
-        Ok(Self { conf, engine, library })
+        Ok(Self { conf, engine })
     }
 
     pub async fn shutdown(&self) {
@@ -36,14 +33,6 @@ impl DaemonState {
 
     pub fn service(&self) -> &AxusService {
         &self.engine.axus_service
-    }
-
-    pub fn library(&self) -> &LibraryRoots {
-        &self.library
-    }
-
-    pub fn uploads_dir(&self) -> std::path::PathBuf {
-        self.conf.core.state_dir.join("uploads")
     }
 }
 

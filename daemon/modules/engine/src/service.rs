@@ -1,63 +1,31 @@
 pub mod auth;
 pub mod engine;
+pub mod file;
+pub mod library;
 
 use std::sync::Arc;
-
-use tokio_util::bytes::Bytes;
 
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     core::{
-        file::{publisher::FilePublisher, subscriber::FileSubscriber},
+        file::subscriber::FileSubscriber,
         node::node_finder::NodeFinder,
         profile::{exchanger::ProfileExchanger, store::ProfileStore},
     },
-    generated::axus::file::MAX_BLOCK_LENGTH,
-    model::{AppendContentResult, NodeProfile, Profile, ProfileDraft, ProfileId, PublishedFile, PublishedFileRemoveResult, SubscribedFile},
+    model::{NodeProfile, Profile, ProfileDraft, ProfileId, SubscribedFile},
     prelude::*,
 };
 
 /// The operations that have no service of their own yet. [`Engine`](engine::Engine) starts and stops the components behind them.
 pub struct AxusService {
     node_finder: Arc<NodeFinder>,
-    file_publisher: Arc<FilePublisher>,
     file_subscriber: Arc<FileSubscriber>,
     profile_store: Arc<ProfileStore>,
     profile_exchanger: Arc<ProfileExchanger>,
 }
 
 impl AxusService {
-    pub async fn create_published_file(&self, staging_dir: &std::path::Path, file_name: &str, size: i64) -> Result<PublishedFile> {
-        let file = self.file_publisher.create_published_file(staging_dir, file_name, size, MAX_BLOCK_LENGTH, None, 0).await?;
-        Ok(file.into())
-    }
-
-    pub async fn create_published_file_from_library(&self, file_path: &str, file_name: &str, size: i64, modified_at: i64) -> Result<PublishedFile> {
-        let file = self.file_publisher.import_library(file_path, file_name, size, modified_at, MAX_BLOCK_LENGTH).await?;
-        Ok(file.into())
-    }
-
-    pub async fn append_published_file_content(&self, id: &str, offset: i64, bytes: Bytes) -> Result<AppendContentResult> {
-        self.file_publisher.append_content(id, offset, bytes).await
-    }
-
-    pub async fn get_published_file(&self, id: &str) -> Result<Option<PublishedFile>> {
-        Ok(self.file_publisher.get_published_file(id).await?.map(PublishedFile::from))
-    }
-
-    pub async fn list_published_files(&self) -> Result<Vec<PublishedFile>> {
-        Ok(self.file_publisher.list_published_files().await?.into_iter().map(PublishedFile::from).collect())
-    }
-
-    pub async fn cancel_published_file(&self, id: &str) -> Result<bool> {
-        self.file_publisher.cancel_published_file(id).await
-    }
-
-    pub async fn remove_published_file(&self, id: &str) -> Result<PublishedFileRemoveResult> {
-        self.file_publisher.remove_published_file(id).await
-    }
-
     pub async fn create_subscribed_file(&self, root_hash: &OmniHash, output_path: &str) -> Result<String> {
         self.file_subscriber.subscribe(root_hash, output_path, None, 0).await
     }

@@ -16,7 +16,7 @@ use crate::{
 use self::{published_file_record::PublishedFileRecord, published_uncommitted_file_record::PublishedUncommittedFileRecord, store::FilePublisherStore, task_encoder::TaskEncoder};
 
 mod published_committed_file_record;
-mod published_file_record;
+pub(crate) mod published_file_record;
 mod published_uncommitted_file_record;
 mod repo;
 mod store;
@@ -90,14 +90,12 @@ impl FilePublisher {
         self.store.list_published_files().await
     }
 
-    pub async fn cancel_published_file(&self, id: &str) -> Result<bool> {
+    pub async fn cancel_published_file(&self, id: &str) -> Result<Option<PublishedFileRecord>> {
         self.task_encoder.cancel(id);
-        let changed = self.store.cancel_published_file(id).await?;
-        Ok(changed)
+        self.store.cancel_published_file(id).await
     }
 
     pub async fn remove_published_file(&self, id: &str) -> Result<PublishedFileRemoveResult> {
-        self.task_encoder.cancel(id);
         self.store.remove_published_file(id).await
     }
     pub async fn cancel(&self, id: &str) -> Result<()> {

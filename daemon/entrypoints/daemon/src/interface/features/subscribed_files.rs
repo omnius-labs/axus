@@ -7,13 +7,12 @@ use axum::http::{Method, StatusCode};
 use axum_extra::extract::CookieJar;
 use headers::Host;
 
-use omnius_axus_engine::model::{SubscribedFile, SubscribedFileStatus};
+use omnius_axus_engine::model::{FileName, SubscribedFile, SubscribedFileStatus};
 use omnius_axus_interface::{apis::subscribed_files as subscribed_files_api, models};
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::interface::{
     error::{ApiError, impl_from_api_error},
-    file_name::FileName,
     server::ApiServer,
 };
 
@@ -73,7 +72,7 @@ impl subscribed_files_api::SubscribedFiles for ApiServer {
         body: &models::CreateSubscribedFileRequest,
     ) -> std::result::Result<subscribed_files_api::CreateSubscribedFileResponse, ()> {
         let result: std::result::Result<models::SubscribedFile, ApiError> = async {
-            FileName::validate(&body.file_name)?;
+            FileName::parse(&body.file_name)?;
             let root_hash = OmniHash::from_str(&body.root_hash).map_err(|_| ApiError::invalid_request("the root hash is invalid"))?;
             let output_path = self.state.conf.storage.download_dir.join(&body.file_name);
             let output_path = output_path.to_str().ok_or_else(|| ApiError::invalid_request("the file name is not valid UTF-8"))?;

@@ -6,12 +6,11 @@ use axum_extra::extract::CookieJar;
 use bytes::Bytes;
 use headers::Host;
 
-use omnius_axus_engine::model::{PublishedFile, PublishedFileRemoveResult, PublishedFileStatus};
+use omnius_axus_engine::model::{PublishedFile, PublishedFileCancelResult, PublishedFileRemoveResult, PublishedFileStatus};
 use omnius_axus_interface::{apis::published_files as published_files_api, models};
 
 use crate::interface::{
     error::{ApiError, impl_from_api_error},
-    file_name::FileName,
     server::ApiServer,
 };
 
@@ -78,28 +77,12 @@ impl published_files_api::PublishedFiles for ApiServer {
                     .and_then(|source| source.root_id.as_deref())
                     .ok_or_else(|| ApiError::invalid_request("rootId is required for a library source"))?;
                 let relative = source.and_then(|source| source.path.as_deref()).unwrap_or_default();
-                let (path, size, modified_at) = self.state.library().resolve_file(root_id, relative)?;
-                let file_name = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or_else(|| ApiError::invalid_request("the library file name is not UTF-8"))?;
-                let published_file = self
-                    .state
-                    .service()
-                    .create_published_file_from_library(&path.to_string_lossy(), file_name, size, modified_at)
-                    .await?;
+                let published_file = self.state.engine.file.create_published_file_from_library(root_id, relative).await?;
                 return Ok(PublishedFileModel::from_engine(published_file));
             }
             let file_name = body.file_name.as_deref().ok_or_else(|| ApiError::invalid_request("fileName is required"))?;
             let size = body.size.ok_or_else(|| ApiError::invalid_request("size is required"))?;
-            FileName::validate(file_name)?;
-            if size < 0 {
-                return Err(ApiError::invalid_request("the declared size must not be negative"));
-            }
-            if self.state.conf.api.max_upload_size > 0 && size > self.state.conf.api.max_upload_size {
-                return Err(ApiError::payload_too_large("the declared size is over api.max_upload_size"));
-            }
-            let published_file = self.state.service().create_published_file(&self.state.uploads_dir(), file_name, size).await?;
+            let published_file = self.state.engine.file.create_published_file(file_name, size).await?;
             Ok(PublishedFileModel::from_engine(published_file))
         }
         .await;
@@ -110,7 +93,7 @@ impl published_files_api::PublishedFiles for ApiServer {
     }
 
     async fn list_published_files(&self, method: &Method, host: &Host, cookies: &CookieJar) -> std::result::Result<published_files_api::ListPublishedFilesResponse, ()> {
-        match self.state.service().list_published_files().await {
+        match self.state.engine.file.list_published_files().await {
             Ok(published_files) => Ok(published_files_api::ListPublishedFilesResponse::Status200_KnownPublishedFiles(
                 models::PublishedFileList::new(published_files.into_iter().map(PublishedFileModel::from_engine).collect()),
             )),
@@ -125,7 +108,7 @@ impl published_files_api::PublishedFiles for ApiServer {
         cookies: &CookieJar,
         path_params: &models::GetPublishedFilePathParams,
     ) -> std::result::Result<published_files_api::GetPublishedFileResponse, ()> {
-        match self.state.service().get_published_file(&path_params.published_file_id).await {
+        match self.state.engine.file.get_published_file(&path_params.published_file_id).await {
             Ok(Some(published_file)) => Ok(published_files_api::GetPublishedFileResponse::Status200_PublishedFileState(
                 PublishedFileModel::from_engine(published_file),
             )),
@@ -141,22 +124,13 @@ impl published_files_api::PublishedFiles for ApiServer {
         cookies: &CookieJar,
         path_params: &models::CancelPublishedFilePathParams,
     ) -> std::result::Result<published_files_api::CancelPublishedFileResponse, ()> {
-        let id = &path_params.published_file_id;
-        let result = async {
-            let Some(current) = self.state.service().get_published_file(id).await? else {
-                return Err(ApiError::not_found("no such published file"));
-            };
-            if matches!(current.status, PublishedFileStatus::Committed) {
-                return Err(ApiError::conflict("the published file is already committed"));
+        Ok(match self.state.engine.file.cancel_published_file(&path_params.published_file_id).await {
+            Ok(PublishedFileCancelResult::Canceled(published_file)) => {
+                published_files_api::CancelPublishedFileResponse::Status200_ThePublishedFileStateAfterTheRequest(PublishedFileModel::from_engine(published_file))
             }
-            self.state.service().cancel_published_file(id).await?;
-            let updated = self.state.service().get_published_file(id).await?.unwrap_or(current);
-            Ok(PublishedFileModel::from_engine(updated))
-        }
-        .await;
-        Ok(match result {
-            Ok(published_file) => published_files_api::CancelPublishedFileResponse::Status200_ThePublishedFileStateAfterTheRequest(published_file),
-            Err(error) => error.into(),
+            Ok(PublishedFileCancelResult::Committed) => ApiError::conflict("the published file is already committed").into(),
+            Ok(PublishedFileCancelResult::NotFound) => ApiError::not_found("no such published file").into(),
+            Err(error) => ApiError::from(error).into(),
         })
     }
 
@@ -167,7 +141,7 @@ impl published_files_api::PublishedFiles for ApiServer {
         cookies: &CookieJar,
         path_params: &models::DeletePublishedFilePathParams,
     ) -> std::result::Result<published_files_api::DeletePublishedFileResponse, ()> {
-        match self.state.service().remove_published_file(&path_params.published_file_id).await {
+        match self.state.engine.file.remove_published_file(&path_params.published_file_id).await {
             Ok(PublishedFileRemoveResult::Removed) => Ok(published_files_api::DeletePublishedFileResponse::Status204_ThePublishedFileIsGone),
             Ok(PublishedFileRemoveResult::Active) => Ok(ApiError::conflict("cancel the published file first").into()),
             Ok(PublishedFileRemoveResult::NotFound) => Ok(ApiError::not_found("no such published file").into()),

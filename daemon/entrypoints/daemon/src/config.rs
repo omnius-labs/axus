@@ -135,6 +135,8 @@ impl DaemonConfig {
     pub fn engine(&self) -> Result<EngineConfig> {
         Ok(EngineConfig {
             state_dir: self.core.state_dir.clone(),
+            library_roots: self.storage.library_roots.clone(),
+            max_upload_size: self.api.max_upload_size,
             listen_addr: self.p2p.listen_addr.clone(),
             advertise_addrs: self
                 .p2p

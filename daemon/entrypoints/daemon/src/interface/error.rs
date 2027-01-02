@@ -68,16 +68,6 @@ impl From<std::io::Error> for ApiError {
     }
 }
 
-impl From<crate::error::Error> for ApiError {
-    fn from(error: crate::error::Error) -> Self {
-        let message = omnius_core_base::error::OmniError::message(&error).unwrap_or("rejected").to_string();
-        match omnius_core_base::error::OmniError::kind(&error) {
-            crate::error::ErrorKind::NotFound => Self::not_found(message),
-            _ => Self::invalid_request(message),
-        }
-    }
-}
-
 impl From<omnius_axus_engine::Error> for ApiError {
     fn from(error: omnius_axus_engine::Error) -> Self {
         let message = error.message().unwrap_or("rejected").to_string();
@@ -85,6 +75,7 @@ impl From<omnius_axus_engine::Error> for ApiError {
             EngineErrorKind::NotFound => Self::not_found(message),
             EngineErrorKind::AlreadyExists | EngineErrorKind::Reject => Self::conflict(message),
             EngineErrorKind::InvalidFormat => Self::invalid_request(message),
+            EngineErrorKind::TooLarge => Self::payload_too_large(message),
             _ => Self::internal(&error),
         }
     }

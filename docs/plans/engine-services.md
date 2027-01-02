@@ -37,8 +37,8 @@ The names of the API resources are a [deferred decision](../design/daemon-api.md
 
 ## 3. Current State
 
-[AxusService](../../daemon/modules/engine/src/service.rs#L22) holds the file, Profile and node operations, and nearly all of them forward to `core` in one line.
-The rules are in the daemon: [library.rs](../../daemon/entrypoints/daemon/src/library.rs#L90) resolves Library files, the handlers for [published files](../../daemon/entrypoints/daemon/src/interface/features/published_files.rs#L67) check names and sizes, and the handlers for [subscribed files](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L68) build output paths.
+[AxusService](../../daemon/modules/engine/src/service.rs#L21) holds the operations on subscribed files, Profiles and the node, and nearly all of them forward to `core` in one line.
+The handlers for [subscribed files](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L67) in the daemon build output paths.
 [FileSubscriberStore](../../daemon/modules/engine/src/core/file/subscriber/store.rs#L196) cancels an active subscribed file before removing it, while the API answers `409`; only the handler keeps the two apart.
 
 ## 4. Change Approach
@@ -65,7 +65,7 @@ The Rust API of the engine changes for direct callers. HTTP clients, peers, conf
 | No. | Content | Depends on | Status |
 | --- | --- | --- | --- |
 | [1](#s-1) | `Engine` and owner authentication |  | done |
-| [2](#s-2) | Library and published files | 1 | not started |
+| [2](#s-2) | Library and published files | 1 | done |
 | [3](#s-3) | Subscribed files | 2 | not started |
 | [4](#s-4) | Profile and node, and the end of `AxusService` | 3 | not started |
 
@@ -83,9 +83,6 @@ Direct tests race two setups and check a session after a reopen, before and afte
 <a id="s-2"></a>
 ### Step 2. Library and published files
 
-**Locations to change**
-[library.rs](../../daemon/entrypoints/daemon/src/library.rs#L31), [published_files.rs](../../daemon/entrypoints/daemon/src/interface/features/published_files.rs#L67) and [file_name.rs](../../daemon/entrypoints/daemon/src/interface/file_name.rs#L9). Add `service/library.rs` and `service/file.rs`.
-
 **What to do**
 Create a published file either from a name and a size or from a root ID and a relative path. Take the Library roots, the staging directory and the upload limit from `EngineConfig`.
 
@@ -96,7 +93,7 @@ A direct caller is rejected for an invalid name, an oversized upload and a path 
 ### Step 3. Subscribed files
 
 **Locations to change**
-[subscribed_files.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L68), its [download route](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files/route.rs#L29) and [store.rs](../../daemon/modules/engine/src/core/file/subscriber/store.rs#L196).
+[subscribed_files.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L67), its [download route](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files/route.rs#L29) and [store.rs](../../daemon/modules/engine/src/core/file/subscriber/store.rs#L196).
 
 **What to do**
 Create a subscribed file from a root hash and a file name, and return an opened output with its metadata. Let the store refuse to remove an active row, as the publisher's store does. Rename `OutputPublication` to `FileOutputPlacement`.

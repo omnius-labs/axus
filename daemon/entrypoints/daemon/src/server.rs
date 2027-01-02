@@ -543,7 +543,6 @@ impl subscribed_files_api::SubscribedFiles for ApiServer {
         host: &Host,
         cookies: &CookieJar,
         path_params: &models::DeleteSubscribedFilePathParams,
-        query_params: &models::DeleteSubscribedFileQueryParams,
     ) -> std::result::Result<subscribed_files_api::DeleteSubscribedFileResponse, ()> {
         let id = &path_params.subscribed_file_id;
         let result = async {
@@ -555,14 +554,6 @@ impl subscribed_files_api::SubscribedFiles for ApiServer {
                 SubscribedFileStatus::Downloading | SubscribedFileStatus::Decoding | SubscribedFileStatus::Finalizing
             ) {
                 return Err(ApiError::conflict("cancel the subscribed file first"));
-            }
-            if query_params.delete_output.unwrap_or(false) {
-                let path = current.output_path;
-                match tokio::fs::remove_file(&path).await {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error.into()),
-                }
             }
             self.state.service().remove_subscribed_file(id).await?;
             Ok(())
@@ -1212,6 +1203,13 @@ mod tests {
         assert!(response.headers()["content-disposition"].to_str()?.starts_with("attachment"));
         let range = to_bytes(response.into_body(), usize::MAX).await?;
         assert_eq!(range.as_ref(), &content[10..20]);
+
+        let (status, _) = subscriber.request("DELETE", &uri, Body::empty()).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = subscriber.get_json(&uri).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let output = subscriber.state.conf.storage.download_dir.join("movie.bin");
+        assert_eq!(tokio::fs::read(output).await?, content, "the output outlives its subscribed file");
 
         subscriber.stop().await;
         publisher.stop().await;

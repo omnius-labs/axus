@@ -126,14 +126,6 @@ pub struct DeleteSubscribedFilePathParams {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
-pub struct DeleteSubscribedFileQueryParams {
-    #[serde(rename = "deleteOutput")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delete_output: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
-#[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
 pub struct GetSubscribedFilePathParams {
     pub subscribed_file_id: String,
 }

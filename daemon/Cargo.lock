@@ -1315,6 +1315,9 @@ name = "frunk_core"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bd3c9ba2e323e8b19e77f15873f60974a7d82f89b80e50c53be44b8b92927c1"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "frunk_derives"
@@ -2682,7 +2685,7 @@ dependencies = [
  "frunk",
  "frunk-enum-core",
  "frunk-enum-derive",
- "frunk_core 0.4.4",
+ "frunk_core 0.5.0",
  "frunk_derives",
  "headers",
  "http",

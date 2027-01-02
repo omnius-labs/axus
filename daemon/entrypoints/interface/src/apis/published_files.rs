@@ -16,8 +16,6 @@ pub enum CancelPublishedFileResponse {
     Status200_ThePublishedFileStateAfterTheRequest(models::PublishedFile),
     /// The resource does not exist.
     Status404_TheResourceDoesNotExist(models::ErrorResponse),
-    /// The request conflicts with the current state.
-    Status409_TheRequestConflictsWithTheCurrentState(models::ErrorResponse),
     /// Internal server error.
     Status500_InternalServerError(models::ErrorResponse),
 }

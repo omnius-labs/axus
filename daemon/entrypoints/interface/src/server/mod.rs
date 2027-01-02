@@ -815,23 +815,6 @@ where
                 .unwrap()?;
                 response.body(Body::from(body_content))
             }
-            apis::published_files::CancelPublishedFileResponse::Status409_TheRequestConflictsWithTheCurrentState(body) => {
-                let mut response = response.status(409);
-                {
-                    let mut response_headers = response.headers_mut().unwrap();
-                    response_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-                }
-
-                let body_content = tokio::task::spawn_blocking(move || {
-                    serde_json::to_vec(&body).map_err(|e| {
-                        error!(error = ?e);
-                        StatusCode::INTERNAL_SERVER_ERROR
-                    })
-                })
-                .await
-                .unwrap()?;
-                response.body(Body::from(body_content))
-            }
             apis::published_files::CancelPublishedFileResponse::Status500_InternalServerError(body) => {
                 let mut response = response.status(500);
                 {

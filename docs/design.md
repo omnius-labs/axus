@@ -252,6 +252,7 @@ Their status is in their own documents.
 
 The following order is tentative; only the dependencies in the table must be preserved.
 The implementation order follows the data: a Profile must exist before it can be exchanged, and exchanged Profiles must exist before their lists can be evaluated.
+The steps of the remaining work on items 2 and 3 are in [plans/profile-trust.md](./plans/profile-trust.md).
 
 | # | Item | Prerequisite dependency |
 | --- | --- | --- |

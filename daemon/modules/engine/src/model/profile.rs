@@ -9,7 +9,7 @@ use crate::{generated::axus::model as wire, model::ProfileId, prelude::*, result
 
 /// The fields an owner signs when creating or updating a Profile.
 ///
-/// An update always supplies the complete draft; the version and update time are added by `Profile::sign`.
+/// An update always supplies the complete draft; the caller of [`Profile::sign`] adds the version and the update time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileDraft {
     pub trusted: Vec<ProfileId>,
@@ -55,20 +55,7 @@ impl Profile {
         let public_key = signer.sign(&[])?.public_key;
         let id = ProfileId::new(&signer.name, &public_key)?;
         let updated_time = updated_time.as_second();
-        let payload = wire::ProfileSigningPayload {
-            id: id.to_string(),
-            public_key: public_key.clone(),
-            version,
-            updated_time,
-            trusted: draft.trusted.iter().map(ToString::to_string).collect(),
-            blocked: draft.blocked.iter().map(ToString::to_string).collect(),
-            file_refs: draft.file_refs.clone(),
-            messages: draft.messages.clone(),
-        };
-        let message = Self::signing_message(&payload)?;
-        let signature = signer.sign(&message)?.value;
-
-        let profile = Self {
+        let mut profile = Self {
             id,
             public_key,
             version,
@@ -77,8 +64,23 @@ impl Profile {
             blocked: draft.blocked,
             file_refs: draft.file_refs,
             messages: draft.messages,
-            signature,
+            signature: Vec::new(),
         };
+        // The encoder would report a draft over the limits as its own failure, not as an invalid draft.
+        profile.validate()?;
+
+        let body = profile.to_wire();
+        let message = Self::signing_message(&wire::ProfileSigningPayload {
+            id: body.id,
+            public_key: body.public_key,
+            version: body.version,
+            updated_time: body.updated_time,
+            trusted: body.trusted,
+            blocked: body.blocked,
+            file_refs: body.file_refs,
+            messages: body.messages,
+        })?;
+        profile.signature = signer.sign(&message)?.value;
         profile.validate()?;
 
         Ok(profile)
@@ -264,7 +266,7 @@ mod tests {
     };
     use omnius_core_rocketpack::RocketPackStruct as _;
 
-    use crate::{generated::axus::model as wire, model::ProfileId};
+    use crate::{generated::axus::model as wire, model::ProfileId, prelude::*};
 
     use super::{Profile, ProfileDraft};
 
@@ -423,54 +425,36 @@ mod tests {
     fn limits_are_enforced() -> TestResult {
         let signer = signer();
         let other = other_id("Other");
-        let sign = |draft: ProfileDraft| Profile::sign(&signer, 1, at(100), draft);
+        let rejects = |draft: ProfileDraft| Profile::sign(&signer, 1, at(100), draft).is_err_and(|error| error.kind() == &ErrorKind::InvalidFormat);
 
         assert!(Profile::sign(&signer, 0, at(100), ProfileDraft::default()).is_err(), "version 0");
 
-        assert!(
-            sign(ProfileDraft {
-                trusted: vec![other.clone(); Profile::MAX_TRUSTED + 1],
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            sign(ProfileDraft {
-                blocked: vec![other.clone(); Profile::MAX_BLOCKED + 1],
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            sign(ProfileDraft {
-                file_refs: vec![file_ref("file"); Profile::MAX_FILE_REFS + 1],
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            sign(ProfileDraft {
-                messages: vec![message(0, b""); Profile::MAX_MESSAGES + 1],
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            sign(ProfileDraft {
-                messages: vec![message(0, &vec![0; Profile::MAX_INLINE_MESSAGE_BODY_LENGTH + 1])],
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            sign(ProfileDraft {
-                messages: vec![message(200, b"later"), message(100, b"earlier")],
-                ..Default::default()
-            })
-            .is_err()
-        );
+        assert!(rejects(ProfileDraft {
+            trusted: vec![other.clone(); Profile::MAX_TRUSTED + 1],
+            ..Default::default()
+        }));
+        assert!(rejects(ProfileDraft {
+            blocked: vec![other.clone(); Profile::MAX_BLOCKED + 1],
+            ..Default::default()
+        }));
+        assert!(rejects(ProfileDraft {
+            file_refs: vec![file_ref("file"); Profile::MAX_FILE_REFS + 1],
+            ..Default::default()
+        }));
+        assert!(rejects(ProfileDraft {
+            messages: vec![message(0, b""); Profile::MAX_MESSAGES + 1],
+            ..Default::default()
+        }));
+        assert!(rejects(ProfileDraft {
+            messages: vec![message(0, &vec![0; Profile::MAX_INLINE_MESSAGE_BODY_LENGTH + 1])],
+            ..Default::default()
+        }));
+        assert!(rejects(ProfileDraft {
+            messages: vec![message(200, b"later"), message(100, b"earlier")],
+            ..Default::default()
+        }));
         let file_refs = vec![file_ref(&"a".repeat(1024)); Profile::MAX_FILE_REFS];
-        assert!(sign(ProfileDraft { file_refs, ..Default::default() }).is_err(), "over 1 MiB encoded");
+        assert!(rejects(ProfileDraft { file_refs, ..Default::default() }), "over 1 MiB encoded");
         Ok(())
     }
 }

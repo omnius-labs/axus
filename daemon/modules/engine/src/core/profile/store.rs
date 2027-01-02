@@ -126,12 +126,17 @@ impl ProfileStore {
         self.repo.activate(id).await
     }
 
-    /// Signs and stores a complete draft as the next version of `id`.
-    pub async fn update(&self, id: &ProfileId, draft: ProfileDraft) -> Result<Profile> {
+    /// Signs and stores a complete draft as the version after `base_version`.
+    ///
+    /// The draft replaces every list, so it is rejected when the stored Profile is no longer the one it was made from.
+    pub async fn update(&self, id: &ProfileId, base_version: u64, draft: ProfileDraft) -> Result<Profile> {
         let _guard = self.update_lock.lock().await;
 
-        let signer = self.keys.load(id).await?;
         let stored = self.repo.get(id).await?.ok_or_else(|| Error::new(ErrorKind::NotFound).with_message("profile not found"))?;
+        if stored.version() != base_version {
+            return Err(Error::new(ErrorKind::Reject).with_message("the profile was updated after the version the draft was made from"));
+        }
+        let signer = self.keys.load(id).await?;
         let now = self.clock.now();
         if now.as_second() < stored.updated_time() {
             return Err(Error::new(ErrorKind::Reject).with_message("current time is earlier than the stored profile update time"));
@@ -159,7 +164,10 @@ mod tests {
 
     use omnius_core_base::clock::{Clock as _, FakeClockUtc};
 
-    use crate::{model::ProfileDraft, prelude::*};
+    use crate::{
+        model::{ProfileDraft, ProfileId},
+        prelude::*,
+    };
 
     use super::ProfileStore;
 
@@ -247,6 +255,7 @@ mod tests {
         let updated = service
             .update(
                 second.id(),
+                1,
                 ProfileDraft {
                     messages: vec![crate::generated::axus::model::ProfileMessage {
                         posted_time: clock.now().as_second(),
@@ -274,40 +283,38 @@ mod tests {
         let clock = Arc::new(FakeClockUtc::new(at(1_000_000)));
         let service = open(dir.path(), &clock).await?;
         let active = service.active().await?.unwrap();
-        service.update(active.id(), ProfileDraft::default()).await?;
+        service.update(active.id(), 1, ProfileDraft::default()).await?;
 
         clock.set(at(999_999));
-        assert!(service.update(active.id(), ProfileDraft::default()).await.is_err());
+        assert!(service.update(active.id(), 2, ProfileDraft::default()).await.is_err());
 
         clock.set(at(1_000_001));
-        let updated = service.update(active.id(), ProfileDraft::default()).await?;
+        let updated = service.update(active.id(), 2, ProfileDraft::default()).await?;
         assert_eq!(updated.version(), 3);
         Ok(())
     }
 
+    // Data loss: a draft replaces every list, so the later of two drafts made from one version would drop the entries of the earlier one.
     #[tokio::test]
-    async fn profile_store_updates_are_serialized_and_increment_the_version() -> TestResult {
+    async fn profile_store_only_one_of_two_drafts_made_from_one_version_is_stored() -> TestResult {
         let dir = tempfile::tempdir()?;
         let clock = Arc::new(FakeClockUtc::new(at(1_000_000)));
-        let service = Arc::new(open(dir.path(), &clock).await?);
+        let service = open(dir.path(), &clock).await?;
         let active = service.active().await?.unwrap();
-
-        let first = {
-            let service = service.clone();
-            let id = active.id().clone();
-            async move { service.update(&id, ProfileDraft::default()).await }
+        let trusting = |name: &str| ProfileDraft {
+            trusted: vec![ProfileId::new(name, name.as_bytes()).unwrap()],
+            ..Default::default()
         };
-        let second = {
-            let service = service.clone();
-            let id = active.id().clone();
-            async move { service.update(&id, ProfileDraft::default()).await }
-        };
-        let (first, second) = tokio::join!(first, second);
-        let mut versions = vec![first?.version(), second?.version()];
-        versions.sort();
 
-        assert_eq!(versions, vec![2, 3]);
-        assert_eq!(service.get(active.id()).await?.unwrap().version(), 3);
+        let (first, second) = tokio::join!(
+            service.update(active.id(), active.version(), trusting("first")),
+            service.update(active.id(), active.version(), trusting("second")),
+        );
+        let (stored, rejected) = if first.is_ok() { (first?, second) } else { (second?, first) };
+
+        assert_eq!(rejected.err().map(|error| error.kind().clone()), Some(ErrorKind::Reject));
+        assert_eq!(stored.version(), 2);
+        assert_eq!(service.get(active.id()).await?, Some(stored));
         Ok(())
     }
 }

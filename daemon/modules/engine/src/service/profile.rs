@@ -35,8 +35,9 @@ impl ProfileService {
         self.store.activate(id).await
     }
 
-    pub async fn update_profile(&self, id: &ProfileId, draft: ProfileDraft) -> Result<Profile> {
-        self.store.update(id, draft).await
+    /// Replaces every list of a Profile. Fails when the Profile is no longer at `base_version`.
+    pub async fn update_profile(&self, id: &ProfileId, base_version: u64, draft: ProfileDraft) -> Result<Profile> {
+        self.store.update(id, base_version, draft).await
     }
 
     pub async fn fetch_profile(&self, id: &ProfileId) -> Result<Profile> {

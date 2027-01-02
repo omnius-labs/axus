@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ApiError, api, isNotFound, type Profile, unwrap } from "./api";
 import { messages } from "./messages";
 import { type ProfileListName, type ProfileLists, withoutProfileId, withProfileId } from "./profile-lists";
+import { POLL_LIST_MS } from "./status";
 import { buttonClass, CopyBox, dangerClass, ErrorText, Field, formatTime } from "./ui";
 
 const profilesKey = ["profiles"] as const;
@@ -16,6 +17,7 @@ export function ProfilesScreen() {
     const { data, error } = useQuery({
         queryKey: profilesKey,
         queryFn: async () => unwrap(await api.GET("/profiles"), messages.errors.generic).profiles,
+        refetchInterval: POLL_LIST_MS,
     });
     const create = useMutation({
         mutationFn: async () =>
@@ -134,11 +136,14 @@ export function ProfileDetailScreen({ id }: { id: string }) {
             </section>
         );
 
-    const change = (lists: ProfileLists) =>
-        save.mutateAsync({ profile: data, lists }).then(
+    // Both operations report in one place, so each one clears what the other reported before.
+    const change = (lists: ProfileLists) => {
+        activate.reset();
+        return save.mutateAsync({ profile: data, lists }).then(
             () => true,
             () => false,
         );
+    };
     return (
         <section className="flex flex-col gap-4">
             <div className="flex items-center gap-3">
@@ -161,8 +166,11 @@ export function ProfileDetailScreen({ id }: { id: string }) {
                     <button
                         type="button"
                         className={buttonClass}
-                        disabled={activate.isPending}
-                        onClick={() => activate.mutate()}
+                        disabled={activate.isPending || save.isPending}
+                        onClick={() => {
+                            save.reset();
+                            activate.mutate();
+                        }}
                     >
                         {messages.profiles.activate}
                     </button>

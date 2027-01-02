@@ -89,4 +89,4 @@ Run from the repository root with Web dependencies and the Playwright Chromium b
 
 A publish that completes while the detail screen is open makes its next save fail from step 2 on. The screen then reads the Profile again, and the owner repeats the edit.
 The REST contract refuses a string that contains HTML, which includes a file name such as `<b>.txt`. Step 2 has to settle this before it adds the names of Library files to a Profile, because such a name would make every later save of that Profile fail.
-Each pull request of step 1 can be reverted on its own, because no stored format changes.
+The pull requests of step 1 build on each other, so they are reverted from the last to the first. No data has to be converted, because no stored format changes.

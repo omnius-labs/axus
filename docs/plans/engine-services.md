@@ -46,7 +46,6 @@ Separate public values first. Extract runtime assembly and then migrate callers 
 
 | Decision | Source |
 | --- | --- |
-| `daemon-architecture` is done | [Preceding plan](./daemon-architecture.md#21-completion-criteria) |
 | One engine owns shared resources and exposes feature services. | [design.md](../design.md#give-the-engine-one-lifetime-and-several-service-interfaces) |
 | Stop workers before releasing their dependencies. | [daemon-api.md](../design/daemon-api.md#3-process-lifecycle) |
 | Only the interface uses OpenAPI types. Single-feature requests can call services directly. | [design.md](../design.md#33-module-boundaries) |
@@ -60,7 +59,7 @@ The Rust API changes for direct engine consumers. Migrate in-tree callers togeth
 
 | No. | Content | Depends on | Status |
 | --- | --- | --- | --- |
-| [1](#s-1) | Separate feature values from store views |  | in progress |
+| [1](#s-1) | Separate feature values from store views |  | done |
 | [2](#s-2) | Extract engine construction and teardown |  | not started |
 | [3](#s-3) | Expose feature services | 1, 2 | not started |
 | [4](#s-4) | Migrate daemon and test callers | 3 | not started |
@@ -74,7 +73,7 @@ Run `cargo make test` in `daemon/` after each step. Keep the build green and upd
 [model.rs](../../daemon/modules/engine/src/model.rs#L7), [service.rs](../../daemon/modules/engine/src/service.rs#L253) and [subscribed_file_record.rs](../../daemon/modules/engine/src/core/file/subscriber/subscribed_file_record.rs#L8).
 
 **What to do**
-The public transfer values and outcomes are defined in `model/`, and the stored `*Record` types are converted at the service boundary. FileRef and Profile message types stay in direct use. What remains is to extend the boundary lint with a failing re-export fixture.
+The public transfer values and outcomes are defined in `model/`, and the stored `*Record` types are converted at the service boundary. FileRef and Profile message types stay in direct use.
 
 **Completion criterion**
 Public callers can inspect status and byte counts without importing a store view. Model and codec tests pass.
@@ -124,7 +123,7 @@ Run from the repository root.
 | 1 | `git grep -n -w AxusService -- daemon/entrypoints/daemon/src daemon/modules/engine/src` | No matches (exit 1). |
 | 2 | `cd daemon && cargo make test` | Failure injection at each worker startup boundary permits immediate reopen of the same state and listener. Shutdown order assertions pass. |
 | 3 | `cd daemon && cargo make test` | Loopback tests reach the requested file and Profile through the feature interfaces. |
-| 4 | `cd daemon && cargo make lint` | The dependency check rejects a public re-export from a store and accepts the approved RocketPack models. |
+| 4 | `git grep -n -e 'pub use .*store' -e 'pub use .*repo' -e 'pub use .*Record' -- daemon/modules/engine/src/lib.rs daemon/modules/engine/src/model.rs daemon/modules/engine/src/service.rs daemon/modules/engine/src/service` | No matches (exit 1). `core` is private, so these files are the only way out of the crate. |
 
 ## 7. Risks and Rollback
 

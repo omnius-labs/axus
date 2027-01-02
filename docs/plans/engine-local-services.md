@@ -37,8 +37,8 @@ Keep client authentication separate from P2P Session authentication. Preserve th
 ## 3. Current State
 
 [owner.rs](../../daemon/entrypoints/daemon/src/owner.rs#L21) opens SQLite and [owner.rs](../../daemon/entrypoints/daemon/src/owner.rs#L89) verifies credentials and creates sessions.
-[library.rs](../../daemon/entrypoints/daemon/src/library.rs#L90) resolves source files. [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L281) checks upload names and sizes, while [service.rs](../../daemon/modules/engine/src/service.rs#L262) accepts an output path.
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L540) also checks the status of a subscribed file separately from [store.rs](../../daemon/modules/engine/src/core/file/subscriber/store.rs#L196), and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L817) opens the output by path.
+[library.rs](../../daemon/entrypoints/daemon/src/library.rs#L90) resolves source files. [published_files.rs](../../daemon/entrypoints/daemon/src/interface/features/published_files.rs#L95) checks upload names and sizes, while [service.rs](../../daemon/modules/engine/src/service.rs#L262) accepts an output path.
+[subscribed_files.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L147) also checks the status of a subscribed file separately from [store.rs](../../daemon/modules/engine/src/core/file/subscriber/store.rs#L196), and [route.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files/route.rs#L54) opens the output by path.
 A direct caller can supply paths without passing through those daemon checks, and has to repeat the status check before a removal.
 
 ## 4. Change Approach
@@ -77,7 +77,7 @@ Run `cargo make test` in `daemon/` after each step. Keep the build green and upd
 ### Step 1. Move owner authentication
 
 **Locations to change**
-[owner.rs](../../daemon/entrypoints/daemon/src/owner.rs#L69), [state.rs](../../daemon/entrypoints/daemon/src/state.rs#L57) and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L677). Add `service/auth.rs` and private `auth/repo.rs`.
+[owner.rs](../../daemon/entrypoints/daemon/src/owner.rs#L69), [state.rs](../../daemon/entrypoints/daemon/src/state.rs#L57) and [auth.rs](../../daemon/entrypoints/daemon/src/interface/features/auth.rs#L83). Add `service/auth.rs` and private `auth/repo.rs`.
 
 **What to do**
 Move password verification and token issuance to the service. Keep conditional registration, hashed tokens, expiration and last-seen writes in the same database. Inject the clock. Test a database created with the old migration and a known test token hash.
@@ -89,7 +89,7 @@ A direct test accepts the original valid token after reopen. Revocation and expi
 ### Step 2. Move Library resolution
 
 **Locations to change**
-[library.rs](../../daemon/entrypoints/daemon/src/library.rs#L31), [library.rs](../../daemon/entrypoints/daemon/src/library.rs#L106) and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L265). Add `service/library.rs` and private path helpers.
+[library.rs](../../daemon/entrypoints/daemon/src/library.rs#L31), [library.rs](../../daemon/entrypoints/daemon/src/library.rs#L106) and [published_files.rs](../../daemon/entrypoints/daemon/src/interface/features/published_files.rs#L75). Add `service/library.rs` and private path helpers.
 
 **What to do**
 Apply the same root canonicalization and identifier derivation at startup. Share containment checks between listing and source selection. Return public entry data without exposing a resolved host path.
@@ -101,7 +101,7 @@ The same configured root retains its ID after restart. Listing and source select
 ### Step 3. Constrain publication and subscription inputs
 
 **Locations to change**
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L589), [create_published_file](../../daemon/modules/engine/src/service.rs#L205), [create_published_file_from_library](../../daemon/modules/engine/src/service.rs#L214) and [create_subscribed_file](../../daemon/modules/engine/src/service.rs#L262). Update the publication and subscription services.
+[file_name.rs](../../daemon/entrypoints/daemon/src/interface/file_name.rs#L9), [subscribed_files.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L76), [create_published_file](../../daemon/modules/engine/src/service.rs#L205), [create_published_file_from_library](../../daemon/modules/engine/src/service.rs#L214) and [create_subscribed_file](../../daemon/modules/engine/src/service.rs#L262). Update the publication and subscription services.
 
 **What to do**
 Accept upload declarations or a root ID and relative Library path. Derive staging and output locations from configuration. Check the upload limit, including the unlimited setting, and the single-component name constraint. Keep HTTP chunk and header parsing in the interface. Migrate callers and remove raw path entry points. Test both the direct service and the router with a valid Library source, an escaping path and attempts to override the configured directories.
@@ -113,7 +113,7 @@ Names of 255 bytes pass the length check and 256 bytes fail. Library publication
 ### Step 5. Move output access and the removal check
 
 **Locations to change**
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L514), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L540), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L817) and [subscriber.rs](../../daemon/modules/engine/src/core/file/subscriber.rs#L53). Update the subscription service.
+[subscribed_files.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L121), [subscribed_files.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files.rs#L147), [route.rs](../../daemon/entrypoints/daemon/src/interface/features/subscribed_files/route.rs#L29) and [subscriber.rs](../../daemon/modules/engine/src/core/file/subscriber.rs#L53). Update the subscription service.
 
 **What to do**
 Put the status checks of cancellation and removal behind the subscription service. Return an open reader and its metadata for the HTTP range handling. Keep per-destination locking, non-replacing placement and cleanup retries in the Store. Exercise cancellation and deletion through both the service and the router.
@@ -125,7 +125,7 @@ Finalization rejects cancellation and deletion. A removal leaves the output in p
 ### Step 4. Exercise the daemon with existing state
 
 **Locations to change**
-[state.rs](../../daemon/entrypoints/daemon/src/state.rs#L50) and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L1415). Update the daemon startup and restart tests.
+[state.rs](../../daemon/entrypoints/daemon/src/state.rs#L50) and [route.rs](../../daemon/entrypoints/daemon/src/interface/features/published_files/route.rs#L135). Update the daemon startup and restart tests.
 
 **What to do**
 Open a pre-migration state fixture with an owner, a valid session and a partial upload. Resume the upload and read a Library listing through the router. Remove obsolete daemon stores and workflow wrappers.

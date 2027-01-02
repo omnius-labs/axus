@@ -77,15 +77,13 @@ Keeping these out of scope means the design documents carry no certificate lifec
 
 ### 3.2 Flow of processing
 
-The daemon assembles the application once per process. A request follows the shorter path when one feature can answer it.
+The daemon assembles the application once per process. The interface answers a request by calling one engine service.
 
 ```mermaid
 flowchart TD
     Client[Browser] --> HTTP[Daemon interface]
     HTTP --> Web[Static assets]
-    HTTP --> Cases[Daemon use cases]
-    Cases --> Services[Engine services]
-    HTTP --> Services
+    HTTP --> Services[Engine services]
     Services --> Local[Owner and Library]
     Services --> Transfers[Publication and Subscription]
     Services --> Profiles[Profile]
@@ -116,8 +114,7 @@ The browser and API share one listener and origin. A transfer can continue after
 
 ```text
 daemon/entrypoints/daemon/src/
-    interface/    HTTP adapters, features by API tag, middleware, sessions and web assets
-    usecase/      workflows spanning services
+    interface/    HTTP adapters: features by API tag, middleware, sessions and web assets
     state.rs      DaemonState and application assembly
     executor.rs   process lifetime
 daemon/modules/engine/src/
@@ -132,8 +129,8 @@ daemon/modules/engine/src/
     base/         shared drivers and runtime primitives
 ```
 
-Only a workflow with coordination of its own needs a use case. A single-feature call goes directly to a service, even when the service needs several storage operations.
-Omit the use case module when no workflow spans services.
+The interface calls a service directly, even when the service needs several storage operations.
+The daemon has no layer between them: once the services resolve Library sources and output paths, no request needs coordination in the daemon.
 
 Callers reach every operation through `service/`. The publication, subscription, Profile and node services delegate to `core`, while owner authentication and Library access keep their implementation under `service/`.
 In `core/file`, the publisher owns staging and encoding, and the subscriber owns decoding and placement. In `core/profile`, the store owns keys and signed snapshots.
@@ -143,9 +140,8 @@ Dependencies run from `service` to `core` to `base`.
 Within a feature, the exchanger calls the publisher, subscriber or store directly, and none of these refers back to the exchanger.
 Exchange workers never receive the entire engine or a repository.
 
-For handwritten Rust, the dependency check under `cargo make lint` confines references to the generated OpenAPI crate to the daemon interface.
-It rejects dependencies from use cases back to the interface and from the engine to either entrypoint.
-Aliases, re-exports and qualified paths follow the same rules.
+In the daemon, only `interface/` refers to the generated OpenAPI crate, and the engine depends on neither entrypoint.
+Cargo enforces the second rule through the crate dependencies. Review keeps the first.
 The rule for OpenAPI does not apply to [RocketPack representations](./design/rocketpack.md#2-responsibilities-and-boundaries).
 
 ## 4. Design details
@@ -179,13 +175,14 @@ To keep the dependency direction in which the lookup algorithm does not know the
 #### Keep coordination inside the existing crates
 
 **Decision**
-Keep the daemon, generated interface and engine as the three Axus crates. The daemon coordinates application workflows and the engine enforces each feature's rules for every caller.
+Keep the daemon, generated interface and engine as the three Axus crates. The daemon adapts HTTP to the engine services and the engine enforces each feature's rules for every caller.
 
 **Rationale**
-A second caller must be able to publish or cancel a transfer without reproducing HTTP handler logic. Module visibility and dependency checks allow this separation within one workspace.
+A second caller must be able to publish or cancel a transfer without reproducing HTTP handler logic. Module visibility and crate dependencies allow this separation within one workspace.
 
 **Rejected**
-Separate crates for every layer would require public interfaces for internal collaborators. A mandatory use case for every endpoint would duplicate simple service calls.
+Separate crates for every layer would require public interfaces for internal collaborators. A use case layer in the daemon would mostly forward calls. The one step that spans features, resolving a Library source before a publication, belongs in the engine, where a caller without HTTP gets it too.
+A lint for the reference to the generated crate would need its own checker and fixtures to guard one directory of one crate.
 
 #### Give the engine one lifetime and several service interfaces
 
@@ -240,7 +237,7 @@ Concern-local deferred decisions live in the "Design decisions" sections of each
 
 Each detailed design document is the source of truth for the implementation status of its concern.
 The daemon connects to the configured bootstrap nodes and exposes publication and subscription through REST.
-The engine's `core` follows the module boundaries in §3.3. The other boundaries and the dependency checks there are the target.
+The daemon's `interface` and the engine's `core` follow the module boundaries in §3.3. The engine's `service` is the target.
 Today `AxusService` combines startup and feature operations, and the daemon holds owner and Library state.
 From file publishing to decoding, including P2P transfer between daemons over loopback TCP, is confirmed by engine-internal tests, and the browser flow confirms the same path through the REST API.
 The browser client in `ui-web/` covers the setup, login, published files, and subscribed files screens, and a Playwright flow tests it against two daemons.

@@ -16,7 +16,7 @@ use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType}
 
 use crate::{
     base::storage::key_value_rocksdb_storage::KeyValueRocksdbStorage,
-    core::negotiator::file::model::{
+    core::file::model::{
         subscribed_file_record::{SubscribedBlockRecord, SubscribedFileRecord, SubscribedFileRecordStatus},
         write_block_result::WriteBlockResult,
     },
@@ -554,7 +554,7 @@ mod tests {
 
     use crate::{
         base::lifecycle::Shutdown as _,
-        core::negotiator::file::file_subscriber::{FileSubscriber, task_decoder::TaskDecoder},
+        core::file::file_subscriber::{FileSubscriber, task_decoder::TaskDecoder},
         test_support::{RecordingSleeper, TEST_WATCHDOG},
     };
 

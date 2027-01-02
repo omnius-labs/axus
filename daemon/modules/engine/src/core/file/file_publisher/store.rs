@@ -19,7 +19,7 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     base::storage::key_value_rocksdb_storage::KeyValueRocksdbStorage,
-    core::negotiator::file::model::{
+    core::file::model::{
         published_committed_file_record::{PublishedCommittedBlockRecord, PublishedCommittedFileRecord},
         published_file_record::PublishedFileRecord,
         published_uncommitted_file_record::{PublishedUncommittedBlockRecord, PublishedUncommittedFileRecord, PublishedUncommittedFileRecordStatus},
@@ -596,7 +596,7 @@ mod tests {
 
     use crate::{
         base::lifecycle::Shutdown as _,
-        core::negotiator::file::file_publisher::{FilePublisher, task_encoder::TaskEncoder},
+        core::file::file_publisher::{FilePublisher, task_encoder::TaskEncoder},
         test_support::{RecordingSleeper, TEST_WATCHDOG},
     };
 

@@ -324,7 +324,7 @@ mod tests {
             connector::{ConnectionTcpConnectorImpl, TcpProxyOption, TcpProxyType},
         },
         core::{
-            negotiator::node::node_profile_fetcher::NodeProfileFetcherImpl,
+            node::node_profile_fetcher::NodeProfileFetcherImpl,
             session::model::{SessionHandshakeType, SessionOption, SessionType},
         },
         test_support::Watchdog,

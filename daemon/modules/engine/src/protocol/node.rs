@@ -5,7 +5,7 @@ use enumflags2::BitFlags;
 use omnius_core_rocketpack::{RocketPackDecoder, RocketPackDecoderError, RocketPackEncoderError, RocketPackStruct as _};
 
 use crate::{
-    core::negotiator::node::message::{AnnounceLocation, MAX_HOPS, NodeFinderVersion, NodeMessage},
+    core::node::message::{AnnounceLocation, MAX_HOPS, NodeFinderVersion, NodeMessage},
     generated::axus::{model::NodeProfile as WireNodeProfile, node as wire},
     model::NodeProfile,
 };

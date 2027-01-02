@@ -244,7 +244,7 @@ mod tests {
         },
         core::{
             identity::NodeIdentity,
-            negotiator::profile::location_finder::FixedProfileLocationFinder,
+            profile::location_finder::FixedProfileLocationFinder,
             session::{
                 accepter::SessionAccepter,
                 connector::SessionConnector,

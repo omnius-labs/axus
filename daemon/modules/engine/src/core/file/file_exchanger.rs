@@ -132,18 +132,16 @@ mod tests {
             },
         },
         core::{
+            file::{
+                exchange_handshake::ExchangeHandshake,
+                location_finder::{FixedLocationFinder, NodeFinderLocationFinder},
+                model::subscribed_file_record::SubscribedFileRecordStatus,
+            },
             identity::NodeIdentity,
-            negotiator::{
-                file::{
-                    exchange_handshake::ExchangeHandshake,
-                    location_finder::{FixedLocationFinder, NodeFinderLocationFinder},
-                    model::subscribed_file_record::SubscribedFileRecordStatus,
-                },
-                node::{
-                    node_finder::{NodeFinder, NodeFinderIntervals, NodeFinderOption},
-                    node_finder_repo::NodeFinderRepo,
-                    node_profile_fetcher::NodeProfileFetcherImpl,
-                },
+            node::{
+                node_finder::{NodeFinder, NodeFinderIntervals, NodeFinderOption},
+                node_finder_repo::NodeFinderRepo,
+                node_profile_fetcher::NodeProfileFetcherImpl,
             },
             session::{
                 accepter::SessionAccepter,

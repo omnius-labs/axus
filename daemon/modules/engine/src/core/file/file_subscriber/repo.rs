@@ -9,7 +9,7 @@ use omnius_core_omnikit::generated::omni_hash::OmniHash;
 
 use crate::{
     base::storage::timestamp::StoredTimestamp,
-    core::negotiator::file::model::subscribed_file_record::{SubscribedBlockRecord, SubscribedFileRecord, SubscribedFileRecordStatus},
+    core::file::model::subscribed_file_record::{SubscribedBlockRecord, SubscribedFileRecord, SubscribedFileRecordStatus},
     prelude::*,
 };
 
@@ -560,7 +560,7 @@ mod tests {
     use omnius_core_base::clock::{Clock, FakeClockUtc};
     use omnius_core_omnikit::generated::omni_hash::{OmniHash, OmniHashAlgorithmType};
 
-    use crate::core::negotiator::file::model::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus};
+    use crate::core::file::model::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus};
 
     use super::FileSubscriberRepo;
 

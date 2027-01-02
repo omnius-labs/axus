@@ -468,7 +468,7 @@ mod tests {
     use crate::{
         base::connection::stream::framed::FramedStream,
         core::{
-            negotiator::node::{message::MAX_HOPS, node_finder::NodeFinderIntervals},
+            node::{message::MAX_HOPS, node_finder::NodeFinderIntervals},
             session::model::{Session, SessionHandshakeType, SessionType},
         },
         model::{AssetKey, NodeProfile},

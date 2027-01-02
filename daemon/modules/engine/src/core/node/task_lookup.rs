@@ -280,7 +280,7 @@ mod tests {
     use crate::{
         base::connection::tcp::connector::ConnectionTcpConnector,
         core::{
-            negotiator::node::node_finder::NodeFinderIntervals,
+            node::node_finder::NodeFinderIntervals,
             session::{connector::SessionConnector, model::SessionOption},
         },
         test_support::{TEST_WATCHDOG, TestNodeProfile},

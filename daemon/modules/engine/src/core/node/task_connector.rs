@@ -219,7 +219,7 @@ mod tests {
             lifecycle::Shutdown as _,
         },
         core::{
-            negotiator::node::{
+            node::{
                 dialed_peers::DialedPeers,
                 node_finder::{NodeFinderIntervals, NodeFinderOption},
                 node_finder_repo::NodeFinderRepo,

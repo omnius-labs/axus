@@ -71,7 +71,7 @@ Run `cargo make test` in `daemon/` after each step. Keep the build green and upd
 ### Step 1. Separate feature values from store views
 
 **Locations to change**
-[model.rs](../../daemon/modules/engine/src/model.rs#L7), [service.rs](../../daemon/modules/engine/src/service.rs#L253) and [subscribed_file_record.rs](../../daemon/modules/engine/src/core/negotiator/file/model/subscribed_file_record.rs#L8).
+[model.rs](../../daemon/modules/engine/src/model.rs#L7), [service.rs](../../daemon/modules/engine/src/service.rs#L253) and [subscribed_file_record.rs](../../daemon/modules/engine/src/core/file/model/subscribed_file_record.rs#L8).
 
 **What to do**
 The public transfer values and outcomes are defined in `model/`, and the stored `*Record` types are converted at the service boundary. FileRef and Profile message types stay in direct use. What remains is to extend the boundary lint with a failing re-export fixture.

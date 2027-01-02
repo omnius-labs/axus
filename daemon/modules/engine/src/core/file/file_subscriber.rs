@@ -112,7 +112,7 @@ mod tests {
 
     use crate::{
         base::lifecycle::Shutdown as _,
-        core::negotiator::file::{
+        core::file::{
             file_publisher::FilePublisher,
             model::subscribed_file_record::{SubscribedFileRecord, SubscribedFileRecordStatus},
         },

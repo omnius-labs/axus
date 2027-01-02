@@ -38,7 +38,7 @@ Keep client authentication separate from P2P Session authentication. Preserve th
 
 [owner.rs](../../daemon/entrypoints/daemon/src/owner.rs#L21) opens SQLite and [owner.rs](../../daemon/entrypoints/daemon/src/owner.rs#L89) verifies credentials and creates sessions.
 [library.rs](../../daemon/entrypoints/daemon/src/library.rs#L90) resolves source files. [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L281) checks upload names and sizes, while [service.rs](../../daemon/modules/engine/src/service.rs#L262) accepts an output path.
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L540) also checks the status of a subscribed file and deletes its output separately from [store.rs](../../daemon/modules/engine/src/core/negotiator/file/file_subscriber/store.rs#L196), and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L826) opens the output by path.
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L540) also checks the status of a subscribed file and deletes its output separately from [store.rs](../../daemon/modules/engine/src/core/file/file_subscriber/store.rs#L196), and [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L826) opens the output by path.
 A direct caller can supply paths without passing through those daemon checks, and has to know the cleanup sequence.
 
 ## 4. Change Approach
@@ -113,7 +113,7 @@ Names of 255 bytes pass the length check and 256 bytes fail. Library publication
 ### Step 5. Move output access and removal
 
 **Locations to change**
-[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L514), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L540), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L826) and [file_subscriber.rs](../../daemon/modules/engine/src/core/negotiator/file/file_subscriber.rs#L53). Update the subscription service.
+[server.rs](../../daemon/entrypoints/daemon/src/server.rs#L514), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L540), [server.rs](../../daemon/entrypoints/daemon/src/server.rs#L826) and [file_subscriber.rs](../../daemon/modules/engine/src/core/file/file_subscriber.rs#L53). Update the subscription service.
 
 **What to do**
 Put the status checks of cancellation and removal, and the optional output deletion, behind the subscription service. Return an open reader and its metadata for the HTTP range handling. Keep per-destination locking, non-replacing placement and cleanup retries in the Store. Remove the temporary deletion workflow of the daemon. Exercise cancellation and deletion through both the service and the router.

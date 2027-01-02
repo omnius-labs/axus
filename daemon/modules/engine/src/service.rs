@@ -16,7 +16,7 @@ use omnius_core_base::{
 use omnius_core_omnikit::generated::omni_hash::OmniHash;
 use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
-pub use crate::core::negotiator::node::node_finder::NodeFinderIntervals;
+pub use crate::core::node::node_finder::NodeFinderIntervals;
 use crate::{
     base::{
         connection::tcp::{
@@ -26,25 +26,23 @@ use crate::{
         lifecycle::Shutdown,
     },
     core::{
+        file::{
+            file_exchanger::{FileExchanger, FileExchangerOption},
+            file_exchanger_intervals::FileExchangerIntervals,
+            file_publisher::FilePublisher,
+            file_subscriber::FileSubscriber,
+            location_finder::NodeFinderLocationFinder,
+        },
         identity::NodeIdentity,
-        negotiator::{
-            file::{
-                file_exchanger::{FileExchanger, FileExchangerOption},
-                file_exchanger_intervals::FileExchangerIntervals,
-                file_publisher::FilePublisher,
-                file_subscriber::FileSubscriber,
-                location_finder::NodeFinderLocationFinder,
-            },
-            node::{
-                node_finder::{NodeFinder, NodeFinderOption},
-                node_finder_repo::NodeFinderRepo,
-                node_profile_fetcher::NodeProfileFetcherImpl,
-            },
-            profile::{
-                location_finder::NodeFinderProfileLocationFinder,
-                profile_exchanger::{ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption},
-                profile_store::ProfileStore,
-            },
+        node::{
+            node_finder::{NodeFinder, NodeFinderOption},
+            node_finder_repo::NodeFinderRepo,
+            node_profile_fetcher::NodeProfileFetcherImpl,
+        },
+        profile::{
+            location_finder::NodeFinderProfileLocationFinder,
+            profile_exchanger::{ProfileExchanger, ProfileExchangerIntervals, ProfileExchangerOption},
+            profile_store::ProfileStore,
         },
         session::{
             accepter::SessionAccepter,
@@ -342,7 +340,7 @@ mod tests {
     use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
     use crate::{
-        core::negotiator::node::node_finder::NodeFinderIntervals,
+        core::node::node_finder::NodeFinderIntervals,
         model::{NodeProfile, Profile},
         protocol::{MessageCodec as _, node_profile::NodeProfileCodec},
         test_support::Watchdog,

@@ -200,7 +200,7 @@ File and Profile exchanges share Sessions and lookup. A single owner can stop bo
 Encoding, decoding and local storage do not need a peer, so their lifetime does not belong to an exchanger.
 
 **Rejected**
-Keeping every operation on `AxusService` would couple each new feature to the common runtime API.
+Keeping every operation on one service would couple each new feature to the common runtime API.
 Services that only forward to `core`, with the rules left in the daemon, would add a layer without giving a second caller the rules.
 Independent runtimes per feature would duplicate listeners and split the node identity.
 
@@ -241,8 +241,7 @@ Concern-local deferred decisions live in the "Design decisions" sections of each
 
 Each detailed design document is the source of truth for the implementation status of its concern.
 The daemon connects to the configured bootstrap nodes and publishes and subscribes to files through REST.
-The daemon's `interface` and the engine's `core` follow the module boundaries in §3.3. In `service`, `Engine`, `auth`, `library` and `file` follow them too.
-The operations on Profiles and the node are still on `AxusService`.
+The daemon and the engine follow the module boundaries in §3.3.
 From file publishing to decoding, including P2P transfer between daemons over loopback TCP, is confirmed by engine-internal tests, and the browser flow confirms the same path through the REST API.
 The browser client in `ui-web/` covers the setup, login, published files, and subscribed files screens, and a Playwright flow tests it against two daemons.
 The Profile foundation is implemented.

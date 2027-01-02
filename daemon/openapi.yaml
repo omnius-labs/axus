@@ -22,6 +22,8 @@ tags:
       description: The owner and the sessions that prove a login.
     - name: Library
       description: Files on the daemon's host that can be published.
+    - name: Profiles
+      description: The identities of the owner, with the lists each of them signs.
 
 paths:
     /health:
@@ -487,10 +489,132 @@ paths:
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
+    /profiles:
+        get:
+            tags:
+                - Profiles
+            summary: List the owner's Profiles
+            operationId: listProfiles
+            responses:
+                "200":
+                    description: Profiles of the owner, oldest first.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ProfileList"
+                "500":
+                    $ref: "#/components/responses/InternalServerError"
+        post:
+            tags:
+                - Profiles
+            summary: Create a Profile
+            description: |
+                Creates a Profile with a new key and empty lists. It does not
+                become the active one.
+            operationId: createProfile
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/CreateProfileRequest"
+            responses:
+                "201":
+                    description: The Profile is created.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Profile"
+                "400":
+                    $ref: "#/components/responses/BadRequest"
+                "500":
+                    $ref: "#/components/responses/InternalServerError"
+
+    /profiles/{profileId}:
+        get:
+            tags:
+                - Profiles
+            summary: Get one of the owner's Profiles
+            operationId: getProfile
+            parameters:
+                - $ref: "#/components/parameters/ProfileIdPath"
+            responses:
+                "200":
+                    description: The Profile.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Profile"
+                "404":
+                    $ref: "#/components/responses/NotFound"
+                "500":
+                    $ref: "#/components/responses/InternalServerError"
+        put:
+            tags:
+                - Profiles
+            summary: Replace the lists of a Profile
+            description: |
+                Replaces all four lists and signs the next version. `version`
+                is the version the lists were read from; when the Profile has
+                another one, the answer is `409` and nothing changes.
+            operationId: updateProfile
+            parameters:
+                - $ref: "#/components/parameters/ProfileIdPath"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpdateProfileRequest"
+            responses:
+                "200":
+                    description: The Profile after the update.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Profile"
+                "400":
+                    $ref: "#/components/responses/BadRequest"
+                "404":
+                    $ref: "#/components/responses/NotFound"
+                "409":
+                    $ref: "#/components/responses/Conflict"
+                "500":
+                    $ref: "#/components/responses/InternalServerError"
+
+    /profiles/{profileId}/activate:
+        post:
+            tags:
+                - Profiles
+            summary: Make a Profile the active one
+            description: |
+                The active Profile is the author of newly published files and
+                the root of the trust evaluation. Exactly one is active.
+            operationId: activateProfile
+            parameters:
+                - $ref: "#/components/parameters/ProfileIdPath"
+            responses:
+                "200":
+                    description: The active Profile.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Profile"
+                "404":
+                    $ref: "#/components/responses/NotFound"
+                "500":
+                    $ref: "#/components/responses/InternalServerError"
+
 components:
     parameters:
         LibraryRootIdPath:
             name: rootId
+            in: path
+            required: true
+            schema:
+                type: string
+        ProfileIdPath:
+            name: profileId
             in: path
             required: true
             schema:
@@ -696,6 +820,140 @@ components:
                 size:
                     type: integer
                     format: int64
+
+        ProfileList:
+            type: object
+            required:
+                - profiles
+            properties:
+                profiles:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/ProfileSummary"
+
+        ProfileSummary:
+            type: object
+            required:
+                - id
+                - active
+                - updatedAt
+            properties:
+                id:
+                    type: string
+                active:
+                    type: boolean
+                updatedAt:
+                    type: string
+                    format: date-time
+
+        Profile:
+            type: object
+            required:
+                - id
+                - active
+                - version
+                - updatedAt
+                - trusted
+                - blocked
+                - fileRefs
+                - messages
+            properties:
+                id:
+                    type: string
+                    description: The name, `@`, and a suffix derived from the key.
+                active:
+                    type: boolean
+                version:
+                    type: integer
+                    format: int64
+                updatedAt:
+                    type: string
+                    format: date-time
+                trusted:
+                    type: array
+                    description: The Profile IDs this Profile trusts.
+                    items:
+                        type: string
+                blocked:
+                    type: array
+                    description: The Profile IDs this Profile blocks.
+                    items:
+                        type: string
+                fileRefs:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/FileRef"
+                messages:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/ProfileMessage"
+
+        CreateProfileRequest:
+            type: object
+            required:
+                - name
+            properties:
+                name:
+                    type: string
+                    description: 1 to 32 of the characters `A-Z a-z 0-9 . _ -`.
+
+        UpdateProfileRequest:
+            type: object
+            required:
+                - version
+                - trusted
+                - blocked
+                - fileRefs
+                - messages
+            properties:
+                version:
+                    type: integer
+                    format: int64
+                    description: The version the lists were read from.
+                trusted:
+                    type: array
+                    items:
+                        type: string
+                blocked:
+                    type: array
+                    items:
+                        type: string
+                fileRefs:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/FileRef"
+                messages:
+                    type: array
+                    description: Ordered by `postedAt`.
+                    items:
+                        $ref: "#/components/schemas/ProfileMessage"
+
+        FileRef:
+            type: object
+            required:
+                - name
+                - rootHash
+            properties:
+                name:
+                    type: string
+                rootHash:
+                    type: string
+
+        ProfileMessage:
+            type: object
+            description: Carries exactly one of `body` and `fileRef`.
+            required:
+                - postedAt
+            properties:
+                postedAt:
+                    type: string
+                    format: date-time
+                    description: Stored in whole seconds.
+                body:
+                    type: string
+                    description: The content of the message in base64.
+                fileRef:
+                    $ref: "#/components/schemas/FileRef"
 
         PublishedFile:
             type: object

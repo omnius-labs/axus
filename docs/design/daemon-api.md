@@ -210,6 +210,26 @@ There is no job table and no retention period: the state comes from the row the 
 Streaming progress with server-sent events needs rules for resuming after a disconnection and gives the client nothing that polling a durable row does not.
 It can be added beside the resources later without changing them.
 
+### 5.8 Profiles
+
+The Profiles of this API are the ones the owner holds the key of ([profile.md](./profile.md#33-several-profiles-on-one-node)). A Profile of another owner is not a resource yet.
+
+| Operation | Path |
+| --- | --- |
+| List | `GET /profiles` |
+| Create | `POST /profiles` |
+| Read | `GET /profiles/{id}` |
+| Replace the lists | `PUT /profiles/{id}` |
+| Make active | `POST /profiles/{id}/activate` |
+
+The list carries the ID, the active flag and the update time of each Profile. A Profile can reach 1 MiB, so its lists are read one Profile at a time.
+
+`PUT` sends all four lists and the `version` they were read from. When the Profile has moved on, the answer is `409` and nothing changes; the client reads the Profile again and repeats the edit ([profile.md §5.4](./profile.md#54-local-updates)).
+A client that edits one list sends the other three back as it read them.
+An entry of a trust or block list is checked for its form only, because its owner can be offline.
+
+A message body is bytes in the signed Profile, so the API carries it in base64.
+
 ## 6. Authentication and sessions
 
 ### 6.1 The single owner and the first-run setup
@@ -556,6 +576,6 @@ The published file and subscribed file resources, the staged upload, the downloa
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.
 A published file can also read a configured library root, and the daemon lists the roots and their entries.
 The browser client in `ui-web/` is built against this API; a Playwright flow drives it against two daemons.
-Profiles and the trust of their authors are not part of this API yet ([profile.md §9](./profile.md#9-current-status-and-remaining-work)).
+The owner's Profiles are part of this API, and the router tests cover their creation, activation and update. The Profiles of other owners and the trust in an author are not ([profile.md §9](./profile.md#9-current-status-and-remaining-work)).
 
 For confirmed bugs, see [issues.md](../issues.md).

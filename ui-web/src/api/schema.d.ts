@@ -292,6 +292,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the owner's Profiles */
+        get: operations["listProfiles"];
+        put?: never;
+        /**
+         * Create a Profile
+         * @description Creates a Profile with a new key and empty lists. It does not
+         *     become the active one.
+         */
+        post: operations["createProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/{profileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one of the owner's Profiles */
+        get: operations["getProfile"];
+        /**
+         * Replace the lists of a Profile
+         * @description Replaces all four lists and signs the next version. `version`
+         *     is the version the lists were read from; when the Profile has
+         *     another one, the answer is `409` and nothing changes.
+         */
+        put: operations["updateProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/{profileId}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a Profile the active one
+         * @description The active Profile is the author of newly published files and
+         *     the root of the trust evaluation. Exactly one is active.
+         */
+        post: operations["activateProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -343,6 +409,61 @@ export interface components {
             kind: "file" | "directory";
             /** Format: int64 */
             size?: number;
+        };
+        ProfileList: {
+            profiles: components["schemas"]["ProfileSummary"][];
+        };
+        ProfileSummary: {
+            id: string;
+            active: boolean;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        Profile: {
+            /** @description The name, `@`, and a suffix derived from the key. */
+            id: string;
+            active: boolean;
+            /** Format: int64 */
+            version: number;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description The Profile IDs this Profile trusts. */
+            trusted: string[];
+            /** @description The Profile IDs this Profile blocks. */
+            blocked: string[];
+            fileRefs: components["schemas"]["FileRef"][];
+            messages: components["schemas"]["ProfileMessage"][];
+        };
+        CreateProfileRequest: {
+            /** @description 1 to 32 of the characters `A-Z a-z 0-9 . _ -`. */
+            name: string;
+        };
+        UpdateProfileRequest: {
+            /**
+             * Format: int64
+             * @description The version the lists were read from.
+             */
+            version: number;
+            trusted: string[];
+            blocked: string[];
+            fileRefs: components["schemas"]["FileRef"][];
+            /** @description Ordered by `postedAt`. */
+            messages: components["schemas"]["ProfileMessage"][];
+        };
+        FileRef: {
+            name: string;
+            rootHash: string;
+        };
+        /** @description Carries exactly one of `body` and `fileRef`. */
+        ProfileMessage: {
+            /**
+             * Format: date-time
+             * @description Stored in whole seconds.
+             */
+            postedAt: string;
+            /** @description The content of the message in base64. */
+            body?: string;
+            fileRef?: components["schemas"]["FileRef"];
         };
         PublishedFile: {
             id: string;
@@ -535,6 +656,7 @@ export interface components {
     };
     parameters: {
         LibraryRootIdPath: string;
+        ProfileIdPath: string;
         PublishedFileIdPath: string;
         SubscribedFileIdPath: string;
     };
@@ -1038,6 +1160,131 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Profiles of the owner, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileList"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    createProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description The Profile is created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profileId: components["parameters"]["ProfileIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    updateProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profileId: components["parameters"]["ProfileIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description The Profile after the update. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    activateProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profileId: components["parameters"]["ProfileIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active Profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };

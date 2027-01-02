@@ -238,6 +238,6 @@ A not-found answer, a bad body, a stale snapshot, and an equivocation move the f
 The dedicated use has a 1 MiB plus 256 byte frame limit and a 30 second receive deadline, and the accept and fetch paths share a limit of 8 concurrent Sessions.
 
 The periodic refresh and the followed set are not implemented; they await the Web of Trust evaluation ([web-of-trust.md](./web-of-trust.md#1-about-this-document)).
-The Profile REST API and UI also remain.
+The REST API and the UI for the Profiles of other owners also remain.
 
 For confirmed bugs, see [issues.md](../issues.md).

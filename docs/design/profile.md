@@ -346,7 +346,8 @@ Decide when the owner needs to remove a local Profile.
 
 The Profile foundation is implemented: the Profile ID, the signed body, the key store, the SQLite repository, the update rules, and startup activation.
 ProfileExchanger now looks a Profile up by ID, fetches and verifies the body, serves the Profiles this node owns, and stores fetched bodies apart from owned Profiles.
-The periodic refresh and followed set, appending and removing FileRefs at a publish commit, the Web of Trust, and the Profile REST API and UI remain.
+The periodic refresh and followed set, appending and removing FileRefs at a publish commit, the Web of Trust, and the Profile UI remain.
+The REST API covers the Profiles this node owns ([daemon-api.md §5.8](./daemon-api.md#58-profiles)).
 The client has no Profile screen.
 
 The remaining work and its order are in [plans/profile-trust.md](../plans/profile-trust.md).

@@ -1,6 +1,15 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    str::FromStr as _,
+};
 
 use serde::Deserialize;
+
+use omnius_axus_engine::{
+    model::NodeProfile,
+    service::engine::{EngineConfig, NodeFinderIntervals},
+};
+use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
 use crate::prelude::*;
 
@@ -122,6 +131,28 @@ pub struct LoggingConfig {
 }
 
 impl DaemonConfig {
+    /// The part of the configuration the engine runs on.
+    pub fn engine(&self) -> Result<EngineConfig> {
+        Ok(EngineConfig {
+            state_dir: self.core.state_dir.clone(),
+            listen_addr: self.p2p.listen_addr.clone(),
+            advertise_addrs: self
+                .p2p
+                .advertise_addrs
+                .iter()
+                .map(OmniAddr::from_host_and_port_str)
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+            use_upnp: self.p2p.use_upnp,
+            bootstrap_node_profiles: self
+                .p2p
+                .bootstrap_nodes
+                .iter()
+                .map(|uri| NodeProfile::from_str(uri))
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+            node_finder_intervals: NodeFinderIntervals::default(),
+        })
+    }
+
     pub async fn load<P: AsRef<Path>>(dir: P) -> Result<Self> {
         let dir = dir.as_ref();
         tokio::fs::create_dir_all(dir).await?;

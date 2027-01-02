@@ -1,4 +1,4 @@
-# Design of file publish and subscription
+# Design of publishing and subscribing to files
 
 ## 1. About this document
 
@@ -11,11 +11,11 @@ This document assumes the vocabulary of [terms.md](../terms.md#2-terminology) an
 | Document or source of truth | Owns |
 | --- | --- |
 | [design.md](../design.md#11-division-of-responsibilities-among-documents) | Overall structure, boundaries with other concerns, cross-cutting dependencies |
-| This document | File publish, subscription, Merkle structure, state transitions, output reservation, integrity guarded by the Store, the block exchange protocol, block verification |
+| This document | Publishing and subscribing to files, Merkle structure, state transitions, output reservation, integrity guarded by the Store, the block exchange protocol, block verification |
 | [session.md](./session.md#2-responsibilities-and-boundaries) | Session establishment, per-use frame limits |
 | [node-finder.md](./node-finder.md#2-responsibilities-and-boundaries) | Looking up nodes for an AssetKey |
 | [storage.md](./storage.md#2-responsibilities-and-boundaries) | Persistence of metadata, blocks, and output files, finalization and reclamation procedures, recovery after failure |
-| [core/file](../../daemon/modules/engine/src/core/file) | File publish, subscription, and transfer implementation |
+| [core/file](../../daemon/modules/engine/src/core/file) | Implementation of publishing, subscribing and transfer |
 
 ### 1.2 Tenses used in this document
 
@@ -29,7 +29,7 @@ To check what works currently, read §7 first.
 Only the exchanger knows a Session; only the publisher and subscriber touch the stores.
 
 Separating encoding, transfer, and decoding makes the processing of local storage independent of the network Session lifetime.
-The publisher and subscriber do not share state between publish and subscription.
+The publisher and subscriber do not share state.
 
 Both the publisher side and the subscriber side split into the same three layers.
 
@@ -120,7 +120,7 @@ A Task that finished encoding without committing ends with cancel, shutdown, fai
 Blocks whose deletion failed are reclaimed by the sweep as blocks of a temporary ID with no Receiving, Pending, or Processing row (see [storage.md §4.3](./storage.md#43-publishing-commit-and-reclamation)).
 Because each attempt has its own ID, a late-running reclamation never deletes a new attempt's blocks, and an uncommitted file can be imported again without waiting for reclamation.
 
-remove targets a committed file and stops the publication.
+remove targets a committed file and stops publishing it.
 If the same root hash is published under another file name, the block rows and bodies remain until the last committed file disappears.
 
 ### 4.2 Subscriber side
@@ -487,7 +487,7 @@ One identity covers the whole life of an import, so the API resource survives a 
 The import takes a complete file, so a state between receiving and encoding separates the two phases without a second resource.
 
 **Rejected**
-A separate upload session outside the publisher row, which the rejected browser API chose, has no counterpart on the subscription side, disappears on restart, and needs its own expiry and sweep.
+A separate upload session outside the publisher row, which the rejected browser API chose, has no counterpart on the subscriber side, disappears on restart, and needs its own expiry and sweep.
 Streaming the request body into the encoder removes the staged copy, but the encoder's state would then have to be persisted and resumed, and a body that stops mid-file leaves the encoder in a state the import cannot express.
 
 #### Keep a canceled uncommitted file as a row until it is removed

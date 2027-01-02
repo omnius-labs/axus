@@ -126,9 +126,9 @@ The file protocol still verifies every block against the root hash ([file-transf
 A message is attributed to the Profile that lists it, and the Profile's state applies.
 A message is not evaluated on its own, because the Profile's signature covers the list and the body together.
 
-### 5.3 Subscription and search
+### 5.3 Subscribing and search
 
-A subscription is always allowed.
+Subscribing is always allowed.
 The client shows the author and the state before and during the fetch, and a `distrusted` author is shown as a warning, not as a blocked operation.
 This keeps a share from one node usable by a node that has not judged the author yet, and it leaves the decision with the operator.
 
@@ -207,10 +207,10 @@ A FileRef and a message inherit the state of the Profile that lists them.
 **Rationale**
 The Profile's signature covers the list and the content reference together, so the author of the claim is the unit of trust.
 
-#### A subscription is warned, not blocked
+#### Subscribing is warned about, not blocked
 
 **Decision**
-An `unknown`, `distrusted`, or `unattributed` author produces a warning and never stops the subscription.
+An `unknown`, `distrusted`, or `unattributed` author produces a warning and never stops the subscribed file.
 
 **Rationale**
 Search does not exist yet, and a share from a new author must be usable before any trust path exists.
@@ -221,7 +221,7 @@ A strict mode that refuses untrusted authors is deferred until there is a search
 #### A strict mode that refuses untrusted authors
 
 **Current state**
-Every subscription is allowed and the author's state is shown.
+Every root hash can be subscribed to and the author's state is shown.
 
 **Why not decided yet**
 Refusing by default would make a first share from a new author unusable, and no search exists to offer a trusted alternative.

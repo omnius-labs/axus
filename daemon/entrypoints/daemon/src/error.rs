@@ -139,12 +139,6 @@ impl From<std::io::Error> for Error {
     }
 }
 
-impl From<sqlx::Error> for Error {
-    fn from(e: sqlx::Error) -> Self {
-        Error::from_error(e, ErrorKind::DatabaseError).with_message("Database operation failed")
-    }
-}
-
 impl From<std::num::ParseIntError> for Error {
     fn from(e: std::num::ParseIntError) -> Error {
         Error::from_error(e, ErrorKind::InvalidFormat).with_message("int parse error")

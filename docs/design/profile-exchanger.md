@@ -213,7 +213,7 @@ Decide when owner availability is the reason a followed Profile cannot be fetche
 A node learns of an update only by fetching again.
 
 **Why not decided yet**
-A push needs a subscription, a rate limit, and a rule for an announcement that arrives before the body.
+A push needs a registration of interest, a rate limit, and a rule for an announcement that arrives before the body.
 
 **Decision condition**
 Decide when the refresh period is too slow for the trust evaluation to react to an update.

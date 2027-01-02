@@ -55,7 +55,7 @@ Keeping ownership and stop order in the same hierarchy prevents background tasks
 
 [config.rs](../../daemon/entrypoints/daemon/src/config.rs) converts the location of the persistent state, the listen addresses of the API and of the P2P transport, the directory that receives subscribed file outputs, the library roots files may be published from, the maximum size of an upload, the directory of the browser client's build output, the session cookie policy, the addresses advertised to other nodes and UPnP use, the bootstrap nodes to connect to at startup, and logging into internal types.
 Because the HTTP API and the P2P transport are separate listen points, their addresses are configurable separately.
-The temporary directory follows the process lifetime; information needed after a restart lives under `state_dir`.
+Everything the daemon writes, except outputs, lives under `state_dir`.
 
 The source of truth for the configuration file name, defaults, and CLI options is the README and the code.
 This document prescribes only which settings exist, not their default values.
@@ -165,7 +165,7 @@ The listing is read-only and applies the same containment rules as the source pa
 ### 5.4 Creating a subscribed file and downloading its output
 
 `POST /subscribed-files` names a root hash and a file name and returns the subscribed file.
-The subscription service places the output at `storage.download_dir` joined with the file name; the client never names a directory.
+The file service places the output at `storage.download_dir` joined with the file name; the client never names a directory.
 `GET /subscribed-files/{id}/content` serves the output after `Completed` with `Range` and `ETag`, so a large download resumes without a second resource.
 
 `DELETE /subscribed-files/{id}` removes the subscribed file row and leaves the placed output in place, because the output belongs to the operator once it is placed.
@@ -362,12 +362,12 @@ A job resource that only reports progress duplicates the state the engine alread
 There is no commit endpoint.
 
 **Rationale**
-One code path serves a small file and a large one, and a commit endpoint that the subscription side does not have would break the mirror.
+One code path serves a small file and a large one, and a commit endpoint that the subscribed file does not have would break the mirror.
 The declared size makes the commit decision a comparison rather than a client promise.
 
 **Rejected**
 A single request that carries the whole body cannot resume after a disconnection and forces a second path above a size threshold; the rejected browser API had both paths and both limits.
-An explicit commit endpoint lets a client stop early, but the declared size already expresses that, and the subscription side has no equivalent.
+An explicit commit endpoint lets a client stop early, but the declared size already expresses that, and the subscribed file has no equivalent.
 
 #### Read content from a staged upload or a library file
 
@@ -471,7 +471,7 @@ Declaring the byte routes only in code leaves clients without a contract for the
 #### Hide the block size, attributes, and priority from the API
 
 **Decision**
-The daemon publishes with the largest block size and without attributes, and starts every import and subscription at the same priority.
+The daemon publishes with the largest block size and without attributes, and starts every import and every subscribed file at the same priority.
 
 **Rationale**
 A client has no basis to choose them yet, and each can be added as an optional field without breaking the contract.
@@ -489,6 +489,19 @@ What a node screen must show depends on the client's screens, and the first clie
 
 **Decision condition**
 Decide when a client screen shows the node's connections or when a share link is requested by a user.
+
+#### The names of the file resources
+
+**Current state**
+The API names the resources `/published-files` and `/subscribed-files`.
+A published file has this name from its creation, while it still receives content and no peer can fetch it.
+
+**Why not decided yet**
+The names describe the resources, and no client has been misled by them.
+Another name would also have to change the glossary, the screens and the stored identifiers.
+
+**Decision condition**
+Decide after the engine exposes its feature services, before a client outside this repository depends on the paths.
 
 #### Deleting an output from the browser
 
@@ -537,9 +550,9 @@ Decide when a deployment must serve HTTPS to a browser; the origin rule, the sec
 
 ## 10. Current status and remaining work
 
-Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns AxusService and manages it until shutdown.
+Executor assembles the config, file lock, signal handling, and HTTP server, and DaemonState owns the [Engine](../../daemon/modules/engine/src/service/engine.rs) and stops it at shutdown.
 The handlers under [features](../../daemon/entrypoints/daemon/src/interface/features) still select paths, check names and sizes, and check the state of a transfer before they call the engine.
-[OwnerStore](../../daemon/entrypoints/daemon/src/owner.rs) and [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) live in the daemon.
+The engine authenticates the owner. [LibraryRoots](../../daemon/entrypoints/daemon/src/library.rs) lives in the daemon.
 The API and P2P have separate listen addresses.
 The published file and subscribed file resources, the staged upload, the download directory, the static serving, the owner and session, and the configuration settings described in this document are implemented.
 A transfer from an upload on one daemon to a download on another, the setup, login, cookie, bearer, and origin checks, and the resume of an upload and its session across a restart are confirmed through the router tests.

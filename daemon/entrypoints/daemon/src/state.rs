@@ -1,78 +1,41 @@
-use std::str::FromStr as _;
-
-use tempfile::TempDir;
-
-use omnius_axus_engine::{
-    model::NodeProfile,
-    service::{AxusService, AxusServiceOption},
+use omnius_axus_engine::service::{
+    AxusService,
+    engine::{Engine, EngineConfig},
 };
-use omnius_core_omnikit::model::omni_addr::OmniAddr;
 
-use crate::{config::DaemonConfig, library::LibraryRoots, owner::OwnerStore, prelude::*};
+use crate::{config::DaemonConfig, library::LibraryRoots, prelude::*};
 
 pub struct DaemonState {
     pub conf: DaemonConfig,
-    axus_service: AxusService,
-    owner: OwnerStore,
+    pub engine: Engine,
     library: LibraryRoots,
-    #[allow(unused)]
-    temp_dir: TempDir,
 }
 
 impl DaemonState {
     pub async fn new(conf: DaemonConfig) -> Result<Self> {
-        let advertise_addrs = conf
-            .p2p
-            .advertise_addrs
-            .iter()
-            .map(OmniAddr::from_host_and_port_str)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let bootstrap_node_profiles = conf
-            .p2p
-            .bootstrap_nodes
-            .iter()
-            .map(|uri| NodeProfile::from_str(uri))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let option = AxusServiceOption {
-            bootstrap_node_profiles,
-            advertise_addrs,
-            use_upnp: conf.p2p.use_upnp,
-            ..Default::default()
-        };
-        Self::build(conf, option).await
+        let engine_conf = conf.engine()?;
+        Self::build(conf, engine_conf).await
     }
 
-    /// Opens the state with an option that does not come from the configuration alone.
-    pub(crate) async fn build(conf: DaemonConfig, option: AxusServiceOption) -> Result<Self> {
+    /// Opens the state with an engine configuration that does not come from the daemon's alone.
+    pub(crate) async fn build(conf: DaemonConfig, engine_conf: EngineConfig) -> Result<Self> {
         let state_dir = conf.core.state_dir.clone();
         tokio::fs::create_dir_all(&state_dir).await?;
         tokio::fs::create_dir_all(state_dir.join("uploads")).await?;
         tokio::fs::create_dir_all(&conf.storage.download_dir).await?;
 
-        let temp_dir = TempDir::new()?;
-        let owner = OwnerStore::open(&state_dir.join("owner")).await?;
         let library = LibraryRoots::open(&conf.storage.library_roots).await?;
-        let axus_service = AxusService::new(&state_dir, &conf.p2p.listen_addr, temp_dir.path(), option).await?;
+        let engine = Engine::open(engine_conf).await?;
 
-        Ok(Self {
-            conf,
-            axus_service,
-            owner,
-            library,
-            temp_dir,
-        })
+        Ok(Self { conf, engine, library })
     }
 
     pub async fn shutdown(&self) {
-        self.axus_service.shutdown().await;
+        self.engine.shutdown().await;
     }
 
     pub fn service(&self) -> &AxusService {
-        &self.axus_service
-    }
-
-    pub fn owner(&self) -> &OwnerStore {
-        &self.owner
+        &self.engine.axus_service
     }
 
     pub fn library(&self) -> &LibraryRoots {

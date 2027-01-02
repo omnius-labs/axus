@@ -35,4 +35,4 @@ The testcontainers item is independent of other items; the two testcontainers-re
 
 | Item | Reference |
 | --- | --- |
-| File search is not designed | [web-of-trust.md §5.3](./design/web-of-trust.md#53-subscription-and-search) |
+| File search is not designed | [web-of-trust.md §5.3](./design/web-of-trust.md#53-subscribing-and-search) |

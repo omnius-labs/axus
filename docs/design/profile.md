@@ -67,7 +67,7 @@ Keeping them apart lets one node hold several identities and keeps a Profile's i
 
 A node stores any number of Profiles it owns and serves all of them.
 The owner selects one active Profile ([terms.md](../terms.md#2-terminology)).
-It authors new publications and is the root of the trust evaluation ([web-of-trust.md](./web-of-trust.md#41-the-root)).
+It is the author of newly published files and is the root of the trust evaluation ([web-of-trust.md](./web-of-trust.md#41-the-root)).
 
 The other local Profiles are not trusted by the active Profile unless the active Profile's trust list says so.
 Selecting a different Profile therefore changes the trust result, and the client must show which Profile is active.
@@ -91,7 +91,7 @@ Adding or removing a file is an update of the Profile, and a receiver that has t
 A file that no Profile lists has no author, and the client shows it as unattributed rather than guessing who published it.
 
 A FileRef does not carry the size or the block size of the file.
-Those are learned from the file itself during subscription, and repeating them in the Profile would only create a second value to keep consistent.
+Those are learned from the file itself while subscribing, and repeating them in the Profile would only create a second value to keep consistent.
 
 ### 4.3 Trust list and block list
 
@@ -149,11 +149,11 @@ Updates of one Profile are serialized so two updates cannot sign from the same s
 ## 6. Publishing through a Profile
 
 At startup, a stored key without a body is recovered as an empty Profile ([storage.md §4.8](./storage.md#48-profile-storage)).
-If no Profile exists after that, the daemon creates `Anonymous`, generates its key, signs an empty snapshot, and makes it active. The daemon does this so a node always has an author for new publications and a trust root.
+If no Profile exists after that, the daemon creates `Anonymous`, generates its key, signs an empty snapshot, and makes it active. The daemon does this so a node always has an author for newly published files and a trust root.
 The owner can create other Profiles later and select the active one.
 
-A publication selects the active Profile.
-The engine adds a FileRef to the selected Profile when publication commits and removes it when the committed file is removed.
+Publishing a file selects the active Profile.
+The engine adds a FileRef to the selected Profile when the publish commits and removes it when the committed file is removed.
 Each change produces a new signed snapshot. Removing an alias must not trigger additional updates for the same removal.
 If signing or saving fails, the engine must be able to reconcile the change after restart against the original author, even if the active Profile changes.
 A retry must preserve unrelated edits and must not sign an extra version for a change already reflected in the list.
@@ -250,10 +250,10 @@ A message body is inline up to 64 KiB, and a larger body or an attachment is a F
 A bulletin-board post is usually small, and a fetch per post would make reading a Profile slow.
 The inline bound keeps one Profile inside one exchange frame and pushes only the genuinely large data to the file protocol.
 
-#### One active Profile governs publication and trust
+#### One active Profile governs publishing and trust
 
 **Decision**
-The owner selects one active Profile; it authors new publications and is the root of the trust evaluation.
+The owner selects one active Profile; it is the author of newly published files and is the root of the trust evaluation.
 
 **Rationale**
 The trust result depends on which lists are the root, and two roots at once would produce two answers in one client.

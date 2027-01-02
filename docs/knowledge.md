@@ -29,7 +29,7 @@ Items without fault injection tests are not handled as "verified".
 | [RocksDB power-loss durability depends on the sync flag and build-time definitions](./knowledge/rocksdb-write-durability.md) | rocksdb 0.24.0 / librocksdb-sys 0.17.3+10.4.2 / cc 1.2.56 | Verified | 2026-10-06 |
 | [SQLite WAL power-loss durability depends on the sync conditions](./knowledge/sqlite-wal-durability.md) | SQLx 0.9.0 / libsqlite3-sys 0.30.1 / bundled SQLite 3.46.0 | Literature only | 2026-10-04 |
 | [File I/O completion alone does not align content and directory entry persistence](./knowledge/filesystem-sync-durability.md) | Tokio 1.52.3 / Rust std 1.96.0 / Linux man-pages 6.19 / Apple fsync(2) archived manual | Literature and runtime verification | 2026-10-07 |
-| [A non-replacing rename is provided by a different API on each OS](./knowledge/filesystem-output-publication.md) | Linux man-pages 6.19 / macOS 26.6.2 rename(2) / Microsoft Learn MoveFileExW / Rust std 1.96.0 | Literature and runtime verification | 2026-10-07 |
+| [A non-replacing rename is provided by a different API on each OS](./knowledge/filesystem-output-placement.md) | Linux man-pages 6.19 / macOS 26.6.2 rename(2) / Microsoft Learn MoveFileExW / Rust std 1.96.0 | Literature and runtime verification | 2026-10-07 |
 | [Container-dependent tests cannot start a container on the Windows and macOS runners](./knowledge/github-hosted-runners-and-containers.md) | GitHub-hosted `windows-latest` (Windows Server 2025) and `macos-latest` (macos-26-arm64) | Literature and runtime verification | 2026-11-07 |
 
 The RocksDB and SQLite syncing are the premise of the order that finalizes metadata after the bodies.

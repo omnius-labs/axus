@@ -180,7 +180,7 @@ The non-replacing rename uses `renameat2`'s `RENAME_NOREPLACE` on Linux, `rename
 When the rename fails because an entry exists at the destination, or the store does not support this rename, the subscribed file becomes Failed and the temporary output is deleted.
 When the rename fails because there is no temporary output, it is handled the same as "neither temporary output nor destination" at restart: Completed if the destination exists, otherwise Failed.
 For other I/O failures, Finalizing is kept, and TaskDecoder retries placement in the Store with increasing intervals.
-For external specifications, see [non-replacing rename](../knowledge/filesystem-output-publication.md).
+For external specifications, see [non-replacing rename](../knowledge/filesystem-output-placement.md).
 
 A rename in one operation removes the temporary output name and creates the destination name, so at restart the presence of the two names tells whether placement finished.
 
@@ -352,7 +352,7 @@ Finalizing recovery and temporary output reclamation by cancel/remove before fin
 The subscriber's runtime sweep reclaims unreferenced roots and the temporary outputs of Canceled and Failed.
 I/O failures during Finalizing placement and the sweep are retried by TaskDecoder with increasing intervals.
 The retry wait responds to CancellationToken cancellation and shutdown.
-Tests that interrupt processing around each storage commit of a publish and reopen the Store, and fault-injection tests of rename, metadata commit, and sweep failures, confirm reclamation and re-publication.
+Tests that interrupt processing around each storage commit of a publish and reopen the Store, and fault-injection tests of rename, metadata commit, and sweep failures, confirm reclamation and publishing again.
 Tests that reopen the Store at each boundary of temporary output creation, file syncing, Finalizing recording, rename, and Completed recording, and fault-injection tests of placement, syncing, and temporary output reclamation failures, confirm recovery and existing-output protection.
 Recovery after an OS crash is not confirmed.
 On macOS, `HAVE_FULLFSYNC` is given to RocksDB with per-target `CXXFLAGS`, and it is confirmed that the aarch64-apple-darwin generated objects include a `fcntl(F_FULLFSYNC)` branch.
